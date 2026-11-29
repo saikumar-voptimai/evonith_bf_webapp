@@ -311,7 +311,8 @@ class Engine:
 
     def _omega_ref_state(self, m: OmegaModel) -> OmegaState:
         """The calibration window as an omega state: class shares of the calibration, the lump-ore split of the model's
-        reference window (the calibration carries classes only), the calibration's coke, fuels, production, blast."""
+        reference window (the calibration carries classes only), the calibration's coke, fuels, production, blast.
+        Coke, nut coke and PCI dry (29 Nov 2026: nut coke and PCI were as charged / as injected before)."""
         cal, case = self.cal, self.case0
         wet: dict[str, float] = {}
         split = m.spec["reference"]["lump_split"]
@@ -326,9 +327,7 @@ class Engine:
                     wet[mm] = wet.get(mm, 0.0) + kg * float(f)
         sh, fe, cls = m.blend_parts(wet)
         r_o2 = float(case["O2_per_air"])
-        return OmegaState(sh, fe, cls, coke=float(cal["K"]),
-                          nut=float(case["nut_kg"]) / (1 - float(case["nut"]["moist_pct"]) / 100),
-                          pci=float(case["pci_kg"]) / (1 - float(case["pci"]["moist_pct"]) / 100),
+        return OmegaState(sh, fe, cls, coke=float(cal["K"]), nut=float(case["nut_kg"]), pci=float(case["pci_kg"]),
                           prod=float(case["prod_th"]), blast_t=self.c_hb * float(cal["hb_per_t_model_cal"]),
                           o2=r_o2 / (1 + r_o2), rdi=m.rdi, fer=sum(wet.values()),
                           humidity=float(case.get("humidity_g", float("nan"))))
@@ -339,7 +338,7 @@ class Engine:
         for mm, w in zip(self.om_mat, z[:self.nf]):
             wet[mm] = wet.get(mm, 0.0) + max(float(w), 0.0)
         sh, fe, cls = m.blend_parts(wet)
-        return OmegaState(sh, fe, cls, coke=float(m.ref.coke), nut=float(s.nut_plant), pci=float(s.pci_plant),
+        return OmegaState(sh, fe, cls, coke=float(m.ref.coke), nut=float(self.nut_dry(s)), pci=float(self.pci_dry(s)),
                           prod=float(P), blast_t=m.ref.blast_t, o2=s.O2_per_air / (1 + s.O2_per_air), rdi=m.rdi,
                           fer=float(np.sum(np.maximum(z[:self.nf], 0.0))), humidity=float(s.humidity_g))
 

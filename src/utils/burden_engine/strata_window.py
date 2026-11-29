@@ -86,8 +86,9 @@ def omega_state(
 ) -> tuple[OmegaState, list[str]]:
     """The omega state of a row of shift inputs (``build_shift_inputs``: a window, or the mean of the anchor's shifts).
 
-    Per tonne of hot metal (the row's production): wet charge of sinter, pellet and each ore as charged, dry coke
-    (``COKE_DRY``), nut coke and PCI as charged; production in t/h; hot blast incl. O2 per tonne (meter basis) and the
+    Per tonne of hot metal (the row's production): wet charge of sinter, pellet and each ore as charged; dry coke
+    (``COKE_DRY``), dry nut coke (``NUT_DRY``) and the coal rate as recorded (dry); production in t/h; hot blast
+    incl. O2 per tonne (meter basis) and the
     O2 fraction of the hot blast from the 10-min means. Returns the state and the unmapped ore types."""
     hm = _num(row.get("PRODUCTIONTONNESPERHR"))
     hours = _num(row.get("n_hours"))
@@ -112,7 +113,7 @@ def omega_state(
         fe_frac=fe,
         cls=cls,
         coke=coke,
-        nut=_pos(row.get("NUTCOKE_CALC_MT")) * k,
+        nut=_pos(row.get("NUT_DRY") if math.isfinite(_num(row.get("NUT_DRY"))) else row.get("NUTCOKE_CALC_MT")) * k,
         pci=_pos(row.get("PCI_CALC_MT")) * k,
         prod=prod,
         blast_t=hbv / prod,

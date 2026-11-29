@@ -152,7 +152,7 @@ def _render_model_vs_burnt(scored: pd.DataFrame, row: pd.Series, cfg: Mapping[st
     st.plotly_chart(model_check_figure(frame), width="stretch", key="bfo_mc_chart", config={"displaylogo": False})
     st.caption(f"Stable shifts are filled points; hollow points failed the stability filter and are not scored. "
                f"On track = bias within ±{th.bias_kgthm:.0f} and typical error within ±{th.sd_kgthm:.0f} kg/tHM "
-               "(validated record: ±7.7 per shift, register DATA-06). Full analysis on the Coke Energy Model page.")
+               "(validated record: ±6.0 per shift, register DATA-06). Full analysis on the Coke Energy Model page.")
     return dict(latest=row, latest_name=_shift_name(row.name), period=span, energy=e, oxygen=o, state=state,
                 reason=reason)
 

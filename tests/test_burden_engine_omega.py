@@ -404,13 +404,14 @@ def test_surrogate_selectable_but_not_default():
 
 
 def test_nut_coke_term(eng):
-    """GAS-23: omega moves by a_n per kg/tHM of nut coke against the calibration; sigma carries its se."""
+    """GAS-23: omega moves by a_n per kg/tHM of dry nut coke against the calibration; sigma carries its se."""
     m = eng.omega_model()
     s = Settings(omega_mode="blend")
     z = eng.min_cost(prod_t_day=2270, s=s, L=Limits())["z"]
     lo = eng.evaluate(z, replace(s, nut_plant=60.0), P_REF, full=True)["omega_terms"]
     hi = eng.evaluate(z, replace(s, nut_plant=80.0), P_REF, full=True)["omega_terms"]
-    assert hi["d_nut"] - lo["d_nut"] == pytest.approx(20 * m.a_nut, rel=1e-9) and m.a_nut > 0
+    dry = 20.0 * (1 - eng.case0["nut"]["moist_pct"] / 100)  # the model takes the nut coke dry (the plant's rate)
+    assert hi["d_nut"] - lo["d_nut"] == pytest.approx(dry * m.a_nut, rel=1e-9) and m.a_nut > 0
     assert hi["sigma_parts"]["nut_coke"] > 0
 
 

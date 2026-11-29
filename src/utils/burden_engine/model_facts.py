@@ -126,11 +126,12 @@ def model_facts(eng: Engine | None = None) -> list[dict[str, Any]]:
                            "balance. Plant data 2026: burnt coke +1.28 +/- 0.56 kg/tHM per g/Nm3 within months",
                      params=dict(fixed_omega=round(kf, 2), strata_omega=round(ks, 2), difference=round(ks - kf, 2),
                                  sigma_strata=round(sg, 2), d_omega=round(dw, 4))))
-    s_n = replace(s_fix, nut_plant=s_fix.nut_plant + 10.0)
+    # +10 kg/tHM of dry nut coke (the plant's nut-coke rate); Settings.nut_plant is the mass as charged
+    s_n = replace(s_fix, nut_plant=s_fix.nut_plant + 10.0 / (1 - float(eng.case0["nut"]["moist_pct"]) / 100))
     kf, ks, sg, dw = pair(z0, z0, s_fix, s_n, P_REF, P_REF)
-    rows.append(dict(common, id="MOD-11", statement="Nut coke +10 kg/tHM at the same burden: coke response, "
+    rows.append(dict(common, id="MOD-11", statement="Nut coke +10 kg/tHM (dry) at the same burden: coke response, "
                                                     "Fixed-omega and STRATA-omega", value=round(ks, 2), se=round(sg, 2),
-                     unit="kg/tHM dry coke per 10 kg/tHM nut coke",
+                     unit="kg/tHM dry coke per 10 kg/tHM dry nut coke",
                      basis="Fixed-omega: nut-coke carbon and its heat in the balance only; STRATA-omega adds the nut-coke "
                            "term of shaft efficiency (GAS-23) and the network's coke-layer response",
                      params=dict(fixed_omega=round(kf, 2), strata_omega=round(ks, 2), difference=round(ks - kf, 2),

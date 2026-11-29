@@ -25,6 +25,45 @@ and each gives a number:
 Pearson's r alone is not enough: two series can correlate perfectly and differ by 10 kg/tHM. CCC is 1 only when the
 series are identical; C_b (≤ 1) is the level-and-scale part, r the scatter part.
 
+## Update 29 Nov 2026: missing moisture, restated facts and re-tests on dry coke
+
+**Missing moisture.** An hour without a laboratory value takes the previous measured value, however long the gap (the
+limit of 24 h is removed; before, a longer gap fell back to the dataset's inherent moisture, 0.45 %). A coke type
+without a sample in the last 48 h takes the median of its last three samples; hours before the first value take the
+first. Affected in the record: 6–9 Jan and 15–23 Feb 2026 and every hour after the last laboratory sample.
+
+**The plant charges on a dry basis.** The coke-rate, nut-coke-rate and fuel-rate tags are dry set-points; the
+charging system adds the moisture to the weight it charges. From 9,169 charges (1 Sep – 12 Nov 2026) the moisture it
+adds is 2.52 % for coke, the laboratory's mean 2.52 %, and 7.5 % against 6.4 % for nut coke. The dry fuel delivered
+per charge differs from the set-point by 8.1 kg/tHM (SD per charge), 6.6 per hour and 2.2 per day; nut coke is
+delivered 1.2 kg/tHM above its set-point.
+
+**Re-tests on dry coke (631 stable shifts, Sep 2025 – Nov 2026).**
+
+| Quantity | Earlier basis | Dry basis |
+|---|--:|--:|
+| Charged − TRACE: SD shift / day / 5 days, kg/tHM | 10.71 / 6.51 / 3.01 | 10.64 / 6.13 / 2.32 |
+| Concordance charged, TRACE: shift / day / week | 0.871 / 0.908 / 0.956 | 0.873 / 0.916 / 0.955 |
+| FORGE − TRACE: SD shift / day / week | 5.94 / 4.93 / 2.49 | 6.05 / 5.04 / 2.40 |
+| Monthly SD of burnt / charged | 0.0199 | 0.0200 |
+| Raw burnt − coke:ferrous of the charges 4 h earlier, SD (per-charge coke wet / dry) | 8.40 | 8.40 |
+| Heat loss the balance requires, MJ/tHM (measured on cooling water: 87.5) | 696 | 497 |
+
+The dry basis corrects the level (charged coke 310.5 → 304.3 kg/tHM; charge record against the fuel-rate tag +2.8 →
++0.4 %) and leaves every scatter where it was: within a week the coke moisture varies by 0.28 points (SD), 0.9 kg/tHM
+of coke, against 8–10 kg/tHM of charged − burnt scatter per shift. A median of the last three laboratory samples in
+place of each sample changes nothing (FORGE − TRACE per shift 6.05 → 6.06). Thermal response to the fuel delivered over
+the charges 2–8 h before a tap: HMT +0.27 ± 0.07 °C and Si +0.006 ± 0.002 % per kg/tHM (643 taps); out of sample the
+HMT error falls by 0.8 % and the Si error by 3.8 %.
+
+**Open on the gas side.** Metered air is 4.6 % above the air the oxygen balance needs at the dry charged coke; the
+carbon in the top gas by the nitrogen tie is 9.1 % below the charged carbon (−12.5 to −2.7 % by month). The signs are
+opposite, so a blast meter reading high cannot produce both: 8,300–11,800 Nm³/h of nitrogen is not accounted for
+(coal conveying gas, hopper pressurising, purges are not in the balance), or the analyser's CO + CO₂ reads 7–13 % low.
+The nitrogen flows and the analyser's calibration record decide it.
+
+Fact register v1.10 carries every fact on this basis (DATA-17 with the rule and the evidence).
+
 ## Update 25–26 Nov 2026: the charged coke was wet, not dry
 
 **Finding.** The charge record weighs coke and nut coke wet. The plant's own rate tags (coke rate, nut-coke rate, the

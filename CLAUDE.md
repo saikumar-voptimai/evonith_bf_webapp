@@ -872,14 +872,13 @@ charged); page 11 has an *Override PCI* toggle, the SPA field overrides when fil
   `assets/burden_engine/omega_model.json` (**STRATA 1.5** — Stratified Transport & Reduction Analytics, formerly OMEGA:
   STRATA-Flow ring counter-current model of the thermal reserve zone; RI and RDI from the Evonith laboratory tests
   (set T26, GAS-21; Gomti 65 % without test), rate law [ln(1−RI)/ln(1−RI_sinter)]^β (11.25/d)^n with β 0, n 1.0
-  calibrated on the plant data; plant-data scales for pellet (1.42 ± 0.45) and lump ore (0.92 ± 0.46), an
-  other-operation channel (coke layers, fuels, O₂, blast; 0.80 ± 0.28) and a nut-coke term (0.0010 ± 0.0003 per
-  kg/tHM) from an out-of-sample-tested AR(1) posterior, GAS-13..26; **no production channel** since 1.4
+  calibrated on the plant data; plant-data scales for pellet (1.40 ± 0.45) and lump ore (0.91 ± 0.46), an
+  other-operation channel (coke layers, fuels, O₂, blast; 0.87 ± 0.28) and a nut-coke term (0.0008 ± 0.0004 per
+  kg/tHM dry; refit of 29 Nov 2026 on dry-basis evidence) from an out-of-sample-tested AR(1) posterior, GAS-13..26; **no production channel** since 1.4
   (`operating_scales.production_channel: false`, scale 0: it failed the strict 2023–24 test, GAS-16 retired, GAS-25);
   **no moisture term** since 1.5 (`moisture.coef` 0: the day's Open-Meteo moisture acts through the balance, GAS-19
   retired); gas-capacity channel retired), solved inside the balance via `rist.solve_2z(omega_fn=)`. Validation (Open-
-  Meteo daily moisture): 2026 expanding test RMSE 5.99 vs 6.39 kg/tHM for Fixed-ω (coke skill +0.120; STRATA 1.4 on the
-  RH-scaled record 6.44 vs 6.94); strict 2023–24 test with frozen parameters, 411 days, RMSE 8.00 vs 8.23
+  Meteo daily moisture): 2026 expanding test RMSE 6.09 vs 6.49 kg/tHM for Fixed-ω (coke skill +0.119; dry fuel basis); strict 2023–24 test with frozen parameters, 411 days, RMSE 8.00 vs 8.23
   (`validation.strict_2023_24` in the asset; on the smoothed day-of-year moisture 1.4 gave 7.40 vs 7.95).
   **No surrogate:** the ring quantities
   come from the STRATA-Flow network itself (`src/utils/strata_flow/`, vendored bf2_momentum v0.4.1, ~1.1 s per solve)
@@ -971,9 +970,11 @@ charged); page 11 has an *Override PCI* toggle, the SPA field overrides when fil
   calls without settings). `COKE_ENERGY_TODAY=YYYY-MM-DD` fixes the plan day (tests: 2026-10-15). The 16 Oct case report
   (15 g/Nm³) is reproduced by the tests on `tests/fixtures/cal_2z_jul_oct_2026_case_report_15g.json`. The asset's
   `moisture.source` must match (tested).
-- **Fact register:** `src/config/facts_register.json` v1.9, 117 facts (schema in `config/schemas/`; v1.9 of 25 Nov 2026: DATA-17, the dry
-  basis of coke and nut coke = charge record less the laboratory's total moisture, BAND-01 on the plant's fuel-rate basis
-  (coke dry + nut coke dry + PCI, the coal rate, dry), MOD on the re-solved shipped calibration). Every coefficient outside the
+- **Fact register:** `src/config/facts_register.json` v1.10, 117 facts (schema in `config/schemas/`; v1.10 of 29 Nov 2026, user decision:
+  **every fact on the dry fuel basis**, DATA-17: COKE-01..16 re-derived on the shipped calibration (ω 0.787; PCI and nut coke per
+  +10 kg/tHM dry; reproduced by `tests/test_services_whatif.py`), ASM-01/03/08, DATA-01/05/06/12, GAS-10/11 from the dry-basis
+  pipeline, GAS-14/15/20/23 from the STRATA refit, MOD / VAL regenerated; BAND-01 on the plant's fuel rate, coke dry + nut coke
+  dry + PCI, the coal rate, dry). Every coefficient outside the
   balance, the plausibility bands (fuel rate 520–600 kg/tHM, HMT 1,440–1,520 °C, Si 0.20–0.80 %) and default limits.
   Change values there, not in code; retired facts are refused by `FactRegister.active()`. The register also holds the
   **trial list** (`trials`, `trial_rules`; user decision 13 Nov 2026, from slides 36 and 46 of the client deck of 27 Oct
@@ -1043,7 +1044,7 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   administrator; writes audited (`facts.propose`, `facts.review`). `utils.burden_engine.facts.load_register()` = the file
   with the latest approved overlay made against its version (`services.facts.approved_overlay`, memo 60 s), else the
   file; `load_register(path)` / `overlay=False` read the file only; retired facts refused (`RetiredFactError`). The
-  export is the next file version (v1.9 -> v1.10, changed facts stamped with the approval day IST, revision-log entry).
+  export is the next file version (v1.10 -> v1.11, changed facts stamped with the approval day IST, revision-log entry).
 - Burnt vs charged (SV-4.4, `/admin/burnt-vs-charged`): `services/burnt_vs_charged.py` (windows 1 shift - 1 month via
   `transit.window_pairs` + `concordance` = `window_agreement`, `decompose_window_sd`, `lag_scan`, `closure` + per month;
   leak-water check `utils/coke_energy/leak_check.py`: recent 3 d vs 14 d step of charged - raw burnt, top-gas H2, RAFT,
@@ -1080,8 +1081,7 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   balance closes at 102.9 % (the blast meter reads 4 % high; TRACE offset about −11 kg/tHM in 2026, near 0 since Oct
   2026), calibrated Q_LZ / Q_UZ lower (docs/burnt_vs_charged_coke.md, update of 25-26 Nov 2026). The
   stable filter's blast-meter band moved with the basis, `whatif.STABLE_BOUNDS` -9..+15 -> -6..+18 % (a shift's
-  meter-against-reconciled figure rose 2.9 points; the same shifts stay stable, and the STRATA 1.5 scales refitted
-  on the new-basis evidence stay within 1 se, so the asset and its seed are unchanged; a threshold on a
+  meter-against-reconciled figure rose 2.9 points; the same shifts stay stable; a threshold on a
   basis-dependent quantity moves with the basis). Shipped calibration `cal_2z_jul_oct_2026.json` recalibrated (81
   shifts: K 300.0, nut coke 69.3, PCI 184.6 dry, omega 0.787, Q_LZ 28.9, Q_UZ 14.7 GJ/h, 17.8 g/Nm3; the 15 g
   case-report fixture is unchanged). Test data: `tests/twin_data.TOTAL_MOISTURE` puts the
@@ -1096,6 +1096,20 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   (`charge_record.Settings`), `value_of_limits` keeps the step order among equal savings (the fixture no longer
   depends on the platform), the test fakes patch `sources.fetch_fuel_moisture` (those tests read the plant database
   before), and the reference results of `optimiser_notes.md` section 7 recomputed on the present basis.
+  **Dry basis only (29 Nov 2026, user decisions):** (1) a missing moisture takes the previous measured value:
+  `fuel_moisture.MAX_GAP_HOURS = None` (no limit on the carry-forward; 24 h before, after which the hour fell back to
+  the dataset's inherent moisture), a coke type without a sample in the last 48 h takes the median of its last three
+  (`FRESH_HOURS`, `DEFAULT_SAMPLES`), hours before the first value take the first (`carried_forward`); there is no
+  fixed default. (2) Nothing on the earlier basis is kept: fact register v1.10, the STRATA 1.5 posterior refitted on
+  dry-basis evidence (`omega_model.json`, `strata_evidence_seed.csv`: the seed's day values moved by their change
+  with the basis over the 622 shifts stable on both; network channels as in the seed), and nut coke and PCI enter
+  the STRATA state dry (`OmegaState.nut` / `.pci`: `Engine._omega_ref_state`, `plan_state` via `nut_dry` / `pci_dry`,
+  `strata_window.omega_state` from `NUT_DRY`); MOD-11 and COKE-01/02 are per +10 kg/tHM dry. `Settings.nut_plant` /
+  `pci_plant` and the What-if page's levers remain the masses charged and injected (labelled). (3) Re-tests on dry
+  coke (tracked coke, thermal forecasts, burnt against charged): no change of any scatter; the plant's coke-rate,
+  nut-coke-rate and fuel-rate tags are dry set-points and its charging system adds the laboratory's moisture
+  (2.52 % against 2.52 %), so the dry basis corrects the model's level only (project doc
+  `claude/dry_basis_restatement_2026-11-29.md`).
 - Calibration console (SV-4.6, `/admin/calibration`): `services/calibration_console.py` reads what `calibration.nightly`
   stored (`day_calibration`, now with the window's `mask` = `utils.burden_engine.calibration.shift_mask` over
   `whatif.STABLE_BOUNDS` and the calibration `settings`; values unrounded = `live_calibration`), the Jacobian cache
