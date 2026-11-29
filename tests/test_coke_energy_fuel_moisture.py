@@ -5,9 +5,11 @@ TOTAL moisture (``fuel_chemistry.tm``) of each coke type, weighted by the tonnes
 hourly dataset's ``COKE_MOIST%`` has held the inherent moisture (about 0.45 %) since 7 Dec 2025.
 
 Acceptance: an hour's moisture is the tonnes-weighted latest sample taken before the hour ends; a coke type without a
-sample takes the others' value; a reading that is not a moisture is ignored; the dataset gains COKE_TM% / NUTCOKE_TM%
+sample takes the others' value and one without a recent sample the median of its last three; a reading that is not a
+moisture is ignored; the dataset gains COKE_TM% / NUTCOKE_TM%
 and keeps its own columns; the shift builder's dry tonnes use the total moisture where known and the dataset's column
-elsewhere; without a moisture frame nothing changes; the page and the twin read the same frame.
+elsewhere; without a moisture frame nothing changes; the page and the twin read the same frame. An hour without a
+measured value takes the previous measured one, however long the gap (29 Nov 2026).
 """
 
 from __future__ import annotations
@@ -21,7 +23,12 @@ import pytest
 from services import coke_energy as ce
 from tests.twin_data import synthetic_frames
 from utils.coke_energy.build_shifts import build_shift_inputs
-from utils.coke_energy.fuel_moisture import hourly_total_moisture, on_total_moisture, with_total_moisture
+from utils.coke_energy.fuel_moisture import (
+    carried_forward,
+    hourly_total_moisture,
+    on_total_moisture,
+    with_total_moisture,
+)
 
 H = pd.Timestamp("2026-05-10 06:00")
 
@@ -60,6 +67,26 @@ def test_a_coke_type_without_a_sample_takes_the_others_value() -> None:
     assert np.isnan(tm["COKE_TM%"].iloc[0])  # no coke sample at all
 
 
+def test_a_coke_type_without_a_recent_sample_takes_the_median_of_its_last_three() -> None:
+    # coke_2 on 2 Jan 2026: one sample of 13.5 % between 4.6 % and 2.8 %, then nine days without a sample
+    lab = samples(
+        ("coke_2", "2026-05-06 07:00", 4.4),
+        ("coke_2", "2026-05-07 07:00", 4.6),
+        ("coke_2", "2026-05-08 07:00", 13.5),
+        ("coke_1", "2026-05-08 07:00", 5.0),
+        ("coke_1", "2026-05-12 23:00", 5.2),
+    )
+    hours = pd.DatetimeIndex(["2026-05-08 08:00", "2026-05-10 06:00", "2026-05-10 07:00", "2026-05-13 00:00"])
+    tons = pd.DataFrame({"coke_1": [0.0, 0.0, 0.0, 30.0], "coke_2": [10.0, 10.0, 10.0, 0.0]}, index=hours)
+    tm = hourly_total_moisture(tons, lab)["COKE_TM%"]
+    assert tm.iloc[0] == pytest.approx(13.5)  # the sample is recent: it is the value
+    assert tm.iloc[1] == pytest.approx(13.5)  # 48 h old when the hour ends: still the latest sample
+    assert tm.iloc[2] == pytest.approx(4.6)  # older than two days: the median of the last three samples
+    assert tm.iloc[3] == pytest.approx(5.2)  # coke_1's sample is recent
+    plain = hourly_total_moisture(tons, lab, fresh_hours=None)["COKE_TM%"]
+    assert plain.iloc[2] == pytest.approx(13.5)  # without the rule: the latest sample however old
+
+
 def test_a_reading_that_is_not_a_moisture_is_ignored() -> None:
     tm = hourly_total_moisture(
         charged(coke_1=[30.0]), samples(("coke_1", "2026-05-10 02:00", 2.4), ("coke_1", "2026-05-10 05:00", 87.3))
@@ -75,11 +102,32 @@ def test_the_dataset_gains_the_total_moisture_and_keeps_its_own_columns() -> Non
     )
     out = with_total_moisture(fd, tm)
     assert out["COKE_TM%"].tolist() == pytest.approx([2.0, 2.0, 2.0, 2.0])  # hours without a charge: the last value
-    assert np.isnan(out["NUTCOKE_TM%"].iloc[0]) and out["NUTCOKE_TM%"].iloc[1:].tolist() == pytest.approx([6.0] * 3)
+    # the frame's first hour has no earlier value: it takes the first measured one
+    assert out["NUTCOKE_TM%"].tolist() == pytest.approx([6.0] * 4)
     assert out["COKE_MOIST%"].tolist() == [0.45] * 4 and "COKE_TM%" not in fd.columns  # a copy; the feature is kept
     assert with_total_moisture(fd, None) is fd and with_total_moisture(fd, pd.DataFrame()) is fd
-    late = with_total_moisture(fd.assign(time=fd.time + pd.Timedelta(days=3)), tm)
-    assert late["COKE_TM%"].isna().all()  # carried at most a day
+    late = with_total_moisture(fd.assign(time=fd.time + pd.Timedelta(days=30)), tm)
+    assert late["COKE_TM%"].tolist() == pytest.approx([2.0] * 4)  # the previous value, however long the gap
+    assert late["NUTCOKE_TM%"].tolist() == pytest.approx([6.0] * 4)
+    limited = with_total_moisture(fd.assign(time=fd.time + pd.Timedelta(days=3)), tm, max_gap_hours=24)
+    assert limited["COKE_TM%"].isna().all()  # a limit restores the earlier rule: later hours on the dataset's column
+
+
+def test_a_missing_value_takes_the_previous_measured_one() -> None:
+    hours = pd.date_range(H, periods=6, freq="h")
+    tm = pd.DataFrame({"COKE_TM%": [np.nan, 2.0, np.nan, 3.0, np.nan, np.nan],
+                       "NUTCOKE_TM%": [np.nan] * 6}, index=hours)  # fmt: skip
+    wide = pd.date_range(H - pd.Timedelta(hours=2), periods=10, freq="h")
+    out = carried_forward(tm, wide)
+    # before the laboratory's frame begins: empty (the dataset's own column applies); the first hour of the frame
+    # takes the first measured value; afterwards every gap takes the value before it, also past the frame's end
+    assert out["COKE_TM%"].isna().tolist() == [True, True] + [False] * 8
+    assert out["COKE_TM%"].iloc[2:].tolist() == pytest.approx([2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 3.0])
+    assert out["NUTCOKE_TM%"].isna().all()  # never measured: nothing to carry
+    fd = pd.DataFrame({"time": wide, "COKE_MOIST%": 0.45, "NUTCOKE_MOIST%": 0.46})
+    balance = on_total_moisture(with_total_moisture(fd, tm))
+    assert balance["COKE_MOIST%"].tolist() == pytest.approx([0.45, 0.45, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0, 3.0])
+    assert balance["NUTCOKE_MOIST%"].tolist() == pytest.approx([0.46] * 10)
 
 
 def test_the_balance_reads_the_total_moisture_where_it_is_known() -> None:
