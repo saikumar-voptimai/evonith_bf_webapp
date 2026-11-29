@@ -84,7 +84,7 @@ any coefficient.
   replacing sinter (+8 and +12 kg/tHM per 10 pt): a sinter-quality effect outside the model; sinter strength is not in
   the 2023–24 files (GAS-26, Measured gap).
 * **What the plant data could not settle.** Within periods the blend moves by 1–3 pt; the pellet effect is resolved to
-  about ±4 kg/tHM per 10 pt (GAS-15: +0.0123 ± 0.0041 ω per 10 pt replacing sinter). A switchback trial (pellet
+  about ±4 kg/tHM per 10 pt (GAS-15: +0.0134 ± 0.0043 ω per 10 pt replacing sinter). A switchback trial (pellet
   10 ↔ 20 % against Lloyds CLO, 3-day blocks, 30 days, matrix and fuel practice constant) measures the effect to
   ±2.8 kg/tHM; a single step needs about ±8 kg/tHM.
 * **Gas flow and wall flow by material (FLOW-15, FLOW-16).** Within days and within months the burden resistance does
@@ -118,17 +118,17 @@ any coefficient.
 The page opens with the model against the furnace, before any plan.
 
 * **Burnt coke** (the measurement) = the dry coke rate that closes the oxygen balance at the metered blast air with
-  the analyser's ηCO, plus the 14-day median of (charged − burnt). That offset carries the blast meter's scale error.
-* **Energy balance** = the optimiser's model with omega and losses at the 14-day medians before the shift: out of
-  sample. **Oxygen balance** = ηCO fixed at the analyser value.
+  the analyser's ηCO, plus the offset (charged − burnt) of the stable shifts before (weights with a half-life of 3
+  days, at most 14 days). That offset carries the blast meter's scale error.
+* **Energy balance** = the optimiser's model with omega and losses from the stable shifts before the shift (the
+  same weights): out of sample. **Oxygen balance** = ηCO fixed at the analyser value.
 * **Verdict.** On track when, over the chosen period's stable shifts, the energy model's bias is within ±8 kg/tHM and
-  its SD within ±12 (about 1.5 × the validated shift SD). The validated record (DATA-06, Open-Meteo daily moisture,
-  546 stable shifts Dec 2025 – Oct 2026): by shift bias -0.9, SD 7.3, MAE 5.7, r 0.92 (86 % within ±10 kg/tHM); one
-  day SD 6.5; one week SD 5.4 (RH-scaled record: 7.8 / 7.0 / 5.8). Oxygen balance with the analyser's ηCO: SD 4.8, r
-  0.97. Last 14 days to 7 Oct 2026: bias -2.3, SD 4.2 over 38 stable shifts (95 % within ±10 kg/tHM).
+  its SD within ±12 (about twice the validated shift SD). The validated record (DATA-06, dry fuel basis, Open-Meteo
+  daily moisture, 587 stable shifts 17 Dec 2025 – 17 Nov 2026): by shift bias +0.4, SD 6.0, MAE 4.5, r 0.93 (90 % within
+  ±10 kg/tHM); one day SD 5.0; one week SD 2.4. Oxygen balance with the analyser's ηCO: SD 5.4, r 0.95.
 * A warning appears when the latest scored shift is more than 2 days old; then the check is for that older period.
 * **What to make of it.** On track means the coke figures of the plans can be read at face value within about
-  ±8 kg/tHM per shift and ±5 kg/tHM per day. "Check before trusting the plan" means the calibration window no longer
+  ±6 kg/tHM per shift and ±5 kg/tHM per day. "Check before trusting the plan" means the calibration window no longer
   describes the furnace (a gas-distribution change, a heat-load excursion, an analyser or meter fault): blend
   rankings still hold better than the absolute coke figure.
 
@@ -140,23 +140,22 @@ The page opens with the model against the furnace, before any plan.
 * **How it is shown** (`utils.coke_energy.transit`): Lin's concordance correlation coefficient (CCC = r × C_b, 1 only
   when the series are identical), Bland–Altman bias and 95 % limits, per averaging window; a fit of the window spread
   SD(W)² = A/W² (transit) + B/W (random) + C (floor); and the cross-correlation of shift-to-shift movements by lag.
-* **Result on 569 stable shifts, 2025-09-13 – 2026-10-07** (pipeline result with Open-Meteo daily moisture; the
-  moisture basis changes these figures by less than 0.1 kg/tHM):
+* **Result on 615 stable shifts, 6 Sep 2025 – 17 Nov 2026** (dry fuel basis, DATA-17):
 
   | Window | Windows | Bias, kg/tHM | SD | 95 % band | CCC |
   |---|---:|---:|---:|---:|---:|
-  | Shift (8 h) | 569 | +0.5 | 11.2 | ±22 | 0.86 |
-  | 1 day | 200 | +0.4 | 7.9 | ±15 | 0.92 |
-  | 2 days | 87 | +0.7 | 6.3 | ±12 | 0.93 |
-  | 3 days | 60 | +0.8 | 5.8 | ±11 | 0.94 |
-  | 5 days | 34 | +0.6 | 5.2 | ±10 | 0.92 |
-  | 1 week | 23 | +0.4 | 5.1 | ±10 | 0.92 |
+  | Shift (8 h) | 615 | 0.0 | 10.6 | ±21 | 0.87 |
+  | 1 day | 147 | +0.6 | 6.1 | ±12 | 0.92 |
+  | 2 days | 75 | +0.6 | 4.2 | ±8 | 0.96 |
+  | 3 days | 49 | +0.4 | 4.2 | ±8 | 0.93 |
+  | 5 days | 29 | 0.0 | 2.3 | ±5 | 0.97 |
+  | 1 week | 20 | 0.0 | 3.1 | ±6 | 0.96 |
 
-  C_b stays at 0.99–1.00: no level or scale difference, the CCC is limited by scatter, and the scatter averages
-  away to a floor of about ±5 kg/tHM SD over a week, which is instrument drift inside the 14-day offset window.
-  Shift-to-shift movements correlate 0.35 with the charged coke one shift earlier and 0.20 with the charged
-  coke one shift later: burnt follows charged, not the reverse. The uncalibrated oxygen balance closes on the charged
-  coke within 1.4 % over three months (1.4 % over six); coke in transit (≈ 133 t) is at most 0.3 % of that.
+  There is no level or scale difference: the CCC is limited by scatter, and the scatter averages away to about
+  ±3 kg/tHM SD over a week. Shift-to-shift movements correlate 0.59 within the shift, 0.43 with the charged coke one
+  shift earlier and 0.39 with the charged coke one shift later. The uncalibrated oxygen balance at the metered blast
+  gives 3.7 % more coke than is charged (the blast meter reads about 4.6 % above the air the balance needs; DATA-01);
+  the offset removes it. Coke in transit (≈ 133 t) is at most 0.3 % of three months' coke.
   Hourly data (charge dumps): gain 1.04 ± 0.31, no reverse link; 90 coke steps: delay 4 h (2–12 h), complete by 6–7 h.
 * **Limits of this evidence.** The level agreement is partly by construction (the 14-day offset); the spread, its
   decay and the direction of the lag are not. 8-hour shifts with one shared production figure cannot measure a 6–7 h
