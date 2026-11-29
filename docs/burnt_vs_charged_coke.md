@@ -49,8 +49,8 @@ delivered 1.2 kg/tHM above its set-point.
 | Raw burnt − coke:ferrous of the charges 4 h earlier, SD (per-charge coke wet / dry) | 8.40 | 8.40 |
 | Heat loss the balance requires, MJ/tHM (measured on cooling water: 87.5) | 696 | 497 |
 
-The dry basis corrects the level (charged coke 310.5 → 304.3 kg/tHM; charge record against the fuel-rate tag +2.8 →
-+0.4 %) and leaves every scatter where it was: within a week the coke moisture varies by 0.28 points (SD), 0.9 kg/tHM
+The dry basis corrects the level (charged coke 310.5 → 304.3 kg/tHM; charge record against the fuel-rate tag +2.1 →
++0.7 %, median of the stable shifts; −0.3 to +0.3 % by month since Jun 2026, +1.6 to +3.2 % in Dec 2025 – Mar 2026) and leaves every scatter where it was: within a week the coke moisture varies by 0.28 points (SD), 0.9 kg/tHM
 of coke, against 8–10 kg/tHM of charged − burnt scatter per shift. A median of the last three laboratory samples in
 place of each sample changes nothing (FORGE − TRACE per shift 6.05 → 6.06). Thermal response to the fuel delivered over
 the charges 2–8 h before a tap: HMT +0.27 ± 0.07 °C and Si +0.006 ± 0.002 % per kg/tHM (643 taps); out of sample the
