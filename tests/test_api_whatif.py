@@ -175,11 +175,14 @@ def test_a_strata_run_reproduces_the_case_report(api) -> None:
     )
     runs = [c["strata_run"] for c in call(api, "GET", "adm", f"{URL}/cases").json()]
     by_name = {r["result"]["name"]: r["result"] for r in runs}
-    for name in ("Cheapest", "Case 2 blend"):
+    # The run's yard carries page 9's slag basis (as the API's Step 2: coke 302.2, Rs 30,092/tHM; the case report's own
+    # 305.7 / 30,139 without it are reproduced in tests/test_services_whatif.py). The forced case-2 blend runs with the
+    # slag-quality limits lifted (scenarios.run_today), so it is priced below the plan.
+    for name, coke, cost in (("Cheapest", 302.17, 30092), ("Case 2 blend", 302.45, 30075)):
         res = by_name[name]
         assert res["status"] == "ok" and res["facts_version"] == "1.9"
         assert res["production_t_d"] == pytest.approx(2270.0)
-        assert res["coke_kg_thm"] == pytest.approx(305.7, abs=0.3) and res["cost_rs_thm"] == pytest.approx(30139, abs=5)
+        assert res["coke_kg_thm"] == pytest.approx(coke, abs=0.3) and res["cost_rs_thm"] == pytest.approx(cost, abs=5)
     assert by_name["Case 2 blend"]["forced"] and not by_name["Cheapest"]["forced"]
 
 

@@ -255,7 +255,7 @@ coke_energy:
         min_window_charges: 40
         max_windows: 72
         min_windows: 12              # fewer stored windows: default_factor
-        default_factor: 1.70         # 16 Oct-12 Nov 2026: median 1.697, weekly 1.689-1.716
+        default_factor: 1.66         # 16 Oct-12 Nov 2026 on the dry basis (25 Nov 2026): 1.657; 1.697 with the inherent moisture
         read_days: 4                 # per-charge record read per request (memoised 5 min)
     # Data age on the Live Twin (SV-1.9, services.twin_views.source_freshness): the evaluation records the newest
     # time of each source (snapshot flags.sources); a source is stale from this age, h. InfluxDB on the page follows

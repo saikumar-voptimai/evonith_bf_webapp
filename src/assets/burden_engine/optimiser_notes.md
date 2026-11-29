@@ -205,18 +205,29 @@ The page opens with the model against the furnace, before any plan.
   Lloyds CLO 18.6 / Geomin 13.4 / pellet 10.0 %, limestone 13.7 kg/tHM; RAFT 2,214 °C. Maximum production 2,412 t/d
   (charging binds); cheapest level 2,290 t/d at Rs 29,935/tHM; blast ≤ 105,000 Nm³/h → 2,257 t/d. Page-9 LP and the
   engine on the same yard and objective agree within 0.3 pt of share.
-* **Open-Meteo basis** (shipped calibration re-solved at its window mean, 18.45 g/Nm³: ω 0.801, Q_LZ 44.5, Q_UZ
-  21.5 GJ/h; plan day 15 Oct 2026, 15.2 g/Nm³). Same blend and UAT prices: Fixed-ω Rs 30,054/tHM, coke 303.2 kg/tHM.
-* **At the plant prices of 23 Oct 2026 with the slag credit** (DATA-14, ASM-20; slag 340 kg/tHM × 457.85 Rs/t =
-  Rs 156/tHM), Open-Meteo basis: Fixed-ω Rs 29,828/tHM, coke 303.2, sinter 58.0 / Lloyds CLO 18.5 / Geomin 13.5 /
-  pellet 10.0 %, limestone 13.6 kg/tHM; STRATA 1.5 Rs 29,860 ± 12/tHM, coke 302.0 ± 0.4 kg/tHM, sinter 61.5 / Lloyds
-  CLO 16.0 / Geomin 12.5 / pellet 10.0 %, no flux (High certainty). STRATA carries more sinter: sinter reduces faster
-  per unit Fe at its size, and its lime replaces the limestone. Cheapest level 2,303 t/d at Rs 29,623/tHM (Fixed-ω) and
-  2,283 t/d at Rs 29,647 (STRATA); maximum 2,412 t/d (charging) in both. Value of limits at 2,270 t/d: hot blast
-  +40 °C Rs 185 (Fixed-ω) / 197 (STRATA) per tHM, slag cap +10 kg/tHM 61 / 64, CaO/SiO₂ floor −0.01 30 / 29.
-* Pellet share at 2,270 t/d (rest re-optimised, plant prices, Open-Meteo basis): STRATA-ω cost is flat within Rs 50/tHM
-  between 0 and 12.5 % pellet (lowest Rs 29,830 at 5 %); coke falls about 1.2 kg/tHM per 2.5 pt; tiers High to 15 %,
-  Medium to 20 %, Low to 25 %, Investigate above. Fixed-ω coke is flat and its cost rises with the pellet price.
+* **Reference plan on the present basis** (recomputed 29 Nov 2026: shipped calibration on the dry fuel basis, 81
+  shifts at 17.8 g/Nm³, ω 0.787, Q_LZ 28.9, Q_UZ 14.7 GJ/h; reference yard at the plant prices of 23 Oct 2026 with the
+  slag credit, DATA-14, ASM-20; page 9's slag basis; plan day 15 Oct 2026 at 15.2 g/Nm³; PCI 190 and nut coke 70 kg/tHM
+  dry, the plant's rates; 2,270 t/d). Fixed-ω: Rs 29,757/tHM, coke 288.4 kg/tHM dry (295.4 as charged), fuel rate
+  548.4 dry, sinter 62.5 / Geomin 17.1 / NMDC ROM 10.4 / pellet 10.0 %, quartz 0.3 kg/tHM. STRATA 1.5: Rs 29,734 ±
+  11/tHM, coke 287.7 ± 0.4 kg/tHM dry, sinter 62.6 / Geomin 14.2 / Lloyds CLO 13.2 / pellet 10.0 %, quartz 3.7 kg/tHM
+  (High certainty). STRATA takes Lloyds CLO in place of NMDC ROM: the ROM lump reduces slowest at its size. Binding in
+  both: Al₂O₃ cap, CaO/SiO₂ floor, pellet floor, slag cap. Cheapest level 2,284 t/d at Rs 29,568/tHM (Fixed-ω) and
+  2,276 t/d at Rs 29,534 ± 16 (STRATA, High), both at hot blast 1,230 °C; maximum 2,397 t/d (charging binds) at
+  Rs 30,537 and Rs 30,377 ± 46 (STRATA Low: pellet 20 % and 99.8 t/h are outside what BF-02 ran). Value of limits at
+  2,270 t/d, Fixed-ω / STRATA, Rs/tHM: hot blast +40 °C 176 / 188, slag cap +10 kg/tHM 51 / 46, CaO/SiO₂ floor −0.01
+  3 / 2; pellet floor −2 pt 42 under Fixed-ω.
+* **Against the figures of 25 Oct 2026** (Fixed-ω coke 303.2 kg/tHM, Rs 29,828/tHM; same yard, prices and plan day,
+  earlier fuel basis, calibration's own slag rule): the coke is about 15 kg/tHM lower. Three changes act: PCI and nut
+  coke are entered dry (more fuel in the plan than 190 less its moisture and 70 as charged); the recalibrated shipped
+  calibration has lower fuels of its own and lower heat losses; page 9's slag basis (11 Nov 2026) removes the
+  limestone. Coke and cost figures in decks and documents dated before 25 Nov 2026 are on the earlier basis and are
+  not comparable with these.
+* Pellet share at 2,270 t/d (pellet pinned, rest re-optimised, 10 % yard floor relaxed): STRATA-ω coke falls about
+  1.2 kg/tHM per 2.5 pt of pellet (293.3 at 0 %, 281.1 at 25 %); its cost is flat within Rs 35/tHM between 0 and
+  12.5 % pellet (Rs 29,712 at 0 %) and rises to Rs 29,838 at 25 %; tiers High to 15 %, Medium to 20 %, Low to 25 %,
+  Investigate above. Fixed-ω coke is flat (288.4) and its cost rises by about Rs 53/tHM per 2.5 pt with the pellet
+  price.
 
 ## 8. What the engine does not see
 

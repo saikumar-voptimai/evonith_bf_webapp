@@ -62,6 +62,10 @@ def test_k_arr_uses_the_coke_to_ferrous_ratio_of_the_last_hour() -> None:
     )
     assert hf.k_arr(rec, "2026-05-01 02:00", 1700.0) == pytest.approx(27.3 * 0.99 / 156.0 * 1700.0)
     assert hf.k_arr(rec, "2026-05-01 05:00", 1700.0) is None  # no record of the last hour
+    # the laboratory's total moisture, where the loader joined it, is the dry basis (25 Nov 2026)
+    on_tm = rec.assign(**{"COKE_TM%": [2.5, 2.5, float("nan")]})
+    assert hf.k_arr(on_tm, "2026-05-01 02:00", 1700.0) == pytest.approx(27.3 * 0.975 / 156.0 * 1700.0)
+    assert hf.k_arr(on_tm, "2026-05-01 03:00", 1700.0) == pytest.approx(31.5 * 0.99 / 156.0 * 1700.0)  # no TM: dataset
 
 
 def _rows(model_err, persistence_err) -> pd.DataFrame:

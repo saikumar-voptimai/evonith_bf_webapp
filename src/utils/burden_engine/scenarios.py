@@ -661,4 +661,8 @@ def value_of_limits(eng: Engine, prod_t_day: float, s: Settings, L: Limits,
             continue
         rows.append(dict(change=label, saving_rs_thm=base["cost"]["total"] - r["cost"]["total"],
                          note=", ".join(b for b in r["binding"] if not b.startswith(("min share", "max share")))))
-    return pd.DataFrame(rows).sort_values("saving_rs_thm", ascending=False, na_position="last")
+    # savings equal within Rs 0.000001 (the relaxations that do not bind: +-1e-13) keep the order of the steps, so
+    # the table is the same on every platform
+    out = pd.DataFrame(rows)
+    order = pd.to_numeric(out["saving_rs_thm"], errors="coerce").round(6) + 0.0
+    return out.loc[order.sort_values(ascending=False, na_position="last", kind="stable").index]

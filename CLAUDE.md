@@ -1089,6 +1089,13 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   snapshots carry `versions.coke_basis` (`services.twin.COKE_BASIS`); `due_windows` takes stored windows of the
   backfill period on another basis (after a release run `twin.evaluate` with `backfill_hours: 168` once). Page 9's
   fuel-ash inputs already used `tm` (`data/bmo/context_provider.py`). Tests `tests/test_coke_energy_fuel_moisture.py`.
+  **One source of truth (29 Nov 2026):** the branch `feature/coke-moisture-dry-basis` (a second implementation of the
+  same change: TM mapped into `COKE_MOIST%` by the dataset builder with a default TM, band left at -9..+15 %, STRATA
+  seed and posterior refitted, COKE facts restated) is merged here with this branch's design kept throughout; taken
+  from it: `hmt_forecast.k_arr` reads `COKE_TM%` where joined, the charged-now default factor 1.70 -> 1.66
+  (`charge_record.Settings`), `value_of_limits` keeps the step order among equal savings (the fixture no longer
+  depends on the platform), the test fakes patch `sources.fetch_fuel_moisture` (those tests read the plant database
+  before), and the reference results of `optimiser_notes.md` section 7 recomputed on the present basis.
 - Calibration console (SV-4.6, `/admin/calibration`): `services/calibration_console.py` reads what `calibration.nightly`
   stored (`day_calibration`, now with the window's `mask` = `utils.burden_engine.calibration.shift_mask` over
   `whatif.STABLE_BOUNDS` and the calibration `settings`; values unrounded = `live_calibration`), the Jacobian cache

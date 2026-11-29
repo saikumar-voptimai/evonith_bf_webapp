@@ -252,7 +252,13 @@ baseline)** — omega held at the calibration, ASM-01; the default on the page, 
   calibration at 18.45 g/Nm³, plan day 15 Oct 2026 at 15.2 g/Nm³): Fixed-ω ₹29,828/tHM (sinter 58.0 / Lloyds CLO 18.5 /
   Geomin 13.5 / pellet 10.0 %, limestone 13.6 kg, coke 303.2); STRATA-ω ₹29,860 ± 12/tHM (sinter 61.5 / Lloyds CLO 16.0 /
   Geomin 12.5 / pellet 10.0 %, no flux, coke 302.0 ± 0.4, High). At the UAT prices: ₹30,054 and ₹30,095 (case report
-  basis, 15 g/Nm³: ₹30,139).
+  basis, 15 g/Nm³: ₹30,139). Those are the figures of 25 Oct 2026 (earlier fuel basis, the calibration's own slag
+  rule). On the present basis (29 Nov 2026: shipped calibration on the dry fuel basis, 17.8 g/Nm³; page 9's slag
+  basis; PCI 190 and nut coke 70 kg/tHM dry): Fixed-ω ₹29,757/tHM (sinter 62.5 / Geomin 17.1 / NMDC ROM 10.4 / pellet
+  10.0 %, quartz 0.3 kg, coke 288.4 dry); STRATA-ω ₹29,734 ± 11/tHM (sinter 62.6 / Geomin 14.2 / Lloyds CLO 13.2 /
+  pellet 10.0 %, quartz 3.7 kg, coke 287.7 ± 0.4 dry, High). The sweep table further below is on the earlier basis;
+  on the present one STRATA-ω coke falls 1.2 kg/tHM per 2.5 pt of pellet and its cost is flat within ₹35/tHM from 0
+  to 12.5 % pellet (`src/assets/burden_engine/optimiser_notes.md`, section 7).
 
 ### Out-of-sample test (GAS-20, VAL-01..12)
 
