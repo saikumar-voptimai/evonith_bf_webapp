@@ -1,5 +1,5 @@
 {
- "version": "STRATA 1.5 (2026-10-25): STRATA-omega on STRATA-Flow network solves; blast moisture = Open-Meteo daily RH at Wardha (in the balance, no moisture data term); RI and RDI from the Evonith laboratory tests (set T26), beta 0, n 1, ore RDI as shaft fines, Lloyds fines oversize without size credit, Donimalai oversize return as Donimalai; blend scales per group, other-operation channel and nut coke from the AR(1) posterior (Dec 2025 - Oct 2026); no production channel (strict 2023-24 test)",
+ "version": "STRATA 1.5 (2026-10-25; dry fuel basis 2026-11-29): STRATA-omega on STRATA-Flow network solves; blast moisture = Open-Meteo daily RH at Wardha (in the balance, no moisture data term); coke and nut coke on the dry basis (charge record less the total moisture), PCI as recorded; RI and RDI from the Evonith laboratory tests (set T26), beta 0, n 1, ore RDI as shaft fines, Lloyds fines oversize without size credit, Donimalai oversize return as Donimalai; blend scales per group, other-operation channel and nut coke from the AR(1) posterior (Dec 2025 - Oct 2026); no production channel (strict 2023-24 test)",
  "materials": {
   "sinter": {
    "ri_pct": 66.0,
@@ -2991,11 +2991,11 @@
   ],
   "mean": [
    1.0,
-   0.0004028572072836267,
-   3.117616431263494e-05,
-   5.158530280595781e-05,
-   4.290740139934808e-05,
-   3.117616431263494e-05
+   0.0003793848462617024,
+   3.3605090706743766e-05,
+   5.5604299571467776e-05,
+   4.625030525103394e-05,
+   3.3605090706743766e-05
   ],
   "cov": [
    [
@@ -3008,49 +3008,49 @@
    ],
    [
     0.0,
-    1.8334361104685196e-07,
-    8.154267666953444e-09,
-    1.3492370727278637e-08,
-    1.1222626118951388e-08,
-    8.154267666953444e-09
+    1.8443623500547342e-07,
+    7.97066013397154e-09,
+    1.3188566510334352e-08,
+    1.0969929153455676e-08,
+    7.97066013397154e-09
    ],
    [
     0.0,
-    8.154267666953464e-09,
-    3.1625618657964604e-08,
-    5.2328987573230094e-08,
-    4.352598031792036e-08,
-    3.1625618657964604e-08
+    7.970660133971547e-09,
+    3.176956323904232e-08,
+    5.2567163916147354e-08,
+    4.3724089612496387e-08,
+    3.176956323904232e-08
    ],
    [
     0.0,
-    1.3492370727278671e-08,
-    5.23289875732301e-08,
-    8.658559284024155e-08,
-    7.201979217552802e-08,
-    5.23289875732301e-08
+    1.3188566510334363e-08,
+    5.2567163916147354e-08,
+    8.697968874785205e-08,
+    7.234759157531618e-08,
+    5.2567163916147354e-08
    ],
    [
     0.0,
-    1.1222626118951418e-08,
-    4.352598031792036e-08,
-    7.201979217552802e-08,
-    5.990431311796255e-08,
-    4.352598031792036e-08
+    1.0969929153455687e-08,
+    4.3724089612496387e-08,
+    7.234759157531618e-08,
+    6.01769686934873e-08,
+    4.3724089612496387e-08
    ],
    [
     0.0,
-    8.154267666953464e-09,
-    3.1625618657964604e-08,
-    5.2328987573230094e-08,
-    4.352598031792036e-08,
-    3.1625618657964604e-08
+    7.970660133971547e-09,
+    3.176956323904232e-08,
+    5.2567163916147354e-08,
+    4.3724089612496387e-08,
+    3.176956323904232e-08
    ]
   ],
-  "note": "blend channel = network physics (x_blend coefficient 1) + b_c = (lam_g - 1) g_c; lam_pellet 1.421 +/- 0.448, lam_lump 0.920 +/- 0.458 (lump = CLO, ROM, Gomti, oversize); AR(1) posterior of the daily change of omega against its 14-day anchor on exact network channels, STRATA 1.5 (Open-Meteo daily blast moisture; no production channel, no moisture term); g_c physics change of omega per wet pt replacing sinter (RI set T26)"
+  "note": "blend channel = network physics (x_blend coefficient 1) + b_c = (lam_g - 1) g_c; lam_pellet 1.397 +/- 0.449, lam_lump 0.913 +/- 0.459 (lump = CLO, ROM, Gomti, oversize); AR(1) posterior of the daily change of omega against its 14-day anchor on exact network channels, STRATA 1.5 on the dry fuel basis of 29 Nov 2026 (Open-Meteo daily blast moisture; no production channel, no moisture term); g_c physics change of omega per wet pt replacing sinter (RI set T26)"
  },
  "priors": {
-  "oper_rel_sd": 0.282,
+  "oper_rel_sd": 0.284,
   "gas_capacity_rel_sd": 0.0
  },
  "support": {
@@ -3102,8 +3102,8 @@
  },
  "sigma": {
   "omega_cal_se": 0.006,
-  "omega_day_sd": 0.0235,
-  "note": "omega_day_sd: out-of-sample RMSE of STRATA 1.5 against the daily omega (expanding test)"
+  "omega_day_sd": 0.0239,
+  "note": "omega_day_sd: out-of-sample RMSE of STRATA 1.5 against the daily omega (expanding test; dry fuel basis)"
  },
  "reference": {
   "R": 0.704,
@@ -3119,64 +3119,56 @@
   "sinter_strength_basis": "latest raw-material strength test (routine, sinter_3, 4 Oct 2026: RI 66.0, RDI 30.06; Jul-Oct 2026 median RI 66.0, RDI 31.0); not from the laboratory report (user decision 23 Oct 2026). Live: the calibration takes the latest strength values"
  },
  "validation": {
-  "method": "day minus its 14-day anchor (the Coke Energy pipeline rolling calibration); channels from network runs of each day (window blend and operation, day blend, day production, day operation; window charging matrix and top gas); parameters estimated on days before the predicted month only (expanding window, refit monthly) or on the other half of the record (time split); skill = 1 - MSE / MSE(Fixed-omega). Coke target: oxygen-balance burnt coke. 175 days, 1 Jan - 7 Oct 2026; blast moisture from the RH estimate.",
+  "method": "day minus its 14-day anchor (the Coke Energy pipeline rolling calibration); channels from network runs of each day (window blend and operation, day blend, day production, day operation; window charging matrix and top gas); parameters estimated on days before the predicted month only (expanding window, refit monthly) or on the other half of the record (time split); skill = 1 - MSE / MSE(Fixed-omega). Coke target: oxygen-balance burnt coke. 175 days, 1 Jan - 7 Oct 2026; blast moisture from the RH estimate. Dry fuel basis (29 Nov 2026): every figure = the figure of this protocol on the full evidence build + its change with the fuel basis on the evidence seed (175 test days; same protocol, rho and sigma_e as the posterior); on the seed itself the dry basis gives rmse 6.15 against Fixed-omega 6.49.",
   "expanding": {
-   "omega_day": 0.144,
-   "coke_day": 0.12,
-   "coke_7d": 0.221,
-   "rmse_coke": 5.99,
-   "rmse_fixed": 6.39
+   "omega_day": 0.127,
+   "coke_day": 0.119,
+   "coke_7d": 0.217,
+   "rmse_coke": 6.09,
+   "rmse_fixed": 6.49
   },
   "time_split": {
    "train Dec-May, test Jun-Oct": {
-    "omega_day": 0.178,
-    "coke_day": 0.095
+    "omega_day": 0.167,
+    "coke_day": 0.101
    },
    "train Jun-Oct, test Jan-May": {
-    "omega_day": 0.072,
-    "coke_day": 0.111
+    "omega_day": 0.065,
+    "coke_day": 0.117
    }
   },
   "alternatives": {
    "STRATA 1.5 (final)": {
-    "coke_day": 0.12,
-    "coke_7d": 0.221,
-    "omega_day": 0.144,
-    "rmse_coke": 5.99,
-    "split_dec_may": 0.095,
-    "split_jun_oct": 0.111
+    "coke_day": 0.119,
+    "coke_7d": 0.217,
+    "omega_day": 0.127,
+    "rmse_coke": 6.09,
+    "split_dec_may": 0.101,
+    "split_jun_oct": 0.117
    },
    "with moisture term (STRATA 1.4 form)": {
-    "coke_day": 0.089,
-    "coke_7d": 0.2,
-    "omega_day": 0.088,
-    "rmse_coke": 6.1,
-    "split_dec_may": 0.096,
-    "split_jun_oct": 0.114
+    "coke_day": 0.085,
+    "coke_7d": 0.205,
+    "omega_day": 0.071,
+    "rmse_coke": 6.21,
+    "split_dec_may": 0.092,
+    "split_jun_oct": 0.12
    },
    "with production channel": {
-    "coke_day": 0.102,
-    "coke_7d": 0.21,
-    "omega_day": 0.146,
-    "rmse_coke": 6.06,
-    "split_dec_may": 0.021,
-    "split_jun_oct": 0.134
+    "coke_day": 0.095,
+    "coke_7d": 0.203,
+    "omega_day": 0.129,
+    "rmse_coke": 6.18,
+    "split_dec_may": 0.019,
+    "split_jun_oct": 0.136
    },
    "without nut-coke term": {
-    "coke_day": 0.105,
-    "coke_7d": 0.185,
-    "omega_day": 0.099,
-    "rmse_coke": 6.05,
-    "split_dec_may": 0.12,
-    "split_jun_oct": 0.102
-   },
-   "with PCI term": {
-    "coke_day": 0.098,
-    "coke_7d": 0.232,
-    "omega_day": 0.129,
-    "rmse_coke": 6.07,
-    "split_dec_may": 0.043,
-    "split_jun_oct": 0.095
+    "coke_day": 0.108,
+    "coke_7d": 0.188,
+    "omega_day": 0.103,
+    "rmse_coke": 6.14,
+    "split_dec_may": 0.124,
+    "split_jun_oct": 0.113
    }
   },
   "v14_expanding": {
@@ -3207,14 +3199,14 @@
     "rom": 0.1,
     "gomti": 0.0,
     "oversize": 0.1,
-    "realised": 296.8,
-    "fixed_omega": 296.6,
-    "strata": 296.0,
-    "rmse_fixed": 3.96,
-    "rmse_strata": 4.02,
-    "skill": -0.028,
-    "bias": 0.8,
-    "se_bias": 1.06,
+    "realised": 290.9,
+    "fixed_omega": 290.4,
+    "strata": 289.9,
+    "rmse_fixed": 4.12,
+    "rmse_strata": 4.16,
+    "skill": -0.013,
+    "bias": 1.02,
+    "se_bias": 1.12,
     "verdict": "Neutral"
    },
    {
@@ -3225,14 +3217,14 @@
     "rom": 0.5,
     "gomti": 6.9,
     "oversize": 0.0,
-    "realised": 304.3,
-    "fixed_omega": 301.4,
-    "strata": 301.8,
-    "rmse_fixed": 7.72,
-    "rmse_strata": 7.49,
-    "skill": 0.058,
-    "bias": 2.48,
-    "se_bias": 2.51,
+    "realised": 298.5,
+    "fixed_omega": 295.4,
+    "strata": 295.9,
+    "rmse_fixed": 7.85,
+    "rmse_strata": 7.55,
+    "skill": 0.074,
+    "bias": 2.67,
+    "se_bias": 2.46,
     "verdict": "Modelled only"
    },
    {
@@ -3243,14 +3235,14 @@
     "rom": 0.1,
     "gomti": 0.0,
     "oversize": 9.9,
-    "realised": 307.8,
-    "fixed_omega": 306.5,
-    "strata": 306.8,
-    "rmse_fixed": 6.39,
-    "rmse_strata": 5.98,
-    "skill": 0.125,
-    "bias": 0.99,
-    "se_bias": 1.39,
+    "realised": 301.4,
+    "fixed_omega": 299.9,
+    "strata": 300.0,
+    "rmse_fixed": 6.42,
+    "rmse_strata": 6.01,
+    "skill": 0.126,
+    "bias": 1.4,
+    "se_bias": 1.4,
     "verdict": "Supported"
    },
    {
@@ -3261,14 +3253,14 @@
     "rom": 12.3,
     "gomti": 0.0,
     "oversize": 0.0,
-    "realised": 304.6,
-    "fixed_omega": 303.5,
-    "strata": 303.5,
-    "rmse_fixed": 9.3,
-    "rmse_strata": 8.36,
-    "skill": 0.193,
-    "bias": 1.05,
-    "se_bias": 2.9,
+    "realised": 299.9,
+    "fixed_omega": 298.3,
+    "strata": 298.4,
+    "rmse_fixed": 9.4,
+    "rmse_strata": 8.55,
+    "skill": 0.174,
+    "bias": 1.43,
+    "se_bias": 3.1,
     "verdict": "Supported"
    },
    {
@@ -3279,13 +3271,13 @@
     "rom": 4.0,
     "gomti": 0.0,
     "oversize": 5.1,
-    "realised": 293.6,
-    "fixed_omega": 292.0,
-    "strata": 291.4,
-    "rmse_fixed": 1.59,
-    "rmse_strata": 2.19,
-    "skill": -0.902,
-    "bias": 2.19,
+    "realised": 288.9,
+    "fixed_omega": 287.3,
+    "strata": 286.6,
+    "rmse_fixed": 1.64,
+    "rmse_strata": 2.33,
+    "skill": -1.032,
+    "bias": 2.33,
     "se_bias": null,
     "verdict": "Modelled only"
    },
@@ -3297,14 +3289,14 @@
     "rom": 0.2,
     "gomti": 0.0,
     "oversize": 0.0,
-    "realised": 313.9,
-    "fixed_omega": 314.8,
-    "strata": 314.9,
-    "rmse_fixed": 5.43,
+    "realised": 308.0,
+    "fixed_omega": 308.9,
+    "strata": 309.1,
+    "rmse_fixed": 5.46,
     "rmse_strata": 5.34,
-    "skill": 0.034,
-    "bias": -1.08,
-    "se_bias": 1.54,
+    "skill": 0.047,
+    "bias": -1.14,
+    "se_bias": 1.52,
     "verdict": "Supported"
    },
    {
@@ -3315,14 +3307,14 @@
     "rom": 0.2,
     "gomti": 0.0,
     "oversize": 9.9,
-    "realised": 315.5,
-    "fixed_omega": 311.5,
-    "strata": 311.5,
-    "rmse_fixed": 5.87,
-    "rmse_strata": 5.68,
-    "skill": 0.064,
-    "bias": 3.95,
-    "se_bias": 1.9,
+    "realised": 310.1,
+    "fixed_omega": 306.4,
+    "strata": 306.5,
+    "rmse_fixed": 5.69,
+    "rmse_strata": 5.39,
+    "skill": 0.104,
+    "bias": 3.65,
+    "se_bias": 1.81,
     "verdict": "Modelled only"
    },
    {
@@ -3333,14 +3325,14 @@
     "rom": 7.9,
     "gomti": 0.0,
     "oversize": 0.0,
-    "realised": 306.2,
-    "fixed_omega": 306.4,
-    "strata": 307.1,
-    "rmse_fixed": 4.4,
-    "rmse_strata": 4.37,
-    "skill": 0.014,
-    "bias": -0.9,
-    "se_bias": 1.37,
+    "realised": 299.2,
+    "fixed_omega": 299.8,
+    "strata": 300.3,
+    "rmse_fixed": 4.83,
+    "rmse_strata": 4.75,
+    "skill": 0.035,
+    "bias": -1.12,
+    "se_bias": 1.57,
     "verdict": "Supported"
    },
    {
@@ -3351,14 +3343,14 @@
     "rom": 4.4,
     "gomti": 0.0,
     "oversize": 6.8,
-    "realised": 297.5,
-    "fixed_omega": 299.9,
-    "strata": 297.0,
-    "rmse_fixed": 7.57,
-    "rmse_strata": 6.47,
-    "skill": 0.27,
-    "bias": 0.54,
-    "se_bias": 2.44,
+    "realised": 292.1,
+    "fixed_omega": 294.6,
+    "strata": 291.6,
+    "rmse_fixed": 7.61,
+    "rmse_strata": 6.52,
+    "skill": 0.267,
+    "bias": 0.58,
+    "se_bias": 2.46,
     "verdict": "Modelled only"
    },
    {
@@ -3369,14 +3361,14 @@
     "rom": 3.6,
     "gomti": 0.4,
     "oversize": 2.4,
-    "realised": 306.7,
-    "fixed_omega": 306.4,
-    "strata": 306.4,
-    "rmse_fixed": 6.39,
-    "rmse_strata": 5.99,
-    "skill": 0.12,
-    "bias": 0.34,
-    "se_bias": 0.74,
+    "realised": 300.8,
+    "fixed_omega": 300.4,
+    "strata": 300.4,
+    "rmse_fixed": 6.49,
+    "rmse_strata": 6.09,
+    "skill": 0.119,
+    "bias": 0.46,
+    "se_bias": 0.77,
     "verdict": "Supported"
    },
    {
@@ -3387,13 +3379,13 @@
     "rom": 15.8,
     "gomti": 0.0,
     "oversize": 0.0,
-    "realised": 305.7,
-    "fixed_omega": 307.1,
-    "strata": 307.5,
-    "rmse_fixed": 6.97,
-    "rmse_strata": 5.89,
-    "skill": 0.285,
-    "bias": -1.72,
+    "realised": 299.8,
+    "fixed_omega": 301.0,
+    "strata": 301.4,
+    "rmse_fixed": 6.75,
+    "rmse_strata": 5.8,
+    "skill": 0.261,
+    "bias": -1.51,
     "se_bias": 1.7,
     "verdict": "Supported"
    },
@@ -3405,14 +3397,14 @@
     "rom": 1.1,
     "gomti": 0.0,
     "oversize": 3.3,
-    "realised": 308.9,
-    "fixed_omega": 310.0,
-    "strata": 309.4,
-    "rmse_fixed": 6.95,
-    "rmse_strata": 6.53,
-    "skill": 0.117,
-    "bias": -0.48,
-    "se_bias": 1.84,
+    "realised": 303.1,
+    "fixed_omega": 304.3,
+    "strata": 303.6,
+    "rmse_fixed": 6.96,
+    "rmse_strata": 6.56,
+    "skill": 0.112,
+    "bias": -0.51,
+    "se_bias": 1.82,
     "verdict": "Supported"
    }
   ],
@@ -3572,24 +3564,25 @@
     },
     "note": "STRATA 1.4 strict test on the day-of-year RH-scaled ambient moisture (+ steam), 413 days"
    },
-   "note": "STRATA 1.5 is better than Fixed-omega on the strict 2023-24 test (RMSE 8.00 against 8.23, t -1.9). Both are higher than on the RH-scaled climatology (7.40 / 7.95): in 2023-24 (steam injection 0-2.9 t/h) the burnt coke did not follow the day-to-day ambient moisture, so the daily series widens the energy-model gap in that period. Day-level per-ore credit test fails for Fixed-omega and STRATA in 2023-24 (CLO and NMDC over-credited): an unmodelled sinter-related effect; the 2026 credit test passes (joint p 0.45)"
+   "note": "STRATA 1.5 is better than Fixed-omega on the strict 2023-24 test (RMSE 8.00 against 8.23, t -1.9). Both are higher than on the RH-scaled climatology (7.40 / 7.95): in 2023-24 (steam injection 0-2.9 t/h) the burnt coke did not follow the day-to-day ambient moisture, so the daily series widens the energy-model gap in that period. Day-level per-ore credit test fails for Fixed-omega and STRATA in 2023-24 (CLO and NMDC over-credited): an unmodelled sinter-related effect; the 2026 credit test passes (joint p 0.45)",
+   "fuel_basis": "The 2023-24 data set (DATA-15) carried the total moisture of coke and nut coke, so its coke and nut coke are on the dry basis; its PCI was taken less the inherent moisture (about 1 %), which moves burnt and modelled coke alike. Not re-run on 29 Nov 2026 (the data set is not in the workspace)."
   },
   "verdict_rule": "Supported: n >= 10, skill > 0, |bias| < 2 SE (AR-adjusted n); Disputed: n >= 10 and skill < -0.05 or |bias| >= 2 SE; Modelled only: n < 10",
   "note": "STRATA 1.5 on the Open-Meteo daily moisture: 2026 expanding test RMSE 5.99 against Fixed-omega 6.39 kg/tHM (STRATA 1.4 on the RH-scaled record: 6.44 against 6.94); both 2026 time splits and the strict 2023-24 test better than Fixed-omega. Pellet + oversize (6 days, June 2026, first month of pellet) remains biased; families with fewer than 10 days are modelled only."
  },
  "channel_scales": {
-  "lam_pellet": 1.4213987523887308,
-  "lam_lump": 0.91964906104991,
-  "sd_pellet": 0.4478937457158164,
-  "sd_lump": 0.45834003054853245,
+  "lam_pellet": 1.3968460734955046,
+  "lam_lump": 0.9133889414774645,
+  "sd_pellet": 0.4492263596345103,
+  "sd_lump": 0.45938191786332644,
   "cov_pellet_lump": [
    [
-    0.20060880745134443,
-    -0.02198342445691197
+    0.2018043221904744,
+    -0.021488429382444947
    ],
    [
-    -0.021983424456912027,
-    0.21007558360322967
+    -0.021488429382444968,
+    0.21103174645978798
    ]
   ],
   "g_per_pt": {
@@ -3599,7 +3592,7 @@
    "sh_gomti": -0.000534,
    "sh_oversize": -0.000388
   },
-  "rho": 0.6819990594235956,
+  "rho": 0.6858921571597676,
   "n_days": 191,
   "names": [
    "q_pel",
@@ -3616,45 +3609,29 @@
    "d_nut"
   ],
   "mean": [
-   1.4213987523887308,
-   0.91964906104991,
+   1.3968460734955046,
+   0.9133889414774645,
    0.0,
-   0.8020679911901002,
+   0.8732159192257918,
    0.0,
-   0.0009950117140218335
+   0.0008228637785349746
   ],
   "cov": [
    [
-    0.20060880745134443,
-    -0.02198342445691197,
+    0.2018043221904744,
+    -0.021488429382444947,
     0.0,
-    -0.00195833709087121,
+    -0.0019721990848072983,
     0.0,
-    2.8966306362854107e-07
+    -4.954949741929446e-07
    ],
    [
-    -0.021983424456912027,
-    0.21007558360322967,
+    -0.021488429382444968,
+    0.21103174645978798,
     0.0,
-    -0.0022487015803174873,
+    -0.002248986088649501,
     0.0,
-    -4.288872537208052e-07
-   ],
-   [
-    0.0,
-    0.0,
-    0.0,
-    0.0,
-    0.0,
-    0.0
-   ],
-   [
-    -0.0019583370908712095,
-    -0.0022487015803174725,
-    0.0,
-    0.07934469713129651,
-    0.0,
-    1.7930161637930788e-07
+    -6.963569154213653e-07
    ],
    [
     0.0,
@@ -3665,15 +3642,31 @@
     0.0
    ],
    [
-    2.896630636352964e-07,
-    -4.288872537126736e-07,
+    -0.001972199084807377,
+    -0.00224898608864948,
     0.0,
-    1.793016163792492e-07,
+    0.0806882437062899,
     0.0,
-    1.1294146137964904e-07
+    -1.3253256855203037e-06
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   [
+    -4.954949741981478e-07,
+    -6.963569154229558e-07,
+    0.0,
+    -1.3253256855213205e-06,
+    0.0,
+    1.2500736032962127e-07
    ]
   ],
-  "sigma_e": 0.017238932347978853,
+  "sigma_e": 0.017450289216094223,
   "fixed": {
    "q_prod": 0.0,
    "d_humidity_g": 0.0
@@ -3704,7 +3697,8 @@
     0.002394099003991651,
     0.00034648447916820797
    ]
-  }
+  },
+  "basis": "Dry fuel basis (user decisions 25 and 29 Nov 2026): coke and nut coke = charge record less the laboratory's total moisture (a missing value takes the previous measured one), PCI as recorded. The evidence seed's omega_obs, omega_anchor, dobs, K_burnt, K_held and d_nut (dry nut coke) are the day values of the Coke Energy pipeline on that basis (1 Aug 2025 - 25 Nov 2026), entered as the change of each day value against the seed's own build over the 622 shifts stable on both bases; the network channels q_* are those of the seed (the network's response to the basis is below 3 % of a channel). rho and sigma_e from the seed on this basis; posterior at those values."
  },
  "gas_capacity_channel": false,
  "moisture": {
@@ -3712,7 +3706,7 @@
   "se": 0.0,
   "unit": "omega per g/Nm3",
   "source": "open_meteo",
-  "basis": "STRATA 1.5: no moisture data term. Blast moisture = Open-Meteo daily mean RH at Wardha mapped linearly to 7-21 g/Nm3 (RH 26.1 -> 7, 86.2 -> 21 g/Nm3; DATA-11), used in the coke-energy pipeline, the calibration and the balance of every plan. With the day's moisture in the balance the data term is +0.0000 +/- 0.0009 and lowers out-of-sample skill (coke 0.089 with, 0.120 without), so it is dropped (GAS-19). Validation of the series: top-gas H2 rises 0.041 +/- 0.003 pt per g/Nm3 within months in 2026 (wx26/h2) and 0.037 +/- 0.003 in 2023-24 (physical expectation 0.04-0.05; RH-scaled record 0.020 +/- 0.011). STRATA 1.4 (RH-scaled record): a_h 0.0016 +/- 0.0024"
+  "basis": "STRATA 1.5: no moisture data term. Blast moisture = Open-Meteo daily mean RH at Wardha mapped linearly to 7-21 g/Nm3 (RH 26.1 -> 7, 86.2 -> 21 g/Nm3; DATA-11), used in the coke-energy pipeline, the calibration and the balance of every plan. With the day's moisture in the balance the data term lowers out-of-sample skill (coke 0.078 with, 0.102 without; evidence seed, dry fuel basis), so it is dropped (GAS-19). Validation of the series: top-gas H2 rises 0.041 +/- 0.003 pt per g/Nm3 within months in 2026 (wx26/h2) and 0.037 +/- 0.003 in 2023-24 (physical expectation 0.04-0.05; RH-scaled record 0.020 +/- 0.011). STRATA 1.4 (RH-scaled record): a_h 0.0016 +/- 0.0024"
  },
  "validation_v10_lomo": {
   "note": "v1.0 leave-one-month-out CV of the level (kept for reference): physics 0.0288, XGBoost 0.0298, mean 0.0296 (RMSE omega)"
@@ -3733,11 +3727,11 @@
  "operating_scales": {
   "production": 0.0,
   "production_sd": 0.0,
-  "other": 0.8021,
-  "other_sd": 0.2817,
+  "other": 0.8732,
+  "other_sd": 0.2841,
   "corr": 0.0,
   "production_channel": false,
-  "basis": "STRATA 1.5 (as 1.4): no production channel. The physics production part (omega change of the plan blend at the calibration operation but the plan production, TRZ residence) is computed and reported but carries scale 0; other = coke layers, fuels, oxygen, blast, scaled 0.80 +/- 0.28. On the Open-Meteo basis the production channel again lowers out-of-sample coke skill (0.102 with, 0.120 without; GAS-16 retired, GAS-25). Production acts on coke through the balance (heat loss per tHM, GAS-22)"
+  "basis": "STRATA 1.5 (as 1.4): no production channel. The physics production part (omega change of the plan blend at the calibration operation but the plan production, TRZ residence) is computed and reported but carries scale 0; other = coke layers, fuels, oxygen, blast, scaled 0.87 +/- 0.28 (dry fuel basis). The production channel again lowers out-of-sample coke skill (0.080 with, 0.102 without; evidence seed, rho re-estimated per fit; GAS-16 retired, GAS-25). Production acts on coke through the balance (heat loss per tHM, GAS-22)"
  },
  "ri_set": {
   "name": "T26",
@@ -3874,9 +3868,9 @@
   "use": "network solve at the calibration (plus 16 solves for the Jacobian, cached per calibration), one solve per SLP iterate (plan blend) and three per reported plan (blend, blend + production, full operation); between solves the network Jacobian. Reported results carry the number of solves and the distance from the nearest solve."
  },
  "nut_coke": {
-  "coef": 0.000995,
-  "se": 0.000336,
+  "coef": 0.000823,
+  "se": 0.000354,
   "unit": "omega per kg/tHM nut coke",
-  "basis": "STRATA 1.5 posterior (GAS-23): omega rises with nut coke charged in the ore layer (mixed-layer reduction and cohesive-zone permeability), which the network carries only as coke-layer mass (network -0.00019 per kg); out-of-sample coke skill 0.120 with the term, 0.105 without. PCI: no data term (skill 0.098 with it); PCI acts through the balance and the network (-0.000005 omega per kg)"
+  "basis": "STRATA 1.5 posterior (GAS-23), per kg/tHM of dry nut coke: omega rises with nut coke charged in the ore layer (mixed-layer reduction and cohesive-zone permeability), which the network carries only as coke-layer mass (network -0.00019 per kg); out-of-sample coke skill 0.102 with the term, 0.099 without, omega skill 0.130 against 0.102 (evidence seed, rho re-estimated per fit). PCI: no data term; PCI acts through the balance and the network (-0.000005 omega per kg)"
  }
 }

@@ -54,7 +54,8 @@ without any lab chemistry are listed and left out.
 
 **Layout (as page 9).** Each plan opens with its title and a feasibility badge, an overview strip (ore + flux + fuel,
 production, burden Fe, saving against today's blend in Rs lakh/day or the change of production against today), then
-four bordered panels in process order: 💰 Cost (ore, flux, fuel, total), 🔥 Fuel rates (coke dry, nut coke, PCI, total),
+four bordered panels in process order: 💰 Cost (ore, flux, fuel, total), 🔥 Fuel rates (coke dry, nut coke dry, PCI,
+fuel rate; as charged in the caption),
 🌋 Slag (rate, t/d, Al₂O₃, MgO; CaO/SiO₂, T-basicity and IB4 against the plant's own p5–p95 bands, MgO/Al₂O₃) and
 🚚 Charging (coke, nut coke and PCI t/d, charges/h, hot metal per charge, flux rate). With today's blend the panels
 show the change from it. The 🧱 Blend tab is the comparison table beside a donut of the ferrous charge (Plan / Today,
@@ -95,12 +96,12 @@ charging), binding limits with their shadow prices, value in use per tonne of Fe
   dust, packed-bed anchor. Fewer than 10 stable shifts → the shipped Jul–Oct 2026 calibration, and the page says so.
 * **Operating regime**: 14-day medians of HBT, blast, O₂, pressures, ΔP, HMT, Si, production, ηCO, top gas.
   These pre-fill the controls (Step 2) and appear as "today" next to each limit.
-* **Fact register** (`src/config/facts_register.json`, v1.8): every coefficient outside the balance, the plausibility
+* **Fact register** (`src/config/facts_register.json`, v1.10, every fact on the dry fuel basis): every coefficient outside the balance, the plausibility
   bands and the default limits. Retired facts (COKE-17 webapp hand coefficients, DATA-10 regressed RAFT) are
   refused in code.
-* **Bands.** Fuel rate (coke wet + nut + PCI) above 600 kg/tHM is a limit row; below 520 the result is marked
-  infeasible and not reported (a row there would make the optimiser burn coke). HMT outside 1,440–1,520 °C and Si
-  outside 0.20–0.80 % are refused.
+* **Bands.** Fuel rate (coke dry + nut coke dry + PCI, all dry: the basis of the plant's fuel-rate tag) above
+  600 kg/tHM is a limit row; below 520 the result is marked infeasible and not reported (a row there would make the
+  optimiser burn coke). HMT outside 1,440–1,520 °C and Si outside 0.20–0.80 % are refused.
 * **RAFT** is the plant workbook (`utils.energy_balance.raft`) at the input blast moisture (not measured at BF-02;
   default = the day's Open-Meteo estimate, DATA-11).
 
@@ -117,7 +118,7 @@ baseline)** — omega held at the calibration, ASM-01; the default on the page, 
 ```
  omega(plan) = omega_cal                                   14-day calibration (the anchor, ASM-01)
              + [w(blend, op_cal) - w(cal)]                 network blend term (GAS-13)
-             + sum_c (lam_g - 1) g_c (s_c - s_c,cal)       plant-data scale per group: pellet 1.42, lump ore 0.92 (GAS-14)
+             + sum_c (lam_g - 1) g_c (s_c - s_c,cal)       plant-data scale per group: pellet 1.40, lump ore 0.91 (GAS-14)
              + 0 x [w(blend, op_cal, P) - w(blend, op_cal)]           production / TRZ residence: no channel (GAS-16 retired)
              + lam_rest [w(blend, op) - w(blend, op_cal, P)]          coke layers, fuels, O2, blast, 0.80 +/- 0.28
              + 0 x (moisture - moisture_cal)               no moisture term: the day's moisture is in the balance (GAS-19 retired)
@@ -205,8 +206,9 @@ baseline)** — omega held at the calibration, ASM-01; the default on the page, 
   term of pellet replacing sinter), lump ore (Lloyds CLO, Geomin, NMDC ROM, Donimalai, Gomti, oversize), production
   (TRZ residence at the plan's production; scale fixed at 0 since STRATA 1.4) and other operation (coke layers, fuels,
   oxygen, blast). AR(1) Bayesian posterior of the daily change of omega against its 14-day anchor on exact network
-  channels (191 days, 15 Dec 2025 – 7 Oct 2026, Open-Meteo daily moisture), priors N(1, 0.5²): pellet 1.42 ± 0.45,
-  lump 0.92 ± 0.46, other 0.80 ± 0.28. STRATA 1.4 (RH-scaled record) had 1.39 / 0.97 / 0.83. STRATA 1.3 had a
+  channels (191 days, 15 Dec 2025 – 7 Oct 2026, Open-Meteo daily moisture), priors N(1, 0.5²): pellet 1.40 ± 0.45,
+  lump 0.91 ± 0.46, other 0.87 ± 0.28 (dry fuel basis, refit of 29 Nov 2026; 1.42 / 0.92 / 0.80 on the evidence before the
+  restatement, all changes below 0.25 se). STRATA 1.3 had a
   production channel (0.59 ± 0.30); it was removed after the strict 2023–24 test (below). Stored as (x_blend = 1, b_c = (λ_g − 1) g_c) so
   `PlanOmega` reads them as in v1.0.
 * **Blast moisture** (DATA-11, STRATA 1.5): the day's Open-Meteo relative humidity at Wardha mapped to 7–21 g/Nm³.
@@ -218,10 +220,15 @@ baseline)** — omega held at the calibration, ASM-01; the default on the page, 
   balance (+0.8 kg/tHM per g/Nm³). Study: project document `claude/moisture_open_meteo_study.md`.
 * **PCI and nut coke** vary shift to shift. Both enter (1) the two-zone balance of every shift and plan (carbon,
   energy, H₂), (2) the network's other-operation channel (nut coke −0.0002 ω per kg as coke-layer mass, PCI about 0)
-  and, for nut coke, (3) a data term +0.0010 ± 0.0003 ω per kg (GAS-23: nut coke mixed in the ore layer raises the
-  shaft efficiency; out-of-sample coke skill 0.120 with it, 0.105 without). A PCI data term lowers the
-  skill (0.098) and is not used. The page defaults PCI to the live tag's 1-h mean (else the regime window's median) and nut coke to 70 kg/tHM
-  (user decision 7 Nov 2026); an override replaces either.
+  and, for nut coke, (3) a data term +0.0008 ± 0.0004 ω per kg of dry nut coke (GAS-23: nut coke mixed in the ore layer raises the
+  shaft efficiency; out-of-sample coke skill 0.119 with it, 0.108 without). A PCI data term is not used. The page defaults PCI to the live tag's 1-h mean (else the regime window's median) and nut coke to 70 kg/tHM
+  (user decision 7 Nov 2026); an override replaces either. The PCI and nut-coke inputs (config, page, API, the live
+  tag, the regime median, the calibration) are the plant's rates, dry; `scenarios.pci_as_injected` and
+  `scenarios.nut_as_charged` convert them once to the engine's `Settings.pci_plant` (as injected) and
+  `Settings.nut_plant` (as charged) at the moistures of the calibration (70 dry nut coke is about 74 as charged; the
+  coal carries about 1.5 %). Fuel figures are reported on the plant's basis (coke dry + nut coke dry + PCI = fuel
+  rate, BAND-01), the as-charged / as-injected figures beside them (`scenarios.fuel_split`); costs and charging
+  tonnes stay on the as-charged tonnes.
 * **Uncertainty and certainty** (`omega_model.OmegaModel`): σ(omega) from the posterior of the blend scales, the
   other-operation scale and the nut-coke coefficient, converted with the loop-inclusive dK/dω.
   Tiers (GAS-18): **High** σ ≤ 2 kg/tHM and inside the 1st–99th percentile of what BF-02 ran; **Medium** σ ≤ 5 and
@@ -245,7 +252,13 @@ baseline)** — omega held at the calibration, ASM-01; the default on the page, 
   calibration at 18.45 g/Nm³, plan day 15 Oct 2026 at 15.2 g/Nm³): Fixed-ω ₹29,828/tHM (sinter 58.0 / Lloyds CLO 18.5 /
   Geomin 13.5 / pellet 10.0 %, limestone 13.6 kg, coke 303.2); STRATA-ω ₹29,860 ± 12/tHM (sinter 61.5 / Lloyds CLO 16.0 /
   Geomin 12.5 / pellet 10.0 %, no flux, coke 302.0 ± 0.4, High). At the UAT prices: ₹30,054 and ₹30,095 (case report
-  basis, 15 g/Nm³: ₹30,139).
+  basis, 15 g/Nm³: ₹30,139). Those are the figures of 25 Oct 2026 (earlier fuel basis, the calibration's own slag
+  rule). On the present basis (29 Nov 2026: shipped calibration on the dry fuel basis, 17.8 g/Nm³; page 9's slag
+  basis; PCI 190 and nut coke 70 kg/tHM dry): Fixed-ω ₹29,757/tHM (sinter 62.5 / Geomin 17.1 / NMDC ROM 10.4 / pellet
+  10.0 %, quartz 0.3 kg, coke 288.4 dry); STRATA-ω ₹29,734 ± 11/tHM (sinter 62.6 / Geomin 14.2 / Lloyds CLO 13.2 /
+  pellet 10.0 %, quartz 3.7 kg, coke 287.7 ± 0.4 dry, High). The sweep table further below is on the earlier basis;
+  on the present one STRATA-ω coke falls 1.2 kg/tHM per 2.5 pt of pellet and its cost is flat within ₹35/tHM from 0
+  to 12.5 % pellet (`src/assets/burden_engine/optimiser_notes.md`, section 7).
 
 ### Out-of-sample test (GAS-20, VAL-01..12)
 
@@ -262,6 +275,10 @@ on the Open-Meteo daily RH), so skills are compared within a basis and RMSEs acr
 | Expanding, 7-day | +0.219 | +0.221 | +0.221 |
 | Train Dec–May, test Jun–Oct, day | +0.061 | +0.147 | +0.095 |
 | Train Jun–Oct, test Jan–May, day | +0.134 | +0.114 | +0.111 |
+
+On the dry fuel basis (evidence restated on 29 Nov 2026, same protocol and days): Fixed-ω RMSE 6.49, STRATA 1.5 6.09 kg/tHM;
+skill omega +0.127, coke +0.119 (day) and +0.217 (7-day); time splits +0.101 and +0.117. The moisture term and the production
+channel lower the skill on this basis as well (0.085 and 0.095).
 
 By blend family (VAL facts, STRATA 1.5): Supported — no pellet with oversize; no pellet with ROM; pellet with CLO;
 pellet with ROM; all days; ROM ≥ 10 %; pellet ≥ 12 %. Neutral — no pellet, sinter + CLO (bias +0.8 kg/tHM). Modelled only
@@ -378,7 +395,7 @@ Nightly run: `python -m utils.burden_engine.learn.run --evidence <store.csv> --a
 | `src/data/burden_engine/inputs.py` | Yard / prices / limits from the BMO provider and `bmo_operator_inputs.yml`; today's charged blend |
 | `src/data/burden_engine/calibration.py` | Live calibration over the window, with fallback |
 | `src/config/burden_optimiser.yml` | Page config (yard window, charging, thermal basis, frontier grid, calibration window, model check) |
-| `src/config/facts_register.json` + `schemas/facts_register.schema.json` | Fact register v1.8 (116 facts) |
+| `src/config/facts_register.json` + `schemas/facts_register.schema.json` | Fact register v1.10 (117 facts, dry fuel basis) |
 | `src/assets/burden_engine/` | Reference yard (16 Oct 2026 UAT) and Jul–Oct 2026 calibration |
 | `scripts/compare_bmo_vs_burden_engine.py` | Page-9 LP against the engine (ore + flux objective) |
 | `scripts/replay_slag_vs_lab.py` | Both slag calculations on each day's actual charge against the lab's slag analysis |

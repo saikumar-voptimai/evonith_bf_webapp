@@ -99,6 +99,9 @@ def patch_sources(monkeypatch, *modules) -> PipelineRecorder:
     monkeypatch.setattr(sources, "fetch_10min", lambda start, end, fields, cache_dir, refresh_minutes: online.copy())
     monkeypatch.setattr(sources, "fetch_hm_slag", lambda start, end: hm.copy())
     monkeypatch.setattr(sources, "fetch_dpr_daily", lambda start, end: dpr.copy())
+    # the laboratory's total moisture is a database read as well: without the patch these tests query the plant
+    # database where one is configured and fail where none is. An empty frame leaves the dataset's own columns.
+    monkeypatch.setattr(sources, "fetch_fuel_moisture", lambda start: pd.DataFrame())
     recorder = PipelineRecorder()
     for module in modules:
         monkeypatch.setattr(module, "fetch_offline_samples", lambda start: (lab.copy(), charged.copy()))

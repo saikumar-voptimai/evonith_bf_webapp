@@ -843,7 +843,10 @@ day's limits. Coke for every candidate blend comes from the two-zone (Rist) bala
 (page 10's model, unchanged), calibrated on the last 14 days of stable shifts. PCI and nut coke are fixed inputs per
 run; page defaults (`scenarios.fuel_defaults`, user decision 7 Nov 2026): PCI the live tag's 1-h mean
 (`services.optimiser.live_pci_kg_thm`, `BF_LIVE_PCI=0` in tests; else the regime median, then the calibration), nut coke
-70 kg/tHM; page 11 has an *Override PCI* toggle, the SPA field overrides when filled.
+70 kg/tHM **dry, the plant's nut-coke rate** (26 Nov 2026: every boundary input — the config, the API's
+`nut_coke_kg_thm`, page 11's field — is the dry rate and `scenarios.nut_as_charged` converts it once to the engine's
+`Settings.nut_plant`, as charged, with the calibration case's nut-coke moisture; an explicit `nut_plant=` stays as
+charged); page 11 has an *Override PCI* toggle, the SPA field overrides when filled.
 
 - **Modes:** Step 1 cheapest production level (`Engine.min_total_cost` + frontier), Step 2 fixed production
   (`min_cost(fuel=True)` next to `fuel=False`, the page-9 objective), maximum production (`max_production`).
@@ -853,9 +856,13 @@ run; page defaults (`scenarios.fuel_defaults`, user decision 7 Nov 2026): PCI th
   (`run_today`, last 24 h of `charge_data`) and shows the saving against it. A second tab compares burnt with charged
   coke per averaging window (`utils/coke_energy/transit.py`, CCC and Bland–Altman; `docs/burnt_vs_charged_coke.md`).
 - **Layout and commentary:** results follow page 9 (overview strip, Cost / Fuel / Slag / Charging panels with the plant
-  bands from `utils/slag_bands.py`, blend table beside a donut; user decision 11 Nov 2026: fuel figures as charged
-  (wet coke, dry alongside) and blend shares / kg with two decimals on page 11 and the SPA, so the parts add up as
-  shown; the run list's `coke_kg_thm` is wet). *Generate commentary* sends the optimiser notes
+  bands from `utils/slag_bands.py`, blend table beside a donut; blend shares / kg with two decimals on page 11 and the
+  SPA, so the parts add up as shown (user decision 11 Nov 2026). **Fuel figures on the plant's basis since 26 Nov 2026**
+  (the plant's rate tags are dry; this replaces "as charged first" of 11 Nov): coke dry + nut coke dry + PCI (the coal
+  rate, dry) = fuel rate (`out.fuel_rate`, BAND-01's basis in the LP row and `violation`; `scenarios.fuel_split`), with
+  the as-charged figures beside (`K_wet`, `nut_wet`, `fuel_charged`; API `coke_wet_kg_thm`, `nut_coke_wet_kg_thm`,
+  `fuel_charged_kg_thm`); the run list's `coke_kg_thm` is dry (a run stored before keeps the as-charged value it was
+  stored with); cost and charging tonnes stay on as-charged tonnes). *Generate commentary* sends the optimiser notes
   (`src/assets/burden_engine/optimiser_notes.md`), the fact register as a table and the run to the LLM; context is
   built in `utils/burden_engine/commentary.py` (pure, tested), the panel is `ui/burden_optimiser/commentary.py`.
 - **Engine:** `src/utils/burden_engine/` — pure numerical (no Streamlit). Sequential LP (HiGHS) re-linearising the
@@ -865,14 +872,13 @@ run; page defaults (`scenarios.fuel_defaults`, user decision 7 Nov 2026): PCI th
   `assets/burden_engine/omega_model.json` (**STRATA 1.5** — Stratified Transport & Reduction Analytics, formerly OMEGA:
   STRATA-Flow ring counter-current model of the thermal reserve zone; RI and RDI from the Evonith laboratory tests
   (set T26, GAS-21; Gomti 65 % without test), rate law [ln(1−RI)/ln(1−RI_sinter)]^β (11.25/d)^n with β 0, n 1.0
-  calibrated on the plant data; plant-data scales for pellet (1.42 ± 0.45) and lump ore (0.92 ± 0.46), an
-  other-operation channel (coke layers, fuels, O₂, blast; 0.80 ± 0.28) and a nut-coke term (0.0010 ± 0.0003 per
-  kg/tHM) from an out-of-sample-tested AR(1) posterior, GAS-13..26; **no production channel** since 1.4
+  calibrated on the plant data; plant-data scales for pellet (1.40 ± 0.45) and lump ore (0.91 ± 0.46), an
+  other-operation channel (coke layers, fuels, O₂, blast; 0.87 ± 0.28) and a nut-coke term (0.0008 ± 0.0004 per
+  kg/tHM dry; refit of 29 Nov 2026 on dry-basis evidence) from an out-of-sample-tested AR(1) posterior, GAS-13..26; **no production channel** since 1.4
   (`operating_scales.production_channel: false`, scale 0: it failed the strict 2023–24 test, GAS-16 retired, GAS-25);
   **no moisture term** since 1.5 (`moisture.coef` 0: the day's Open-Meteo moisture acts through the balance, GAS-19
   retired); gas-capacity channel retired), solved inside the balance via `rist.solve_2z(omega_fn=)`. Validation (Open-
-  Meteo daily moisture): 2026 expanding test RMSE 5.99 vs 6.39 kg/tHM for Fixed-ω (coke skill +0.120; STRATA 1.4 on the
-  RH-scaled record 6.44 vs 6.94); strict 2023–24 test with frozen parameters, 411 days, RMSE 8.00 vs 8.23
+  Meteo daily moisture): 2026 expanding test RMSE 6.09 vs 6.49 kg/tHM for Fixed-ω (coke skill +0.119; dry fuel basis); strict 2023–24 test with frozen parameters, 411 days, RMSE 8.00 vs 8.23
   (`validation.strict_2023_24` in the asset; on the smoothed day-of-year moisture 1.4 gave 7.40 vs 7.95).
   **No surrogate:** the ring quantities
   come from the STRATA-Flow network itself (`src/utils/strata_flow/`, vendored bf2_momentum v0.4.1, ~1.1 s per solve)
@@ -964,7 +970,11 @@ run; page defaults (`scenarios.fuel_defaults`, user decision 7 Nov 2026): PCI th
   calls without settings). `COKE_ENERGY_TODAY=YYYY-MM-DD` fixes the plan day (tests: 2026-10-15). The 16 Oct case report
   (15 g/Nm³) is reproduced by the tests on `tests/fixtures/cal_2z_jul_oct_2026_case_report_15g.json`. The asset's
   `moisture.source` must match (tested).
-- **Fact register:** `src/config/facts_register.json` v1.8, 116 facts (schema in `config/schemas/`). Every coefficient outside the
+- **Fact register:** `src/config/facts_register.json` v1.10, 117 facts (schema in `config/schemas/`; v1.10 of 29 Nov 2026, user decision:
+  **every fact on the dry fuel basis**, DATA-17: COKE-01..16 re-derived on the shipped calibration (ω 0.787; PCI and nut coke per
+  +10 kg/tHM dry; reproduced by `tests/test_services_whatif.py`), ASM-01/03/08, DATA-01/05/06/12, GAS-10/11 from the dry-basis
+  pipeline, GAS-14/15/20/23 from the STRATA refit, MOD / VAL regenerated; BAND-01 on the plant's fuel rate, coke dry + nut coke
+  dry + PCI, the coal rate, dry). Every coefficient outside the
   balance, the plausibility bands (fuel rate 520–600 kg/tHM, HMT 1,440–1,520 °C, Si 0.20–0.80 %) and default limits.
   Change values there, not in code; retired facts are refused by `FactRegister.active()`. The register also holds the
   **trial list** (`trials`, `trial_rules`; user decision 13 Nov 2026, from slides 36 and 46 of the client deck of 27 Oct
@@ -1034,15 +1044,16 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   administrator; writes audited (`facts.propose`, `facts.review`). `utils.burden_engine.facts.load_register()` = the file
   with the latest approved overlay made against its version (`services.facts.approved_overlay`, memo 60 s), else the
   file; `load_register(path)` / `overlay=False` read the file only; retired facts refused (`RetiredFactError`). The
-  export is the next file version (v1.8 -> v1.9, changed facts stamped with the approval day IST, revision-log entry).
+  export is the next file version (v1.10 -> v1.11, changed facts stamped with the approval day IST, revision-log entry).
 - Burnt vs charged (SV-4.4, `/admin/burnt-vs-charged`): `services/burnt_vs_charged.py` (windows 1 shift - 1 month via
   `transit.window_pairs` + `concordance` = `window_agreement`, `decompose_window_sd`, `lag_scan`, `closure` + per month;
   leak-water check `utils/coke_energy/leak_check.py`: recent 3 d vs 14 d step of charged - raw burnt, top-gas H2, RAFT,
   model `strata_flow.plant_effects.leak_for_gap`, thresholds `coke_energy.yml -> twin.burnt_vs_charged.leak_check`),
   bases all / stable; 8 s for both on 1,325 shifts, so `twin.trace` builds it after the TRACE view (`trace.refresh`) into
   `burnt_vs_charged.json` beside it; `GET /api/admin/burnt-vs-charged?basis=` (`api/routers/burnt_vs_charged.py`, admin).
-  Charge-record check (20 Nov 2026): the pipeline leaves out a shift whose charge record (coke + nut coke + PCI as
-  charged) lies outside −6 to +12 % of the plant's fuel-rate tag (`ACT. FUEL RATE`; `pipeline.exclusion_reasons`,
+  Charge-record check (20 Nov 2026; dry basis 25 Nov 2026): the pipeline leaves out a shift whose charge record on
+  the tag's basis (dry coke + dry nut coke + the coal rate, dry, `pipeline.RECORD_FUELS`) lies outside ±9 % of the
+  plant's fuel-rate tag (`ACT. FUEL RATE`; `pipeline.exclusion_reasons`,
   `coke_energy.yml → charge_record_check`, `PipelineSettings.fuel_rate_band_pct`, None = the web model): coke counted
   at half in Nov 2025, PCI read high on 6-16 Dec 2025 and 16-21 Oct 2026. The twin window fails with the reason; the
   analysis lists them (`excluded`, page panel *Shifts left out*). All-shift CCC 0.32 / 0.29 / 0.25 → 0.81 / 0.90 / 0.96
@@ -1051,6 +1062,54 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   `coke_energy.yml → dpr_carry_forward_days` (7; was a fixed 3), windows flagged `provisional_dpr` whose day's DPR has
   arrived since (`twin.provisional_dpr_dates`); before, a window that failed on a late DPR stayed failed. The
   18–20 Nov charged − burnt step (+28 kg/tHM) is attributed in docs/burnt_vs_charged_coke.md (update of 21 Nov 2026).
+- **Dry basis of coke and nut coke (25 Nov 2026, branch `fuel_correction`, user decision):** the charge record weighs
+  coke and nut coke wet; the plant's coke-rate, nut-coke-rate and fuel-rate tags are dry (fuel-rate tag = coke rate +
+  nut-coke rate + PCI rate). `offline_feed.fuel_chemistry` holds `tm` (total moisture as charged: coke 2-6 %, nut coke
+  5-10 %) and `moisture` (inherent, 0.45 %). The hourly dataset's `COKE_MOIST%` / `NUTCOKE_MOIST%` held the total
+  moisture up to 6 Dec 2025 and hold the inherent one since; **they keep their values** (features of the BMO fuel, Si
+  and unit-cost models), the dataset builder adds `COKE_TM%` / `NUTCOKE_TM%` beside them. The balance takes the total
+  moisture from the laboratory: `utils/coke_energy/fuel_moisture.py` (`hourly_total_moisture`: each coke type's latest
+  `tm` before the hour ends, weighted by the tonnes of that type in `charge_data`; `with_total_moisture`;
+  `on_total_moisture` in `build_shift_inputs`), `data.coke_energy.sources.fetch_fuel_moisture`, the `moisture` step of
+  `services.coke_energy.Loaders` and `hourly_frame` (page 10 and `services.twin.load_frames` build from the same frame;
+  a window fails as on a missing tap when the laboratory cannot be read; a loader set without the step reads the
+  dataset's columns). **The plant's coal rate (PCI) is already dry** (user, 26 Nov 2026): `PCI_DRY = PCI_CALC_MT`, no
+  deduction (the web model deducted `PCI_IM%`); the inherent moisture stays in the balance as water injected with the
+  coal (`rist.py`). Wet in the charge: coke, nut coke, ores, pellet; dry: sinter, PCI. On the dry basis the record equals the
+  coke-rate tag within 0.3 % per month (was +2.1 %); charged, TRACE and FORGE are 6 kg/tHM lower, model error against
+  charged coke unchanged (FORGE SD 10.6 -> 10.3, FORGE - TRACE 5.8 -> 5.8 over the stable shifts), the raw oxygen
+  balance closes at 102.9 % (the blast meter reads 4 % high; TRACE offset about −11 kg/tHM in 2026, near 0 since Oct
+  2026), calibrated Q_LZ / Q_UZ lower (docs/burnt_vs_charged_coke.md, update of 25-26 Nov 2026). The
+  stable filter's blast-meter band moved with the basis, `whatif.STABLE_BOUNDS` -9..+15 -> -6..+18 % (a shift's
+  meter-against-reconciled figure rose 2.9 points; the same shifts stay stable; a threshold on a
+  basis-dependent quantity moves with the basis). Shipped calibration `cal_2z_jul_oct_2026.json` recalibrated (81
+  shifts: K 300.0, nut coke 69.3, PCI 184.6 dry, omega 0.787, Q_LZ 28.9, Q_UZ 14.7 GJ/h, 17.8 g/Nm3; the 15 g
+  case-report fixture is unchanged). Test data: `tests/twin_data.TOTAL_MOISTURE` puts the
+  synthetic world on the basis, `shift_rows()` the recorded fixture rows (`golden_web.json` checks them as recorded). Twin
+  snapshots carry `versions.coke_basis` (`services.twin.COKE_BASIS`); `due_windows` takes stored windows of the
+  backfill period on another basis (after a release run `twin.evaluate` with `backfill_hours: 168` once). Page 9's
+  fuel-ash inputs already used `tm` (`data/bmo/context_provider.py`). Tests `tests/test_coke_energy_fuel_moisture.py`.
+  **One source of truth (29 Nov 2026):** the branch `feature/coke-moisture-dry-basis` (a second implementation of the
+  same change: TM mapped into `COKE_MOIST%` by the dataset builder with a default TM, band left at -9..+15 %, STRATA
+  seed and posterior refitted, COKE facts restated) is merged here with this branch's design kept throughout; taken
+  from it: `hmt_forecast.k_arr` reads `COKE_TM%` where joined, the charged-now default factor 1.70 -> 1.66
+  (`charge_record.Settings`), `value_of_limits` keeps the step order among equal savings (the fixture no longer
+  depends on the platform), the test fakes patch `sources.fetch_fuel_moisture` (those tests read the plant database
+  before), and the reference results of `optimiser_notes.md` section 7 recomputed on the present basis.
+  **Dry basis only (29 Nov 2026, user decisions):** (1) a missing moisture takes the previous measured value:
+  `fuel_moisture.MAX_GAP_HOURS = None` (no limit on the carry-forward; 24 h before, after which the hour fell back to
+  the dataset's inherent moisture), a coke type without a sample in the last 48 h takes the median of its last three
+  (`FRESH_HOURS`, `DEFAULT_SAMPLES`), hours before the first value take the first (`carried_forward`); there is no
+  fixed default. (2) Nothing on the earlier basis is kept: fact register v1.10, the STRATA 1.5 posterior refitted on
+  dry-basis evidence (`omega_model.json`, `strata_evidence_seed.csv`: the seed's day values moved by their change
+  with the basis over the 622 shifts stable on both; network channels as in the seed), and nut coke and PCI enter
+  the STRATA state dry (`OmegaState.nut` / `.pci`: `Engine._omega_ref_state`, `plan_state` via `nut_dry` / `pci_dry`,
+  `strata_window.omega_state` from `NUT_DRY`); MOD-11 and COKE-01/02 are per +10 kg/tHM dry. `Settings.nut_plant` /
+  `pci_plant` and the What-if page's levers remain the masses charged and injected (labelled). (3) Re-tests on dry
+  coke (tracked coke, thermal forecasts, burnt against charged): no change of any scatter; the plant's coke-rate,
+  nut-coke-rate and fuel-rate tags are dry set-points and its charging system adds the laboratory's moisture
+  (2.52 % against 2.52 %), so the dry basis corrects the model's level only (project doc
+  `claude/dry_basis_restatement_2026-11-29.md`).
 - Calibration console (SV-4.6, `/admin/calibration`): `services/calibration_console.py` reads what `calibration.nightly`
   stored (`day_calibration`, now with the window's `mask` = `utils.burden_engine.calibration.shift_mask` over
   `whatif.STABLE_BOUNDS` and the calibration `settings`; values unrounded = `live_calibration`), the Jacobian cache
@@ -1132,7 +1191,25 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   it with the taps published by then (`created_at`), next to the last tap held; watch when the newest tap is beyond
   2σ or two in a row beyond 1σ on one side. The SV-1.4 forecast (`hmt_forecast_c` of the snapshots, gate pending)
   is no longer shown here: it divides a coke surplus by dK/dHMT = 0.09 kg/tHM per °C, so 1 kg/tHM of noise is
-  11 °C; (5) a folded chart of ηCO and top-gas temperature measured vs the balance's; below it page 11's model
+  11 °C. **Fuel delivered as an input of the tap forecasts, and the hot-metal Si** (user decision 30 Nov 2026):
+  `utils/coke_energy/fuel_input.py` (`Delivered.deviation(target, origin)`: dry kg/tHM of coke + nut coke per
+  tonne of ferrous burden of the charges dumped 4–8 h before a tap, at the factor of `charge_record`, against the
+  `ref_h` before that band; a forecast uses the charges published by its origin and fills the rest of the band
+  with the newest 2 h of charges × 0.85 per hour of lead); `hmt_filter.run / filter_taps / backtest(effect=)` run
+  on the taps less `gain × deviation` and a forecast adds the effect of its target. HMT: gain 0.125 °C per kg/tHM,
+  reference 24 h (`twin.live_model.hmt.fuel_input`). Si: the same filter with its own parameters (τ 3.45 h,
+  s_d 0.174 %, r 0.117 %; `twin.live_model.si`, horizon 4 h, scored at 2 h and 4 h, low limit = lower edge of
+  BAND-03), gain 0.0040 % per kg/tHM, reference 168 h; `SiView` (`LiveModelView.si`, None when the taps carry no
+  Si), `FuelInput` on both views, every score with `rmse_no_input_*` (a second back-test without the input). Test
+  on 5 Sep 2025 – 30 Nov 2026 with each period scored on the other's fit, RMSE with / without the input: Si 0.94 /
+  0.93 at 2 h / 4 h on Jun–Nov 2026 and 0.98 on Sep 2025 – May 2026; HMT 0.993–1.000, intervals include 1; the
+  shipped values on 13–30 Nov 2026 (after the fit record): Si 0.963 / 0.958, HMT 0.994 / 0.992 (the gate G4 of
+  13 Nov 2026, 5 % at 2 h and 4 h on two periods, is met by the Si forecast on Jun–Nov 2026 only; the input is in
+  the model by the user's decision; the Si gain comes from the fuel level against the week, below 1 % with a 24-h
+  reference). The charge record is read over `Settings.fuel_days` (33 d: scored
+  days, settling days, longest reference). SPA: `siTiles`, `siSeries`, `siPlantBand`, `fuelTile` in
+  `live-model.ts`, the *Hot-metal silicon* block of `LiveModelPanel`, entity colour `series-si` (= slot 6, also
+  the Live Twin's Si). Tests `tests/test_fuel_input.py`, `tests/test_services_live_model.py`; (5) a folded chart of ηCO and top-gas temperature measured vs the balance's; below it page 11's model
   check per shift over 7 / 14 / 30 days on the FORGE view (`utils.burden_engine.model_check` verdict, thresholds
   `burden_optimiser.yml → model_check`). Read again every 5 min and on every `twin.snapshot` event; the taps and the
   charge record are read from Neon at most once per 5 min. The plan panel (`PlanPanels`, props `live`, `acceptedAt`) shows the

@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field
 
 from services import forge, twin_views
 from utils.burden_engine import model_check as mc
-from utils.coke_energy import charge_record, hmt_filter, hmt_forecast
+from utils.coke_energy import charge_record, fuel_input, hmt_filter, hmt_forecast
 from utils.memo import memo
 
 PLANT_TZ = twin_views.PLANT_TZ
@@ -79,6 +79,42 @@ COKE_COLUMNS = ("k_burnt", "k_forge", "k_strata", "k_charged")
 COLD_TAP_FALLBACK_C = 1440.0
 
 
+#: Fuel delivered as an input of the HMT filter (fit of 30 Nov 2026: ``utils.coke_energy.fuel_input``).
+HMT_FUEL: dict[str, Any] = {"gain": 0.125, "ref_h": 24.0}
+#: The Si filter (maximum likelihood on the taps of Sep 2025 - Nov 2026) and its fuel input.
+SI_FILTER: dict[str, Any] = {"tau_h": 3.45, "s_d_c": 0.174, "q_l_c2_per_h": 7.6e-5, "r_c": 0.117, "level_var0_c2": 0.04}
+SI_FUEL: dict[str, Any] = {"gain": 0.0040, "ref_h": 168.0}
+#: Low-Si limit when neither the config nor the fact register gives one, % (BAND-03 of register v1.10).
+LOW_SI_FALLBACK_PCT = 0.20
+
+
+@dataclass(frozen=True)
+class SiSettings:
+    """``twin.live_model.si``: hot-metal Si from the taps, the HMT filter with its own parameters."""
+
+    enabled: bool = True
+    horizon_h: float = 4.0
+    score_horizons_h: tuple[float, ...] = (2.0, 4.0)
+    low_pct: float | None = None  # a tap below it is low; None: the lower edge of BAND-03 (fact register)
+    valid_pct: tuple[float, float] = (0.05, 1.5)  # analyses outside it are left out
+    filter: hmt_filter.Params = field(default_factory=lambda: hmt_filter.Params(**SI_FILTER))
+    fuel: fuel_input.Settings = field(default_factory=lambda: fuel_input.Settings(**SI_FUEL))
+
+    @classmethod
+    def from_config(cls, cfg: Mapping[str, Any] | None) -> SiSettings:
+        c, base = dict(cfg or {}), cls()
+        lo, hi = c.get("valid_pct", base.valid_pct)
+        return cls(
+            enabled=bool(c.get("enabled", base.enabled)),
+            horizon_h=float(c.get("horizon_h", base.horizon_h)),
+            score_horizons_h=tuple(float(h) for h in c.get("score_horizons_h", base.score_horizons_h)),
+            low_pct=None if c.get("low_pct") is None else float(c["low_pct"]),
+            valid_pct=(float(lo), float(hi)),
+            filter=hmt_filter.Params.from_config(c.get("filter"), **SI_FILTER),
+            fuel=fuel_input.Settings.from_config(c.get("fuel_input"), **SI_FUEL),
+        )
+
+
 @dataclass(frozen=True)
 class Settings:
     """``config/coke_energy.yml -> twin.live_model``."""
@@ -97,6 +133,17 @@ class Settings:
     charge_days: int = 4  # per-charge record read (72 hourly windows and their charges)
     filter: hmt_filter.Params = field(default_factory=hmt_filter.Params)
     charged: charge_record.Settings = field(default_factory=charge_record.Settings)
+    fuel: fuel_input.Settings = field(default_factory=lambda: fuel_input.Settings(**HMT_FUEL))
+    si: SiSettings = field(default_factory=lambda: SiSettings())
+
+    @property
+    def fuel_days(self) -> int:
+        """Days of the per-charge record the fuel inputs need: the scored days, the filter's settling time and the
+        longest reference before a band; ``charge_days`` when no input is active."""
+        refs = [f.ref_h + f.hi_h for f in (self.fuel, self.si.fuel) if f.active]
+        if not refs:
+            return self.charge_days
+        return max(self.charge_days, SCORE_DAYS + self.burn_in_days + math.ceil(max(refs) / 24.0) + 1)
 
     @classmethod
     def from_config(cls, cfg: Mapping[str, Any] | None) -> Settings:
@@ -118,6 +165,8 @@ class Settings:
             charge_days=int(charged.get("read_days", base.charge_days)),
             filter=hmt_filter.Params.from_config(hmt.get("filter")),
             charged=charge_record.Settings.from_config(charged),
+            fuel=fuel_input.Settings.from_config(hmt.get("fuel_input"), **HMT_FUEL),
+            si=SiSettings.from_config(block.get("si")),
         )
 
 
@@ -222,6 +271,20 @@ class HmtBandPoint(BaseModel):
     hi: float = Field(..., description="Mean + 1σ of a tap, °C")
 
 
+class FuelInput(BaseModel):
+    """Fuel delivered by the charges as an input of a tap forecast (``utils.coke_energy.fuel_input``)."""
+
+    deviation_kg_thm: float | None = Field(
+        None, description="Fuel of the charges lo_h to hi_h before the next tap against the ref_h before, dry kg/tHM"
+    )
+    known_share: float | None = Field(None, description="Share of that band charged and published, fraction")
+    charges: int = Field(0, description="Charges of that share, count")
+    lo_h: float = Field(..., description="The band begins this long before the tap, h")
+    hi_h: float = Field(..., description="The band ends this long before the tap, h")
+    ref_h: float = Field(..., description="Hours of the reference before the band, h")
+    text: str
+
+
 class HmtScore(BaseModel):
     """The filter's forecast against the taps, next to the last tap held, over ``days``."""
 
@@ -230,6 +293,7 @@ class HmtScore(BaseModel):
     n: int = Field(..., description="Taps scored")
     rmse_model_c: float | None = Field(None, description="RMSE of the forecast, °C")
     rmse_persistence_c: float | None = Field(None, description="RMSE of the last published tap held, °C")
+    rmse_no_input_c: float | None = Field(None, description="RMSE of the forecast without the fuel input, °C")
     bias_model_c: float | None = Field(None, description="Mean forecast − measured, °C")
     ratio: float | None = Field(None, description="RMSE forecast / RMSE last tap held")
     within_1sd: float | None = Field(None, description="Share of the taps inside ±1σ, fraction")
@@ -278,6 +342,89 @@ class HmtView(BaseModel):
     scores: list[HmtScore] = Field(default_factory=list)
     check: HmtCheck
     plant_band: HmtBand | None = Field(None, description="Plausibility band of the HMT (BAND-02)")
+    fuel: FuelInput | None = Field(None, description="The fuel input of the next tap; None when the input is off")
+    fuel_gain_c_per_kg_thm: float = Field(0.0, description="Effect of the fuel input, °C per kg/tHM")
+    fuel_effect_c: float | None = Field(None, description="What the fuel input adds to the next tap, °C")
+
+
+class SiTap(BaseModel):
+    at: datetime = Field(..., description="Tap time, UTC")
+    value: float = Field(..., description="Hot-metal Si, %")
+    received: datetime | None = Field(None, description="When the analysis was published, UTC")
+
+
+class SiEstimate(BaseModel):
+    at: datetime = Field(..., description="Instant of the estimate, UTC")
+    value: float = Field(..., description="Hot-metal Si, %")
+    sd: float | None = Field(None, description="1σ of the estimate, % Si")
+
+
+class SiBandPoint(BaseModel):
+    at: datetime = Field(..., description="Instant, UTC")
+    value: float = Field(..., description="Forecast mean, % Si")
+    lo: float = Field(..., description="Mean − 1σ of a tap, % Si")
+    hi: float = Field(..., description="Mean + 1σ of a tap, % Si")
+
+
+class SiScore(BaseModel):
+    """The Si forecast against the taps, next to the last tap held and to the forecast without the fuel input."""
+
+    horizon_h: float = Field(..., description="Lead of the forecast, h")
+    days: int
+    n: int = Field(..., description="Taps scored")
+    rmse_model_pct: float | None = Field(None, description="RMSE of the forecast, % Si")
+    rmse_persistence_pct: float | None = Field(None, description="RMSE of the last published tap held, % Si")
+    rmse_no_input_pct: float | None = Field(None, description="RMSE of the forecast without the fuel input, % Si")
+    bias_model_pct: float | None = Field(None, description="Mean forecast − measured, % Si")
+    ratio: float | None = Field(None, description="RMSE forecast / RMSE last tap held")
+    within_1sd: float | None = Field(None, description="Share of the taps inside ±1σ, fraction")
+    within_2sd: float | None = Field(None, description="Share of the taps inside ±2σ, fraction")
+    verdict: Literal["better", "worse", "insufficient"]
+    text: str
+
+
+class SiCheck(BaseModel):
+    """The newest Si analysis against what the filter expected before it."""
+
+    state: Literal["ok", "watch", "unknown"]
+    rule: Literal["single", "pair"] | None = Field(None, description="single: beyond 2σ; pair: two beyond 1σ")
+    z: float | None = Field(None, description="(tap − expected) / σ")
+    expected: float | None = Field(None, description="Expected Si of the tap, %")
+    sd: float | None = Field(None, description="1σ of the expectation, % Si")
+    value: float | None = Field(None, description="The tap, % Si")
+    text: str
+
+
+class SiBand(BaseModel):
+    lo: float = Field(..., description="Lower edge, % Si")
+    hi: float = Field(..., description="Upper edge, % Si")
+    fact: str = Field(..., description="Fact of the process fact register")
+
+
+class SiView(BaseModel):
+    """Hot-metal Si: taps, the filter's estimate and its forecast band with the fuel delivered as an input."""
+
+    available: bool = Field(..., description="False with fewer taps than the filter needs, or when switched off")
+    taps_used: int = Field(0, description="Taps the filter ran over, count")
+    last_tap: SiTap | None = None
+    now: SiEstimate | None = Field(None, description="Si of the thermal state now (σ of the state)")
+    next_tap: SiEstimate | None = Field(None, description="The next tap, at its expected time (σ of a tap)")
+    low_pct: float = Field(..., description="A tap below it is low, % Si: the lower edge of BAND-03 unless configured")
+    p_low_next: float | None = Field(None, description="Probability of the next tap below low_pct, fraction")
+    ahead: SiEstimate | None = Field(None, description="A tap horizon_h from now (σ of a tap)")
+    horizon_h: float
+    tap_interval_h: float | None = Field(None, description="Median interval of the recent taps, h")
+    tap_age_h: float | None = Field(None, description="Now minus the newest tap, h")
+    stale: bool = Field(False, description="No tap within stale_after_h: the estimate is the level alone")
+    estimate: list[SiEstimate] = Field(default_factory=list, description="Estimate after each tap of the hours")
+    band: list[SiBandPoint] = Field(default_factory=list, description="Forecast from the newest tap to the horizon")
+    taps: list[SiTap] = Field(default_factory=list, description="Measured Si per tap over the hours")
+    scores: list[SiScore] = Field(default_factory=list)
+    check: SiCheck
+    plant_band: SiBand | None = Field(None, description="Plausibility band of the Si (BAND-03)")
+    fuel: FuelInput | None = Field(None, description="The fuel input of the next tap; None when the input is off")
+    fuel_gain_pct_per_kg_thm: float = Field(0.0, description="Effect of the fuel input, % Si per kg/tHM")
+    fuel_effect_pct: float | None = Field(None, description="What the fuel input adds to the next tap, % Si")
 
 
 class ShiftCheckRow(BaseModel):
@@ -319,6 +466,7 @@ class LiveModelView(BaseModel):
     process: ProcessNow
     coke: CokeBalance
     hmt: HmtView
+    si: SiView | None = Field(None, description="Hot-metal Si from the taps; None when the taps carry no Si")
     latest: LiveModelWindow | None = Field(None, description="The newest stored window")
     hourly: list[LiveModelWindow]
     taps: list[HmtTap] = Field(default_factory=list, description="Measured HMT per tap over the hours")
@@ -348,8 +496,8 @@ def _utc(t: Any) -> datetime | None:
 
 
 def _signed(value: float, digits: int = 1) -> str:
-    """A signed number with a true minus sign, for the texts of the view."""
-    return f"{value:+.{digits}f}".replace("-", "−")
+    """A signed number with a true minus sign, for the texts of the view (a value that rounds to zero is +0)."""
+    return f"{round(value, digits) + 0.0:+.{digits}f}".replace("-", "−")
 
 
 def _minutes(later: Any, earlier: Any) -> float | None:
@@ -537,100 +685,169 @@ def coke_balance(
     }
 
 
-def _score_view(rows: pd.DataFrame, horizon: float, days: int, min_taps: int) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Quantity:
+    """How one tap quantity is written: HMT in °C, Si in %."""
+
+    unit: str
+    digits: int  # decimals of a value
+    err_digits: int  # decimals of an error or a spread
+    suffix: str  # suffix of the score fields of the API
+
+
+HMT_Q = _Quantity("°C", 0, 1, "c")
+SI_Q = _Quantity("%", 2, 3, "pct")
+
+
+def _score_view(
+    rows: pd.DataFrame,
+    horizon: float,
+    days: int,
+    min_taps: int,
+    q: _Quantity = HMT_Q,
+    no_input: pd.DataFrame | None = None,
+) -> dict[str, Any]:
     stats = hmt_filter.score(rows)
     n = stats["n"]
+    out = {
+        "horizon_h": horizon,
+        "days": days,
+        "n": n,
+        f"rmse_model_{q.suffix}": stats["rmse_model_c"],
+        f"rmse_persistence_{q.suffix}": stats["rmse_persistence_c"],
+        f"rmse_no_input_{q.suffix}": None,
+        f"bias_model_{q.suffix}": stats["bias_model_c"],
+        "ratio": stats["ratio"],
+        "within_1sd": stats["within_1sd"],
+        "within_2sd": stats["within_2sd"],
+    }
     if n < min_taps:
-        return {
-            **stats,
-            "horizon_h": horizon,
-            "days": days,
-            "verdict": "insufficient",
-            "text": f"{horizon:g} h ahead: {n} taps scored in the last {days} days; at least {min_taps} are needed.",
-        }
+        text = f"{horizon:g} h ahead: {n} taps scored in the last {days} days; at least {min_taps} are needed."
+        return {**out, "verdict": "insufficient", "text": text}
     better = stats["ratio"] is not None and stats["ratio"] < 1.0
+    d = q.err_digits
     text = (
-        f"{horizon:g} h ahead: ±{stats['rmse_model_c']:.1f} °C against ±{stats['rmse_persistence_c']:.1f} °C for the "
-        f"last tap held, over {n} taps of the last {days} days (bias {_signed(stats['bias_model_c'])} °C; "
-        f"{100 * stats['within_1sd']:.0f} % of the taps inside ±1σ)."
+        f"{horizon:g} h ahead: ±{stats['rmse_model_c']:.{d}f} {q.unit} against ±{stats['rmse_persistence_c']:.{d}f} "
+        f"{q.unit} for the last tap held, over {n} taps of the last {days} days (bias "
+        f"{_signed(stats['bias_model_c'], d)} {q.unit}; {100 * stats['within_1sd']:.0f} % of the taps inside ±1σ)."
     )
-    return {**stats, "horizon_h": horizon, "days": days, "verdict": "better" if better else "worse", "text": text}
+    if no_input is not None and len(no_input):
+        plain = hmt_filter.score(no_input)["rmse_model_c"]
+        out[f"rmse_no_input_{q.suffix}"] = plain
+        text += f" Without the fuel input: ±{plain:.{d}f} {q.unit}."
+    return {**out, "verdict": "better" if better else "worse", "text": text}
 
 
-def _check_view(check: Mapping[str, Any]) -> dict[str, Any]:
+def _check_view(check: Mapping[str, Any], q: _Quantity = HMT_Q) -> dict[str, Any]:
     if check["state"] == "unknown":
         return {**check, "text": "No tap to check."}
     side = "above" if check["z"] > 0 else "below"
-    expected = f"the expected {check['expected']:,.0f} ± {check['sd']:.0f} °C"
+    sd_digits = q.digits if q is HMT_Q else q.err_digits
+    expected = f"the expected {check['expected']:,.{q.digits}f} ± {check['sd']:.{sd_digits}f} {q.unit}"
     if check["rule"] == "single":
-        text = f"The newest tap, {check['value']:,.0f} °C, lies {abs(check['z']):.1f}σ {side} {expected}."
+        text = (
+            f"The newest tap, {check['value']:,.{q.digits}f} {q.unit}, lies {abs(check['z']):.1f}σ {side} {expected}."
+        )
     elif check["rule"] == "pair":
         text = f"The last two taps both lie more than 1σ {side} their expected values (newest {_signed(check['z'])}σ)."
     else:
-        text = f"The newest tap, {check['value']:,.0f} °C, lies within ±2σ of {expected}."
+        text = f"The newest tap, {check['value']:,.{q.digits}f} {q.unit}, lies within ±2σ of {expected}."
     return {**check, "text": text}
 
 
-def hmt_view(
-    taps: pd.DataFrame, now: datetime, hours: int, s: Settings, plant_band: Mapping[str, Any] | None = None
+def _fuel_view(d: fuel_input.Deviation, effect: float, f: fuel_input.Settings, q: _Quantity) -> dict[str, Any]:
+    base = {"charges": d.charges, "lo_h": f.lo_h, "hi_h": f.hi_h, "ref_h": f.ref_h}
+    if not d.valid:
+        text = f"Fewer than {f.min_ref_charges} charges in the {f.ref_h:g} h before the band: no fuel input."
+        return {**base, "deviation_kg_thm": None, "known_share": None, "text": text}
+    text = (
+        f"Fuel of the charges {f.lo_h:g}–{f.hi_h:g} h before the next tap: {_signed(d.kg_thm)} kg/tHM against the "
+        f"{f.ref_h:g} h before ({100 * d.known_share:.0f} % of the band charged), "
+        f"{_signed(effect, q.err_digits)} {q.unit} on the next tap."
+    )
+    return {**base, "deviation_kg_thm": d.kg_thm, "known_share": d.known_share, "text": text}
+
+
+def _tap_view(
+    values: pd.Series,
+    received: pd.Series,
+    now: datetime,
+    hours: int,
+    p: hmt_filter.Params,
+    s: Settings,
+    q: _Quantity,
+    *,
+    horizon_h: float,
+    score_horizons_h: Sequence[float],
+    delivered: fuel_input.Delivered | None = None,
 ) -> dict[str, Any]:
-    """The fields of ``HmtView`` from the tap table (``tap_table``)."""
-    p = s.filter
+    """The filter over one tap quantity: state now, next tap, ``horizon_h`` ahead, the band, the scores and the
+    newest tap's check. ``delivered``: the fuel input (None or inactive: the taps alone)."""
     now_ist = _ist_naive(now)
-    cold = s.cold_tap_c
-    if cold is None:  # user decision 12 Nov 2026: the plausibility band's lower edge, 1,440 °C
-        cold = float(plant_band["lo"]) if plant_band else COLD_TAP_FALLBACK_C
-    known = taps[taps.index <= now_ist]
-    f = hmt_filter.filter_taps(known["hmt"], p)
+    known = values[values.index <= now_ist]
+    received = received.reindex(known.index) if len(received) else pd.Series(pd.NaT, index=known.index)
+    effect = delivered.effect if delivered is not None and delivered.s.active else None
+    f = hmt_filter.filter_taps(known, p, effect)
     base = {
         "available": f.ready,
         "taps_used": len(f.steps),
-        "cold_tap_c": cold,
-        "horizon_h": s.horizon_h,
-        "plant_band": plant_band,
-        "check": _check_view(hmt_filter.tap_check(f.steps if f.ready else [], z_single=s.z_single, z_pair=s.z_pair)),
+        "horizon_h": horizon_h,
+        "check": _check_view(hmt_filter.tap_check(f.steps if f.ready else [], z_single=s.z_single, z_pair=s.z_pair), q),
     }
     if not f.ready:
         return base
 
+    def stamp(t_h: float) -> pd.Timestamp:
+        return f.origin + pd.Timedelta(hours=t_h)
+
     def at(t_h: float) -> datetime:
-        return _utc(f.origin + pd.Timedelta(hours=t_h))  # type: ignore[return-value]
+        return _utc(stamp(t_h))  # type: ignore[return-value]
+
+    def ahead(t_h: float) -> hmt_filter.Estimate:
+        return hmt_filter.predict(state, t_h, p, effect(stamp(t_h), now_ist) if effect else 0.0)
 
     state = f.steps[-1].state
     t_now = max(float(hmt_filter.hours([now_ist], f.origin)[0]), state.t_h)
     interval = f.tap_interval_h()
     t_next = max(t_now, state.t_h + (interval or 2.0))
-    est_now = hmt_filter.predict(state, t_now, p)
-    est_next = hmt_filter.predict(state, t_next, p)
-    t_end = t_now + s.horizon_h
-    est_end = hmt_filter.predict(state, t_end, p)
+    est_now, est_next = ahead(t_now), ahead(t_next)
+    t_end = t_now + horizon_h
+    est_end = ahead(t_end)
     step = s.band_step_min / 60.0
     grid = sorted({state.t_h, t_now, t_end, *np.arange(math.ceil(state.t_h / step) * step, t_end, step).tolist()})
     band = []
     for t in grid:
-        e = hmt_filter.predict(state, t, p)
+        e = ahead(t)
         band.append({"at": at(t), "value": e.mean, "lo": e.mean - e.sd_tap, "hi": e.mean + e.sd_tap})
     shown_from = now_ist - pd.Timedelta(hours=hours)
     estimate = [
         {
             "at": _utc(t),
-            "value": st.state.level + st.state.dev,
+            "value": st.state.level + st.state.dev + f.effect_at(i),
             "sd": math.sqrt(max(st.state.p_ll + 2.0 * st.state.p_ld + st.state.p_dd, 0.0)),
         }
-        for t, st in zip(f.times, f.steps, strict=True)
+        for i, (t, st) in enumerate(zip(f.times, f.steps, strict=True))
         if t >= shown_from
     ]
+    since = now_ist - pd.Timedelta(days=SCORE_DAYS)
     rows = hmt_filter.backtest(
-        known["hmt"], known["received"], p, s.score_horizons_h,
-        since=now_ist - pd.Timedelta(days=SCORE_DAYS), default_delay_h=s.default_tap_delay_h,
-    )  # fmt: skip
-    last = known.iloc[-1]
+        known, received, p, score_horizons_h, since=since, default_delay_h=s.default_tap_delay_h, effect=effect
+    )
+    plain = None
+    if effect:
+        plain = hmt_filter.backtest(
+            known, received, p, score_horizons_h, since=since, default_delay_h=s.default_tap_delay_h
+        )
+    fuel, fuel_effect = None, None
+    if effect and delivered is not None:
+        d = delivered.deviation(stamp(t_next), now_ist)
+        fuel_effect = delivered.s.gain * d.kg_thm if d.valid else None
+        fuel = _fuel_view(d, fuel_effect or 0.0, delivered.s, q)
     return {
         **base,
-        "last_tap": {"at": _utc(known.index[-1]), "value": float(last["hmt"]), "received": _utc(last["received"])},
+        "last_tap": {"at": _utc(known.index[-1]), "value": float(known.iloc[-1]), "received": _utc(received.iloc[-1])},
         "now": {"at": at(t_now), "value": est_now.mean, "sd": est_now.sd_state},
         "next_tap": {"at": at(t_next), "value": est_next.mean, "sd": est_next.sd_tap},
-        "p_cold_next": hmt_filter.p_below(est_next.mean, est_next.sd_tap, cold),
         "ahead": {"at": at(t_end), "value": est_end.mean, "sd": est_end.sd_tap},
         "tap_interval_h": interval,
         "tap_age_h": t_now - state.t_h,
@@ -638,9 +855,96 @@ def hmt_view(
         "estimate": estimate,
         "band": band,
         "scores": [
-            _score_view(rows[rows["horizon_h"] == h], h, SCORE_DAYS, s.score_min_taps) for h in s.score_horizons_h
-        ],
+            _score_view(
+                rows[rows["horizon_h"] == h],
+                h,
+                SCORE_DAYS,
+                s.score_min_taps,
+                q,
+                None if plain is None else plain[plain["horizon_h"] == h],
+            )
+            for h in score_horizons_h
+        ],  # fmt: skip
+        "fuel": fuel,
+        "fuel_effect": fuel_effect,
     }
+
+
+def hmt_view(
+    taps: pd.DataFrame,
+    now: datetime,
+    hours: int,
+    s: Settings,
+    plant_band: Mapping[str, Any] | None = None,
+    delivered: fuel_input.Delivered | None = None,
+) -> dict[str, Any]:
+    """The fields of ``HmtView`` from the tap table (``tap_table``). ``delivered``: the fuel input of the filter."""
+    cold = s.cold_tap_c
+    if cold is None:  # user decision 12 Nov 2026: the plausibility band's lower edge, 1,440 °C
+        cold = float(plant_band["lo"]) if plant_band else COLD_TAP_FALLBACK_C
+    out = _tap_view(
+        taps["hmt"], taps["received"], now, hours, s.filter, s, HMT_Q,
+        horizon_h=s.horizon_h, score_horizons_h=s.score_horizons_h, delivered=delivered,
+    )  # fmt: skip
+    out |= {"cold_tap_c": cold, "plant_band": plant_band, "fuel_gain_c_per_kg_thm": s.fuel.gain if delivered else 0.0}
+    if not out["available"]:
+        return out
+    nxt = out["next_tap"]
+    out["p_cold_next"] = hmt_filter.p_below(nxt["value"], nxt["sd"], cold)
+    out["fuel_effect_c"] = out.pop("fuel_effect")
+    return out
+
+
+def si_table(taps: Any, valid: tuple[float, float] = (0.05, 1.5)) -> pd.DataFrame:
+    """The Si analyses as a table indexed by tap time (IST, tz-naive) with ``si`` (%) and ``received``. Accepts the
+    hot-metal frame of ``fetch_hm_slag(received=True)`` or a table with a ``si`` column; empty otherwise."""
+    empty = pd.DataFrame(
+        {"si": pd.Series(dtype=float), "received": pd.Series(dtype="datetime64[ns]")}, index=pd.DatetimeIndex([])
+    )
+    if taps is None or isinstance(taps, pd.Series) or len(taps) == 0:
+        return empty
+    if "si" in taps.columns:
+        idx, values, received = pd.DatetimeIndex(taps.index), taps["si"], taps.get("received")
+    elif "chem_pct_si" in taps.columns and "t" in taps.columns:
+        idx, values, received = pd.DatetimeIndex(pd.to_datetime(taps["t"])), taps["chem_pct_si"], taps.get("received")
+    else:
+        return empty
+    if idx.tz is not None:
+        idx = idx.tz_convert(PLANT_TZ).tz_localize(None)
+    out = pd.DataFrame({"si": pd.to_numeric(values, errors="coerce").to_numpy(dtype=float)}, index=idx)
+    out["received"] = pd.NaT if received is None else pd.to_datetime(np.asarray(received))
+    out = out[~out.index.duplicated(keep="last")].sort_index()
+    return out[out["si"].between(*valid)]
+
+
+def si_view(
+    taps: pd.DataFrame,
+    now: datetime,
+    hours: int,
+    s: Settings,
+    plant_band: Mapping[str, Any] | None = None,
+    delivered: fuel_input.Delivered | None = None,
+) -> dict[str, Any]:
+    """The fields of ``SiView`` from the Si table (``si_table``): the tap filter with the Si parameters."""
+    low = s.si.low_pct
+    if low is None:
+        low = float(plant_band["lo"]) if plant_band else LOW_SI_FALLBACK_PCT
+    out = _tap_view(
+        taps["si"], taps["received"], now, hours, s.si.filter, s, SI_Q,
+        horizon_h=s.si.horizon_h, score_horizons_h=s.si.score_horizons_h, delivered=delivered,
+    )  # fmt: skip
+    out |= {"low_pct": low, "plant_band": plant_band, "fuel_gain_pct_per_kg_thm": s.si.fuel.gain if delivered else 0.0}
+    now_ist = _ist_naive(now)
+    shown = taps[(taps.index >= now_ist - pd.Timedelta(hours=hours)) & (taps.index <= now_ist)]
+    out["taps"] = [
+        {"at": _utc(t), "value": float(r["si"]), "received": _utc(r["received"])} for t, r in shown.iterrows()
+    ]
+    if not out["available"]:
+        return out
+    nxt = out["next_tap"]
+    out["p_low_next"] = hmt_filter.p_below(nxt["value"], nxt["sd"], low)
+    out["fuel_effect_pct"] = out.pop("fuel_effect")
+    return out
 
 
 def shift_check(
@@ -695,10 +999,11 @@ def shift_check(
 # ------------------------------------------------------------------------------------------------ loaders
 @memo(ttl_seconds=300, max_entries=8)
 def _taps(start_key: str, end_key: str) -> pd.DataFrame:
-    """The taps with their publication times between two IST instants (one Neon read per 5 min per range)."""
+    """The tap analyses (hot-metal frame) with their publication times between two IST instants (one Neon read per
+    5 min per range)."""
     from data.coke_energy.sources import fetch_hm_slag
 
-    return tap_table(fetch_hm_slag(pd.Timestamp(start_key), pd.Timestamp(end_key), received=True))
+    return fetch_hm_slag(pd.Timestamp(start_key), pd.Timestamp(end_key), received=True)
 
 
 @memo(ttl_seconds=300, max_entries=8)
@@ -725,13 +1030,13 @@ def _settings() -> Settings:
         return Settings()
 
 
-def _plant_band() -> dict[str, Any] | None:
-    """BAND-02 of the process fact register (the plausibility band of the HMT)."""
+def _plant_band(fact: str = "BAND-02") -> dict[str, Any] | None:
+    """A plausibility band of the process fact register: BAND-02 for the HMT, BAND-03 for the Si."""
     try:
         from utils.burden_engine.facts import load_register
 
-        lo, hi = load_register().band("BAND-02")
-        return {"lo": float(lo), "hi": float(hi), "fact": "BAND-02"}
+        lo, hi = load_register().band(fact)
+        return {"lo": float(lo), "hi": float(hi), "fact": fact}
     except Exception:  # noqa: BLE001 - the chart stands without the band
         return None
 
@@ -778,13 +1083,33 @@ def view(
 
     # The taps: the hours shown, and the scored days with the filter's settling time before them.
     tap_hours = max(hours, (SCORE_DAYS + s.burn_in_days) * 24)
-    table = tap_table(None)
+    table, si_taps = tap_table(None), si_table(None)
     try:
         start, end = now_ist - pd.Timedelta(hours=tap_hours), now_ist + pd.Timedelta(minutes=1)
-        table = tap_table((taps or (lambda a, b: _taps(*_range_keys(a, b))))(start, end))
+        analyses = (taps or (lambda a, b: _taps(*_range_keys(a, b))))(start, end)
+        table, si_taps = tap_table(analyses), si_table(analyses, s.si.valid_pct)
     except Exception as exc:  # noqa: BLE001 - Neon unreachable: the view stands without the taps
         notes.append(f"The tap temperatures are not available ({type(exc).__name__}): no measured HMT and no forecast.")
-    hmt = hmt_view(table, now, hours, s, _plant_band())
+
+    # The per-charge record: charged coke of the last charges on the basis of the stored windows, and the fuel
+    # delivered by the charges as an input of the tap filters.
+    record = charge_record.charge_table(pd.DataFrame(), pd.DatetimeIndex([]))
+    try:
+        start, end = now_ist - pd.Timedelta(days=s.fuel_days), now_ist + pd.Timedelta(minutes=1)
+        record = (charges or (lambda a, b: _charges(*_range_keys(a, b))))(start, end)
+    except Exception as exc:  # noqa: BLE001 - Neon unreachable: the view stands without the charge record
+        notes.append(f"The charge record is not available ({type(exc).__name__}): no charged coke of the last charges.")
+    windows = [(_ist_naive(r["end"]), _num(r.get("k_charged"))) for r in recent]
+    charged = charge_record.charged_now(record, windows, s.charged, at=now_ist)
+    published = record[record.index <= now_ist] if len(record) else record
+
+    def delivered(f: fuel_input.Settings) -> fuel_input.Delivered | None:
+        return fuel_input.Delivered(published, charged["factor"], f) if f.active and len(published) else None
+
+    hmt = hmt_view(table, now, hours, s, _plant_band(), delivered(s.fuel))
+    si = None
+    if s.si.enabled and len(si_taps):
+        si = si_view(si_taps, now, hours, s, _plant_band("BAND-03"), delivered(s.si.fuel))
     if not hmt["available"] and len(table):
         notes.append(
             f"{len(table)} taps in the last {tap_hours // 24} days: the HMT estimate needs {s.filter.min_taps}."
@@ -795,16 +1120,6 @@ def view(
         )
     shown = table[(table.index >= now_ist - pd.Timedelta(hours=hours)) & (table.index <= now_ist)]
     tap_rows = [{"at": _utc(t), "value": float(r["hmt"]), "received": _utc(r["received"])} for t, r in shown.iterrows()]
-
-    # The per-charge record: charged coke of the last charges on the basis of the stored windows.
-    record = charge_record.charge_table(pd.DataFrame(), pd.DatetimeIndex([]))
-    try:
-        start, end = now_ist - pd.Timedelta(days=s.charge_days), now_ist + pd.Timedelta(minutes=1)
-        record = (charges or (lambda a, b: _charges(*_range_keys(a, b))))(start, end)
-    except Exception as exc:  # noqa: BLE001 - Neon unreachable: the view stands without the charge record
-        notes.append(f"The charge record is not available ({type(exc).__name__}): no charged coke of the last charges.")
-    windows = [(_ist_naive(r["end"]), _num(r.get("k_charged"))) for r in recent]
-    charged = charge_record.charged_now(record, windows, s.charged, at=now_ist)
 
     # Fuel and blast now: the furnace-status snapshot.
     status = None
@@ -830,10 +1145,11 @@ def view(
     return {
         "now": now,
         "hours": hours,
-        "clock": data_clock(now, tags, record, table),
+        "clock": data_clock(now, tags, record[record.index >= now_ist - pd.Timedelta(days=s.charge_days)], table),
         "process": tags,
         "coke": coke_balance(latest, charged, th.bias_kgthm, s.charged.window_h),
         "hmt": hmt,
+        "si": si,
         "latest": latest,
         "hourly": hourly,
         "taps": tap_rows,

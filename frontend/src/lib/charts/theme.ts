@@ -17,6 +17,7 @@ export type SeriesColour =
 	| 'series-forge'
 	| 'series-strata'
 	| 'series-hmt'
+	| 'series-si'
 	| 'series-charged'
 	| 'series-context';
 

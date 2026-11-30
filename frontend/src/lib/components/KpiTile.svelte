@@ -5,7 +5,7 @@ Tiles sit side by side in a `KpiStrip` or a grid; they carry no shadow of their 
 -->
 <script lang="ts" module>
 	/** Chart series a tile belongs to; the swatch matches the series colour in charts. */
-	export type Series = 'trace' | 'forge' | 'strata' | 'charged' | 'hmt';
+	export type Series = 'trace' | 'forge' | 'strata' | 'charged' | 'hmt' | 'si';
 </script>
 
 <script lang="ts">

@@ -17,6 +17,9 @@
       "omega": 0.799914621,
       "Q_LZ_GJh": 47.418939944,
       "Q_UZ_GJh": 21.595484014,
+      "coke_moisture_pct": 0.432230762,
+      "nut_coke_moisture_pct": 0.454442736,
+      "pci_moisture_pct": 1.492583101,
       "message": "The shipped Jul-Oct 2026 calibration was requested.",
       "basis": "reference"
     },
@@ -116,9 +119,12 @@
         "coke_dry_kg_thm": 302.169378573,
         "coke_wet_kg_thm": 303.48111732,
         "coke_sigma_kg_thm": null,
-        "nut_coke_kg_thm": 70.0,
-        "pci_kg_thm": 190.0,
-        "fuel_rate_kg_thm": 563.48111732
+        "nut_coke_kg_thm": 69.681890085,
+        "nut_coke_wet_kg_thm": 70.0,
+        "pci_kg_thm": 187.164092108,
+        "pci_wet_kg_thm": 190.0,
+        "fuel_rate_kg_thm": 559.015360767,
+        "fuel_charged_kg_thm": 563.48111732
       },
       "slag": {
         "rate_kg_thm": 340.0,
@@ -537,7 +543,7 @@
       ],
       "warnings": [],
       "limited_by": "Al\u2082O\u2083 cap, CaO/SiO\u2082 floor, slag rate cap",
-      "facts_version": "1.8"
+      "facts_version": "1.10"
     },
     "ore_flux_plan": {
       "label": "Ore + flux objective (page 9)",
@@ -658,9 +664,12 @@
         "coke_dry_kg_thm": 305.866429664,
         "coke_wet_kg_thm": 307.194217572,
         "coke_sigma_kg_thm": null,
-        "nut_coke_kg_thm": 70.0,
-        "pci_kg_thm": 190.0,
-        "fuel_rate_kg_thm": 567.194217572
+        "nut_coke_kg_thm": 69.681890085,
+        "nut_coke_wet_kg_thm": 70.0,
+        "pci_kg_thm": 187.164092108,
+        "pci_wet_kg_thm": 190.0,
+        "fuel_rate_kg_thm": 562.712411857,
+        "fuel_charged_kg_thm": 567.194217572
       },
       "slag": {
         "rate_kg_thm": 340.0,
@@ -1091,7 +1100,7 @@
       ],
       "warnings": [],
       "limited_by": "Al\u2082O\u2083 cap, CaO/SiO\u2082 floor, charging rate, slag rate cap",
-      "facts_version": "1.8"
+      "facts_version": "1.10"
     },
     "today_plan": {
       "label": "Today's charged blend, modelled (from 15 Oct 06:00 to 16 Oct 06:00 IST)",
@@ -1191,9 +1200,12 @@
         "coke_dry_kg_thm": 301.347290361,
         "coke_wet_kg_thm": 302.655460364,
         "coke_sigma_kg_thm": null,
-        "nut_coke_kg_thm": 70.0,
-        "pci_kg_thm": 190.0,
-        "fuel_rate_kg_thm": 562.655460364
+        "nut_coke_kg_thm": 69.681890085,
+        "nut_coke_wet_kg_thm": 70.0,
+        "pci_kg_thm": 187.164092108,
+        "pci_wet_kg_thm": 190.0,
+        "fuel_rate_kg_thm": 558.193272554,
+        "fuel_charged_kg_thm": 562.655460364
       },
       "slag": {
         "rate_kg_thm": 328.271796146,
@@ -1612,7 +1624,7 @@
       ],
       "warnings": [],
       "limited_by": "",
-      "facts_version": "1.8"
+      "facts_version": "1.10"
     },
     "saving_rs_thm": 181.589236672,
     "saving_lakh_rs_d": 4.122075672,
@@ -1697,14 +1709,16 @@
     "solves": null,
     "lead": {
       "kind": "saving",
-      "text": "**Charge** SINTER (SP-02) 62.54 %, GEOMIN CLO 14.07 %, LLOYDS CLO 13.40 %, LLOYDS PELLET 10.00 % with quartz 2.45 kg/tHM: Rs 30,092/tHM, coke 303.48 kg/tHM as charged. **Rs 182/tHM less than today's blend** (Rs 4.1 lakh/day at this output; coke +0.83 kg/tHM)."
+      "text": "**Charge** SINTER (SP-02) 62.54 %, GEOMIN CLO 14.07 %, LLOYDS CLO 13.40 %, LLOYDS PELLET 10.00 % with quartz 2.45 kg/tHM: Rs 30,092/tHM, coke 302.17 kg/tHM dry (303.48 as charged). **Rs 182/tHM less than today's blend** (Rs 4.1 lakh/day at this output; coke +0.82 kg/tHM dry)."
     },
     "case": {
       "settings": {
         "hmt_c": 1470.0,
         "hm_si_pct": 0.3836,
-        "pci_kg_thm": 190.0,
-        "nut_coke_kg_thm": 70.0,
+        "pci_kg_thm": 187.164092108,
+        "pci_wet_kg_thm": 190.0,
+        "nut_coke_kg_thm": 69.681890085,
+        "nut_coke_wet_kg_thm": 70.0,
         "blast_moisture_g_nm3": 15.0,
         "hbt_c": 1188.4,
         "o2_per_air": 0.05209,
@@ -2015,6 +2029,9 @@
       "omega": 0.799914621,
       "Q_LZ_GJh": 47.418939944,
       "Q_UZ_GJh": 21.595484014,
+      "coke_moisture_pct": 0.432230762,
+      "nut_coke_moisture_pct": 0.454442736,
+      "pci_moisture_pct": 1.492583101,
       "message": "The shipped Jul-Oct 2026 calibration was requested.",
       "basis": "reference"
     },
@@ -2114,9 +2131,12 @@
         "coke_dry_kg_thm": 302.169378573,
         "coke_wet_kg_thm": 303.48111732,
         "coke_sigma_kg_thm": null,
-        "nut_coke_kg_thm": 70.0,
-        "pci_kg_thm": 190.0,
-        "fuel_rate_kg_thm": 563.48111732
+        "nut_coke_kg_thm": 69.681890085,
+        "nut_coke_wet_kg_thm": 70.0,
+        "pci_kg_thm": 187.164092108,
+        "pci_wet_kg_thm": 190.0,
+        "fuel_rate_kg_thm": 559.015360767,
+        "fuel_charged_kg_thm": 563.48111732
       },
       "slag": {
         "rate_kg_thm": 340.0,
@@ -2535,7 +2555,7 @@
       ],
       "warnings": [],
       "limited_by": "Al\u2082O\u2083 cap, CaO/SiO\u2082 floor, slag rate cap",
-      "facts_version": "1.8"
+      "facts_version": "1.10"
     },
     "ore_flux_plan": null,
     "today_plan": null,
@@ -2576,7 +2596,7 @@
           "fe_kg_thm": 162.274515123,
           "slag_kg_thm": 10.259586194,
           "kg_per_charge": 3768.581469945,
-          "cost_rs_thm": 2572.936188913
+          "cost_rs_thm": 2572.936188914
         },
         {
           "id": "geomin_clo",
@@ -2639,9 +2659,12 @@
         "coke_dry_kg_thm": 298.851884922,
         "coke_wet_kg_thm": 300.149222193,
         "coke_sigma_kg_thm": null,
-        "nut_coke_kg_thm": 70.0,
-        "pci_kg_thm": 190.0,
-        "fuel_rate_kg_thm": 560.149222193
+        "nut_coke_kg_thm": 69.681890085,
+        "nut_coke_wet_kg_thm": 70.0,
+        "pci_kg_thm": 187.164092108,
+        "pci_wet_kg_thm": 190.0,
+        "fuel_rate_kg_thm": 555.697867116,
+        "fuel_charged_kg_thm": 560.149222193
       },
       "slag": {
         "rate_kg_thm": 307.062960663,
@@ -3060,7 +3083,7 @@
       ],
       "warnings": [],
       "limited_by": "CaO/SiO\u2082 floor, charging rate",
-      "facts_version": "1.8"
+      "facts_version": "1.10"
     },
     "frontier": [
       {
@@ -3070,7 +3093,8 @@
         "fuel_rs_thm": 15774.135560772,
         "coke_dry_kg_thm": 303.326759137,
         "coke_wet_kg_thm": 304.643522155,
-        "fuel_rate_kg_thm": 564.643522155,
+        "fuel_rate_kg_thm": 560.17274133,
+        "fuel_charged_kg_thm": 564.643522155,
         "slag_kg_thm": 340.0,
         "hbt_c": 1188.4,
         "enrichment_tag_pct": 4.158921765,
@@ -3089,7 +3113,8 @@
         "fuel_rs_thm": 15736.947905303,
         "coke_dry_kg_thm": 302.169378573,
         "coke_wet_kg_thm": 303.48111732,
-        "fuel_rate_kg_thm": 563.48111732,
+        "fuel_rate_kg_thm": 559.015360767,
+        "fuel_charged_kg_thm": 563.48111732,
         "slag_kg_thm": 340.0,
         "hbt_c": 1188.4,
         "enrichment_tag_pct": 4.158921765,
@@ -3108,7 +3133,8 @@
         "fuel_rs_thm": 15630.353916413,
         "coke_dry_kg_thm": 298.851884922,
         "coke_wet_kg_thm": 300.149222193,
-        "fuel_rate_kg_thm": 560.149222193,
+        "fuel_rate_kg_thm": 555.697867116,
+        "fuel_charged_kg_thm": 560.149222193,
         "slag_kg_thm": 307.062960663,
         "hbt_c": 1188.4,
         "enrichment_tag_pct": 4.158921765,
@@ -3130,8 +3156,10 @@
       "settings": {
         "hmt_c": 1470.0,
         "hm_si_pct": 0.3836,
-        "pci_kg_thm": 190.0,
-        "nut_coke_kg_thm": 70.0,
+        "pci_kg_thm": 187.164092108,
+        "pci_wet_kg_thm": 190.0,
+        "nut_coke_kg_thm": 69.681890085,
+        "nut_coke_wet_kg_thm": 70.0,
         "blast_moisture_g_nm3": 15.0,
         "hbt_c": 1188.4,
         "o2_per_air": 0.05209,
@@ -3426,8 +3454,8 @@
     }
   },
   "reference": {
-    "facts_version": "1.8",
-    "facts_date": "2026-10-25",
+    "facts_version": "1.10",
+    "facts_date": "2026-11-29",
     "slag_bands": [
       {
         "key": "b2",
@@ -3458,7 +3486,7 @@
       {
         "key": "fuel_rate",
         "fact_id": "BAND-01",
-        "label": "Fuel rate (coke wet + nut coke + PCI)",
+        "label": "Fuel rate (coke dry + nut coke dry + PCI)",
         "unit": "kg/tHM",
         "lo": 520.0,
         "hi": 600.0
@@ -3484,13 +3512,13 @@
       {
         "id": "ASM-01",
         "statement": "Two-zone balance with fixed shaft efficiency",
-        "value": 0.8,
+        "value": 0.787,
         "unit": "",
         "uncertainty": "",
         "status": "Measured",
         "grade": "B",
         "next_test": "",
-        "version": "1.5"
+        "version": "1.10"
       },
       {
         "id": "ASM-02",
@@ -3512,7 +3540,7 @@
         "status": "Assumed",
         "grade": "C",
         "next_test": "",
-        "version": "1.0"
+        "version": "1.10"
       },
       {
         "id": "ASM-04",
@@ -3556,7 +3584,7 @@
         "status": "Plant choice",
         "grade": "D",
         "next_test": "",
-        "version": "1.6"
+        "version": "1.10"
       },
       {
         "id": "ASM-09",
@@ -3659,14 +3687,14 @@
       },
       {
         "id": "BAND-01",
-        "statement": "Fuel rate, coke (wet) + nut coke + PCI",
+        "statement": "Plant fuel rate: coke (dry) + nut coke (dry) + PCI (the plant's coal rate, dry)",
         "value": null,
         "unit": "kg/tHM",
         "uncertainty": "",
         "status": "Plant practice",
         "grade": "D",
         "next_test": "",
-        "version": "1.1"
+        "version": "1.10"
       },
       {
         "id": "BAND-02",
@@ -3693,13 +3721,13 @@
       {
         "id": "GAS-10",
         "statement": "Shaft efficiency level and day-to-day spread",
-        "value": 0.8,
+        "value": 0.79,
         "unit": "",
-        "uncertainty": "\u00b1 0.028",
+        "uncertainty": "\u00b1 0.027",
         "status": "Measured",
         "grade": "B",
         "next_test": "Q12",
-        "version": "1.0"
+        "version": "1.10"
       },
       {
         "id": "ASM-18",
@@ -3726,24 +3754,24 @@
       {
         "id": "GAS-14",
         "statement": "Plant-data scales on the model channels of shaft efficiency (STRATA 1.5)",
-        "value": 1.421,
+        "value": 1.397,
         "unit": "lam_pellet",
-        "uncertainty": "\u00b1 0.448",
+        "uncertainty": "\u00b1 0.449",
         "status": "Supported",
         "grade": "B",
         "next_test": "T5",
-        "version": "1.8"
+        "version": "1.10"
       },
       {
         "id": "GAS-15",
-        "statement": "Pellet +10 wet pt -> shaft efficiency (STRATA 1.3, reference operation)",
-        "value": 0.0123,
+        "statement": "Pellet +10 wet pt -> shaft efficiency (STRATA 1.5, reference operation)",
+        "value": 0.0134,
         "unit": "omega",
-        "uncertainty": "\u00b1 0.0041",
+        "uncertainty": "\u00b1 0.0043",
         "status": "Supported",
         "grade": "B",
         "next_test": "Q6, T5",
-        "version": "1.6"
+        "version": "1.10"
       },
       {
         "id": "GAS-18",
@@ -3770,13 +3798,13 @@
       {
         "id": "GAS-20",
         "statement": "Out-of-sample test of the shaft-efficiency model on 2026 data (STRATA 1.5)",
-        "value": 0.12,
+        "value": 0.119,
         "unit": "skill, burnt coke (day)",
         "uncertainty": "",
         "status": "Validated",
         "grade": "B",
         "next_test": "T5",
-        "version": "1.8"
+        "version": "1.10"
       },
       {
         "id": "GAS-21",
@@ -3802,14 +3830,14 @@
       },
       {
         "id": "GAS-23",
-        "statement": "Nut coke +1 kg/tHM -> shaft efficiency (data term, STRATA 1.3+)",
-        "value": 0.000995,
+        "statement": "Nut coke +1 kg/tHM (dry) -> shaft efficiency (data term)",
+        "value": 0.000823,
         "unit": "omega per kg/tHM",
-        "uncertainty": "\u00b1 0.000336",
+        "uncertainty": "\u00b1 0.000354",
         "status": "Supported",
         "grade": "B",
         "next_test": "Nut-coke step trial (+15 kg/tHM for 7 days at constant blend)",
-        "version": "1.8"
+        "version": "1.10"
       },
       {
         "id": "GAS-25",
@@ -3820,7 +3848,7 @@
         "status": "Supported",
         "grade": "B",
         "next_test": "Sinter strength 2023-24; a steam-specific moisture coefficient (steam injection resumes)",
-        "version": "1.8"
+        "version": "1.10"
       },
       {
         "id": "DATA-11",
@@ -3861,9 +3889,9 @@
         "id": "MOD-01",
         "statement": "Pellet for sinter, 10 wet pt of ferrous: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke",
-        "fixed_omega": -1.74,
-        "strata_omega": -5.96,
-        "sigma_strata": 1.19,
+        "fixed_omega": -1.75,
+        "strata_omega": -6.07,
+        "sigma_strata": 1.22,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -3875,9 +3903,9 @@
         "id": "MOD-02",
         "statement": "Lloyds CLO for sinter, 10 wet pt of ferrous: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke",
-        "fixed_omega": -1.9,
-        "strata_omega": -1.06,
-        "sigma_strata": 0.49,
+        "fixed_omega": -1.91,
+        "strata_omega": -1.07,
+        "sigma_strata": 0.5,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -3890,8 +3918,8 @@
         "statement": "Geomin CLO for sinter, 10 wet pt of ferrous: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke",
         "fixed_omega": -0.18,
-        "strata_omega": 0.69,
-        "sigma_strata": 0.49,
+        "strata_omega": 0.71,
+        "sigma_strata": 0.5,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -3903,9 +3931,9 @@
         "id": "MOD-04",
         "statement": "NMDC ROM for sinter, 10 wet pt of ferrous: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke",
-        "fixed_omega": -2.17,
+        "fixed_omega": -2.18,
         "strata_omega": -0.84,
-        "sigma_strata": 0.81,
+        "sigma_strata": 0.83,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -3917,9 +3945,9 @@
         "id": "MOD-05",
         "statement": "Donimalai for sinter, 10 wet pt of ferrous: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke",
-        "fixed_omega": -0.48,
-        "strata_omega": 1.08,
-        "sigma_strata": 0.82,
+        "fixed_omega": -0.49,
+        "strata_omega": 1.12,
+        "sigma_strata": 0.83,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -3932,8 +3960,8 @@
         "statement": "Gomti for sinter, 10 wet pt of ferrous: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke",
         "fixed_omega": -1.26,
-        "strata_omega": -0.09,
-        "sigma_strata": 0.68,
+        "strata_omega": -0.08,
+        "sigma_strata": 0.69,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -3946,8 +3974,8 @@
         "statement": "Lloyds oversize for sinter, 10 wet pt of ferrous: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke",
         "fixed_omega": -1.85,
-        "strata_omega": -0.97,
-        "sigma_strata": 0.49,
+        "strata_omega": -0.98,
+        "sigma_strata": 0.5,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -3960,8 +3988,8 @@
         "statement": "Pellet for Lloyds CLO, 10 wet pt of ferrous: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke",
         "fixed_omega": 0.16,
-        "strata_omega": -4.7,
-        "sigma_strata": 1.24,
+        "strata_omega": -4.78,
+        "sigma_strata": 1.27,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -3973,8 +4001,8 @@
         "id": "MOD-09",
         "statement": "Production +1 t/h at the same burden: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke per t/h",
-        "fixed_omega": -0.36,
-        "strata_omega": -0.39,
+        "fixed_omega": -0.24,
+        "strata_omega": -0.26,
         "sigma_strata": 0.01,
         "status": "Model",
         "realised": null,
@@ -3987,9 +4015,9 @@
         "id": "MOD-10",
         "statement": "Blast moisture +1 g/Nm3 at the same burden: coke response, Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry coke per g/Nm3",
-        "fixed_omega": 0.8,
-        "strata_omega": 0.88,
-        "sigma_strata": 0.02,
+        "fixed_omega": 0.79,
+        "strata_omega": 0.87,
+        "sigma_strata": 0.03,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -3999,11 +4027,11 @@
       },
       {
         "id": "MOD-11",
-        "statement": "Nut coke +10 kg/tHM at the same burden: coke response, Fixed-omega and STRATA-omega",
-        "unit": "kg/tHM dry coke per 10 kg/tHM nut coke",
-        "fixed_omega": -9.94,
-        "strata_omega": -13.17,
-        "sigma_strata": 0.34,
+        "statement": "Nut coke +10 kg/tHM (dry) at the same burden: coke response, Fixed-omega and STRATA-omega",
+        "unit": "kg/tHM dry coke per 10 kg/tHM dry nut coke",
+        "fixed_omega": -9.99,
+        "strata_omega": -12.74,
+        "sigma_strata": 0.4,
         "status": "Model",
         "realised": null,
         "n": null,
@@ -4015,169 +4043,169 @@
         "id": "VAL-01",
         "statement": "Out-of-sample burnt coke, N1 No pellet, sinter + CLO: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 296.6,
-        "strata_omega": 296.0,
-        "sigma_strata": 1.06,
+        "fixed_omega": 290.4,
+        "strata_omega": 289.9,
+        "sigma_strata": 1.12,
         "status": "Neutral",
-        "realised": 296.8,
+        "realised": 290.9,
         "n": 21,
-        "rmse_fixed": 3.96,
-        "rmse_strata": 4.02,
-        "skill": -0.028
+        "rmse_fixed": 4.12,
+        "rmse_strata": 4.16,
+        "skill": -0.013
       },
       {
         "id": "VAL-02",
         "statement": "Out-of-sample burnt coke, N2 No pellet, with Gomti: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 301.4,
-        "strata_omega": 301.8,
-        "sigma_strata": 2.51,
+        "fixed_omega": 295.4,
+        "strata_omega": 295.9,
+        "sigma_strata": 2.46,
         "status": "Modelled only",
-        "realised": 304.3,
+        "realised": 298.5,
         "n": 9,
-        "rmse_fixed": 7.72,
-        "rmse_strata": 7.49,
-        "skill": 0.058
+        "rmse_fixed": 7.85,
+        "rmse_strata": 7.55,
+        "skill": 0.074
       },
       {
         "id": "VAL-03",
         "statement": "Out-of-sample burnt coke, N3 No pellet, with oversize: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 306.5,
-        "strata_omega": 306.8,
-        "sigma_strata": 1.39,
+        "fixed_omega": 299.9,
+        "strata_omega": 300.0,
+        "sigma_strata": 1.4,
         "status": "Supported",
-        "realised": 307.8,
+        "realised": 301.4,
         "n": 30,
-        "rmse_fixed": 6.39,
-        "rmse_strata": 5.98,
-        "skill": 0.125
+        "rmse_fixed": 6.42,
+        "rmse_strata": 6.01,
+        "skill": 0.126
       },
       {
         "id": "VAL-04",
         "statement": "Out-of-sample burnt coke, N4 No pellet, with ROM: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 303.5,
-        "strata_omega": 303.5,
-        "sigma_strata": 2.9,
+        "fixed_omega": 298.3,
+        "strata_omega": 298.4,
+        "sigma_strata": 3.1,
         "status": "Supported",
-        "realised": 304.6,
+        "realised": 299.9,
         "n": 30,
-        "rmse_fixed": 9.3,
-        "rmse_strata": 8.36,
-        "skill": 0.193
+        "rmse_fixed": 9.4,
+        "rmse_strata": 8.55,
+        "skill": 0.174
       },
       {
         "id": "VAL-05",
         "statement": "Out-of-sample burnt coke, N5 No pellet, ROM + oversize: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 292.0,
-        "strata_omega": 291.4,
+        "fixed_omega": 287.3,
+        "strata_omega": 286.6,
         "sigma_strata": null,
         "status": "Modelled only",
-        "realised": 293.6,
+        "realised": 288.9,
         "n": 1,
-        "rmse_fixed": 1.59,
-        "rmse_strata": 2.19,
-        "skill": -0.902
+        "rmse_fixed": 1.64,
+        "rmse_strata": 2.33,
+        "skill": -1.032
       },
       {
         "id": "VAL-06",
         "statement": "Out-of-sample burnt coke, P1 Pellet, sinter + CLO: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 314.8,
-        "strata_omega": 314.9,
-        "sigma_strata": 1.54,
+        "fixed_omega": 308.9,
+        "strata_omega": 309.1,
+        "sigma_strata": 1.52,
         "status": "Supported",
-        "realised": 313.9,
+        "realised": 308.0,
         "n": 43,
-        "rmse_fixed": 5.43,
+        "rmse_fixed": 5.46,
         "rmse_strata": 5.34,
-        "skill": 0.034
+        "skill": 0.047
       },
       {
         "id": "VAL-07",
         "statement": "Out-of-sample burnt coke, P2 Pellet, with oversize: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 311.5,
-        "strata_omega": 311.5,
-        "sigma_strata": 1.9,
+        "fixed_omega": 306.4,
+        "strata_omega": 306.5,
+        "sigma_strata": 1.81,
         "status": "Modelled only",
-        "realised": 315.5,
+        "realised": 310.1,
         "n": 6,
-        "rmse_fixed": 5.87,
-        "rmse_strata": 5.68,
-        "skill": 0.064
+        "rmse_fixed": 5.69,
+        "rmse_strata": 5.39,
+        "skill": 0.104
       },
       {
         "id": "VAL-08",
         "statement": "Out-of-sample burnt coke, P3 Pellet, with ROM: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 306.4,
-        "strata_omega": 307.1,
-        "sigma_strata": 1.37,
+        "fixed_omega": 299.8,
+        "strata_omega": 300.3,
+        "sigma_strata": 1.57,
         "status": "Supported",
-        "realised": 306.2,
+        "realised": 299.2,
         "n": 27,
-        "rmse_fixed": 4.4,
-        "rmse_strata": 4.37,
-        "skill": 0.014
+        "rmse_fixed": 4.83,
+        "rmse_strata": 4.75,
+        "skill": 0.035
       },
       {
         "id": "VAL-09",
         "statement": "Out-of-sample burnt coke, P4 Pellet, ROM + oversize: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 299.9,
-        "strata_omega": 297.0,
-        "sigma_strata": 2.44,
+        "fixed_omega": 294.6,
+        "strata_omega": 291.6,
+        "sigma_strata": 2.46,
         "status": "Modelled only",
-        "realised": 297.5,
+        "realised": 292.1,
         "n": 8,
-        "rmse_fixed": 7.57,
-        "rmse_strata": 6.47,
-        "skill": 0.27
+        "rmse_fixed": 7.61,
+        "rmse_strata": 6.52,
+        "skill": 0.267
       },
       {
         "id": "VAL-10",
         "statement": "Out-of-sample burnt coke, All days: realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 306.4,
-        "strata_omega": 306.4,
-        "sigma_strata": 0.74,
+        "fixed_omega": 300.4,
+        "strata_omega": 300.4,
+        "sigma_strata": 0.77,
         "status": "Supported",
-        "realised": 306.7,
+        "realised": 300.8,
         "n": 175,
-        "rmse_fixed": 6.39,
-        "rmse_strata": 5.99,
-        "skill": 0.12
+        "rmse_fixed": 6.49,
+        "rmse_strata": 6.09,
+        "skill": 0.119
       },
       {
         "id": "VAL-11",
         "statement": "Out-of-sample burnt coke, ROM >= 10 % (any family): realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 307.1,
-        "strata_omega": 307.5,
+        "fixed_omega": 301.0,
+        "strata_omega": 301.4,
         "sigma_strata": 1.7,
         "status": "Supported",
-        "realised": 305.7,
+        "realised": 299.8,
         "n": 26,
-        "rmse_fixed": 6.97,
-        "rmse_strata": 5.89,
-        "skill": 0.285
+        "rmse_fixed": 6.75,
+        "rmse_strata": 5.8,
+        "skill": 0.261
       },
       {
         "id": "VAL-12",
         "statement": "Out-of-sample burnt coke, Pellet >= 12 % (any family): realised against Fixed-omega and STRATA-omega",
         "unit": "kg/tHM dry burnt coke (mean)",
-        "fixed_omega": 310.0,
-        "strata_omega": 309.4,
-        "sigma_strata": 1.84,
+        "fixed_omega": 304.3,
+        "strata_omega": 303.6,
+        "sigma_strata": 1.82,
         "status": "Supported",
-        "realised": 308.9,
+        "realised": 303.1,
         "n": 35,
-        "rmse_fixed": 6.95,
-        "rmse_strata": 6.53,
-        "skill": 0.117
+        "rmse_fixed": 6.96,
+        "rmse_strata": 6.56,
+        "skill": 0.112
       }
     ],
     "assumptions": "- **Shaft efficiency** is either Fixed-\u03c9 (held at the calibration, the Rist baseline; ASM-01; the default) or STRATA-\u03c9 (ASM-18, GAS-13..25, STRATA 1.5): the STRATA-Flow gas-flow network's ring counter-current description of the thermal reserve zone (size of each ferrous, coke layers, fuels, oxygen, nut coke), solved for every plan - one network solve per optimiser iteration and three per reported plan, about 1 s each, no surrogate. Plant-data scales: pellet 1.42 \u00b1 0.45, lump ore 0.92 \u00b1 0.46, other operation 0.80 \u00b1 0.28; nut-coke term; no production channel (production acts through the balance; the channel was not replicated on 2023-24 data, GAS-16) and no moisture term (the day's Open-Meteo moisture acts through the balance, GAS-19). Tested out of sample on 175 days of 2026 (burnt-coke RMSE 5.99 against 6.39 kg/tHM for Fixed-\u03c9, skill +0.12 day, +0.22 7-day; GAS-20) and with frozen parameters on 411 days of 2023-24 (RMSE 8.00 against 8.23 kg/tHM; GAS-25). Each plan carries \u03c3(coke), a certainty class (High / Medium / Low / Investigate), its critical assumptions and the network solves behind it; the calibration's own error (about \u00b12 kg/tHM) and the day-to-day spread (about \u00b17 kg/tHM) are reported apart.\n- **Reducibility and RDI** are the Evonith laboratory tests as given (GAS-21, DATA-13: pellet 82, Lloyds CLO 84, Geomin 79, NMDC ROM 61, Donimalai 78 % RI; Gomti not tested). The ore RDIs act in the network as shaft fines. The link from RI to reduction rate is calibrated on the plant data: the measured RI differences show no effect on the plant's shaft efficiency, particle size does (RI exponent 0, size exponent 1.0; both are critical assumptions of every plan).\n- **Oversize**: the Lloyds fines oversize (ore_6) reduces at the Lloyds CLO size (no size credit, GAS-24); the Donimalai oversize return (ore_11) is Donimalai.\n- **Investigate tier**: pellet above 25 % of ferrous or \u03c3(coke) above 8 kg/tHM is beyond common practice; such plans are excluded by default and are trial proposals only.\n- **Blast moisture** is the day's Open-Meteo relative humidity at Wardha mapped to 7-21 g/Nm\u00b3 (DATA-11; validated on the top-gas H\u2082, DATA-16). It acts on coke through the balance; STRATA 1.5 has no separate moisture term (GAS-19 retired). **PCI** defaults to the live tag's 1-h mean (else the regime window's median) and **nut coke** to 70 kg/tHM, unless overridden; both act through the balance, nut coke also through STRATA-\u03c9 (GAS-23).\n- **Burden-resistance rules** (FLOW-02..07) were fitted on pellet up to 16.6 % and Gomti up to 11.6 % of ferrous; beyond that the page warns that it is extrapolating.\n- **Process limits** default to the Jun-Oct 2026 operating envelope, not equipment ratings. Oxygen and stove gas have no price.\n- **Not limited:** phosphorus, alkalis, zinc, sulphur; sinter-plant cost of a basicity change.\n- **Slag** is the Blend Mix Optimiser's ledger on the plan's burden: hot-metal Si, S and C held for the slag side (page 9's values, Si 0.60 %; the coke balance keeps its thermal Si), top-gas dust as the plant burden sheet's row (530 kg per charge, CaO 5.63 %, MgO 3.57 %, held constant over the blend's charges per tHM; editable on page 11 and the SPA as operator inputs), TiO\u2082 left out of the slag total (as the UAT page 9), alkalis 80 % to slag, sulphur less the pig iron's and 10 % to gas, FeO from 0.1 % of the Fe charged less the dust's.\n- Steady day average: no transition between blends; heat losses (GJ/h) stay at the calibration."
@@ -4206,9 +4234,12 @@
         "fuel": {
           "coke_dry": 302.169378573,
           "coke_wet": 303.48111732,
-          "nut": 70.0,
-          "pci": 190.0,
-          "total": 563.48111732
+          "nut": 69.681890085,
+          "nut_wet": 70.0,
+          "pci": 187.164092108,
+          "pci_wet": 190.0,
+          "total": 559.015360767,
+          "total_charged": 563.48111732
         },
         "slag": {
           "rate": 340.0,
@@ -4266,9 +4297,12 @@
         "fuel": {
           "coke_dry": 301.347290361,
           "coke_wet": 302.655460364,
-          "nut": 70.0,
-          "pci": 190.0,
-          "total": 562.655460364
+          "nut": 69.681890085,
+          "nut_wet": 70.0,
+          "pci": 187.164092108,
+          "pci_wet": 190.0,
+          "total": 558.193272554,
+          "total_charged": 562.655460364
         },
         "slag": {
           "rate": 328.271796146,
@@ -4306,8 +4340,11 @@
           "coke_dry": 0.822088212,
           "coke_wet": 0.825656956,
           "nut": 0.0,
+          "nut_wet": 0.0,
           "pci": 0.0,
-          "total": 0.825656956
+          "pci_wet": 0.0,
+          "total": 0.822088212,
+          "total_charged": 0.825656956
         },
         "slag": {
           "rate": 11.728203854,
@@ -4323,7 +4360,7 @@
       "saving_lakh_rs_d": 4.122075672,
       "lead": [
         "saving",
-        "**Charge** SINTER (SP-02) 62.54 %, GEOMIN CLO 14.07 %, LLOYDS CLO 13.40 %, LLOYDS PELLET 10.00 % with quartz 2.45 kg/tHM: Rs 30,092/tHM, coke 303.48 kg/tHM as charged. **Rs 182/tHM less than today's blend** (Rs 4.1 lakh/day at this output; coke +0.83 kg/tHM)."
+        "**Charge** SINTER (SP-02) 62.54 %, GEOMIN CLO 14.07 %, LLOYDS CLO 13.40 %, LLOYDS PELLET 10.00 % with quartz 2.45 kg/tHM: Rs 30,092/tHM, coke 302.17 kg/tHM dry (303.48 as charged). **Rs 182/tHM less than today's blend** (Rs 4.1 lakh/day at this output; coke +0.82 kg/tHM dry)."
       ],
       "blend_table": [
         {
@@ -4901,9 +4938,12 @@
         "fuel": {
           "coke_dry": 302.169378573,
           "coke_wet": 303.48111732,
-          "nut": 70.0,
-          "pci": 190.0,
-          "total": 563.48111732
+          "nut": 69.681890085,
+          "nut_wet": 70.0,
+          "pci": 187.164092108,
+          "pci_wet": 190.0,
+          "total": 559.015360767,
+          "total_charged": 563.48111732
         },
         "slag": {
           "rate": 340.0,

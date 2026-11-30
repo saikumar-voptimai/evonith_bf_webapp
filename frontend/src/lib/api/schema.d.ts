@@ -3902,12 +3902,12 @@ export interface components {
             hm_per_charge_t?: number | null;
             /**
              * Nut Coke T D
-             * @description Nut coke, t/d
+             * @description Nut coke as charged, t/d
              */
             nut_coke_t_d: number;
             /**
              * Pci T D
-             * @description PCI, t/d
+             * @description PCI as injected, t/d
              */
             pci_t_d: number;
         };
@@ -6616,8 +6616,13 @@ export interface components {
              */
             enrichment_tag_pct?: number | null;
             /**
+             * Fuel Charged Kg Thm
+             * @description Coke + nut coke as charged + PCI as injected (null: a run stored before the split), kg/tHM
+             */
+            fuel_charged_kg_thm?: number | null;
+            /**
              * Fuel Rate Kg Thm
-             * @description Fuel rate, kg/tHM
+             * @description Fuel rate: coke dry + nut coke dry + PCI (the plant's basis), kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
@@ -6725,7 +6730,7 @@ export interface components {
             finished_at: string;
             /**
              * Fuel Rate Kg Thm
-             * @description Coke (wet) + nut coke + PCI of the plan, kg/tHM
+             * @description Fuel rate of the plan: coke dry + nut coke dry + PCI (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
@@ -6878,6 +6883,45 @@ export interface components {
                 [key: string]: components["schemas"]["FuelInputRow"];
             };
         };
+        /**
+         * FuelInput
+         * @description Fuel delivered by the charges as an input of a tap forecast (``utils.coke_energy.fuel_input``).
+         */
+        FuelInput: {
+            /**
+             * Charges
+             * @description Charges of that share, count
+             * @default 0
+             */
+            charges: number;
+            /**
+             * Deviation Kg Thm
+             * @description Fuel of the charges lo_h to hi_h before the next tap against the ref_h before, dry kg/tHM
+             */
+            deviation_kg_thm?: number | null;
+            /**
+             * Hi H
+             * @description The band ends this long before the tap, h
+             */
+            hi_h: number;
+            /**
+             * Known Share
+             * @description Share of that band charged and published, fraction
+             */
+            known_share?: number | null;
+            /**
+             * Lo H
+             * @description The band begins this long before the tap, h
+             */
+            lo_h: number;
+            /**
+             * Ref H
+             * @description Hours of the reference before the band, h
+             */
+            ref_h: number;
+            /** Text */
+            text: string;
+        };
         /** FuelInputRow */
         FuelInputRow: {
             /**
@@ -6991,7 +7035,11 @@ export interface components {
              */
             vm_pct?: number | null;
         };
-        /** FuelSplit */
+        /**
+         * FuelSplit
+         * @description A plan's fuel on the plant's basis (coke, nut coke and PCI dry, as its rate tags), the as-charged figures
+         *     beside: coke dry + nut coke dry + PCI = fuel rate; coke wet + nut coke wet + PCI as injected = fuel as charged.
+         */
         FuelSplit: {
             /**
              * Coke Dry Kg Thm
@@ -7009,20 +7057,35 @@ export interface components {
              */
             coke_wet_kg_thm: number;
             /**
+             * Fuel Charged Kg Thm
+             * @description Coke + nut coke as charged + PCI as injected, kg/tHM
+             */
+            fuel_charged_kg_thm: number;
+            /**
              * Fuel Rate Kg Thm
-             * @description Coke wet + nut coke + PCI (BAND-01 520-600), kg/tHM
+             * @description Coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (BAND-01 520-600), kg/tHM
              */
             fuel_rate_kg_thm: number;
             /**
              * Nut Coke Kg Thm
-             * @description Nut coke as charged (fixed input), kg/tHM
+             * @description Nut coke, dry (fixed input: the plant's nut-coke rate), kg/tHM
              */
             nut_coke_kg_thm: number;
             /**
+             * Nut Coke Wet Kg Thm
+             * @description Nut coke as charged, kg/tHM
+             */
+            nut_coke_wet_kg_thm: number;
+            /**
              * Pci Kg Thm
-             * @description PCI as injected (fixed input), kg/tHM
+             * @description PCI, dry (fixed input: the plant's coal rate), kg/tHM
              */
             pci_kg_thm: number;
+            /**
+             * Pci Wet Kg Thm
+             * @description PCI as injected, kg/tHM
+             */
+            pci_wet_kg_thm: number;
         };
         /** GroupLimits */
         GroupLimits: {
@@ -7210,6 +7273,11 @@ export interface components {
              */
             rmse_model_c?: number | null;
             /**
+             * Rmse No Input C
+             * @description RMSE of the forecast without the fuel input, °C
+             */
+            rmse_no_input_c?: number | null;
+            /**
              * Rmse Persistence C
              * @description RMSE of the last published tap held, °C
              */
@@ -7279,6 +7347,19 @@ export interface components {
              * @description Estimate after each tap of the hours
              */
             estimate?: components["schemas"]["HmtEstimate"][];
+            /** @description The fuel input of the next tap; None when the input is off */
+            fuel?: components["schemas"]["FuelInput"] | null;
+            /**
+             * Fuel Effect C
+             * @description What the fuel input adds to the next tap, °C
+             */
+            fuel_effect_c?: number | null;
+            /**
+             * Fuel Gain C Per Kg Thm
+             * @description Effect of the fuel input, °C per kg/tHM
+             * @default 0
+             */
+            fuel_gain_c_per_kg_thm: number;
             /** Horizon H */
             horizon_h: number;
             last_tap?: components["schemas"]["HmtTap"] | null;
@@ -9103,6 +9184,8 @@ export interface components {
             process: components["schemas"]["ProcessNow"];
             /** @description None until the FORGE view is built */
             shifts?: components["schemas"]["ShiftCheck"] | null;
+            /** @description Hot-metal Si from the taps; None when the taps carry no Si */
+            si?: components["schemas"]["SiView"] | null;
             /**
              * Taps
              * @description Measured HMT per tap over the hours
@@ -10384,7 +10467,7 @@ export interface components {
             certainty?: string | null;
             /**
              * Coke Kg Thm
-             * @description Coke rate of the plan as charged (wet), kg/tHM
+             * @description Coke rate of the plan, dry (a run stored before 25 Nov 2026: as charged), kg/tHM
              */
             coke_kg_thm?: number | null;
             /**
@@ -10412,7 +10495,7 @@ export interface components {
             finished_at: string;
             /**
              * Fuel Rate Kg Thm
-             * @description Coke (wet) + nut coke + PCI of the plan, kg/tHM
+             * @description Fuel rate of the plan: coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
@@ -10559,7 +10642,7 @@ export interface components {
             certainty?: string | null;
             /**
              * Coke Kg Thm
-             * @description Coke rate of the plan as charged (wet), kg/tHM
+             * @description Coke rate of the plan, dry (a run stored before 25 Nov 2026: as charged), kg/tHM
              */
             coke_kg_thm?: number | null;
             /**
@@ -10582,7 +10665,7 @@ export interface components {
             finished_at: string;
             /**
              * Fuel Rate Kg Thm
-             * @description Coke (wet) + nut coke + PCI of the plan, kg/tHM
+             * @description Fuel rate of the plan: coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
@@ -10639,8 +10722,8 @@ export interface components {
         /**
          * OptimiserSettings
          * @description Furnace controls and thermal targets of a run that replace page 11's defaults (the regime's medians, the page
-         *     config's targets, the regime's PCI and nut coke, today's Open-Meteo blast moisture). Unset fields keep the
-         *     default.
+         *     config's targets, the regime's PCI, the configured nut-coke rate, today's Open-Meteo blast moisture). Unset fields
+         *     keep the default.
          */
         OptimiserSettings: {
             /**
@@ -10670,7 +10753,7 @@ export interface components {
             hot_blast_pressure_bar_g?: number | null;
             /**
              * Nut Coke Kg Thm
-             * @description Nut coke as charged (fixed input), kg/tHM
+             * @description Nut coke, dry (fixed input: the plant's nut-coke rate; the engine charges it at the nut-coke moisture of the calibration), kg/tHM
              */
             nut_coke_kg_thm?: number | null;
             /**
@@ -10680,7 +10763,7 @@ export interface components {
             o2_per_air?: number | null;
             /**
              * Pci Kg Thm
-             * @description PCI as injected (fixed input), kg/tHM
+             * @description PCI, dry (fixed input: the plant's coal rate, which the bound applies to; the engine injects it at the coal moisture of the calibration), kg/tHM
              */
             pci_kg_thm?: number | null;
             /**
@@ -12176,9 +12259,14 @@ export interface components {
             hot_blast_pressure_bar_g?: number | null;
             /**
              * Nut Coke Kg Thm
-             * @description Nut coke as charged (fixed input), kg/tHM
+             * @description Nut coke, dry (fixed input: the plant's nut-coke rate, the request's basis), kg/tHM
              */
             nut_coke_kg_thm?: number | null;
+            /**
+             * Nut Coke Wet Kg Thm
+             * @description Nut coke as charged, at the nut-coke moisture of the calibration, kg/tHM
+             */
+            nut_coke_wet_kg_thm?: number | null;
             /**
              * O2 Per Air
              * @description Oxygen enrichment on the model basis, Nm³ O₂ per Nm³ air
@@ -12186,9 +12274,14 @@ export interface components {
             o2_per_air?: number | null;
             /**
              * Pci Kg Thm
-             * @description PCI as injected (fixed input), kg/tHM
+             * @description PCI, dry (fixed input: the plant's coal rate, the request's basis), kg/tHM
              */
             pci_kg_thm?: number | null;
+            /**
+             * Pci Wet Kg Thm
+             * @description PCI as injected, at the coal moisture of the calibration, kg/tHM
+             */
+            pci_wet_kg_thm?: number | null;
             /**
              * Top Pressure Bar G
              * @description Top pressure, bar g
@@ -13202,6 +13295,105 @@ export interface components {
              */
             trigger: "schedule" | "user";
         };
+        /** SiBand */
+        SiBand: {
+            /**
+             * Fact
+             * @description Fact of the process fact register
+             */
+            fact: string;
+            /**
+             * Hi
+             * @description Upper edge, % Si
+             */
+            hi: number;
+            /**
+             * Lo
+             * @description Lower edge, % Si
+             */
+            lo: number;
+        };
+        /** SiBandPoint */
+        SiBandPoint: {
+            /**
+             * At
+             * Format: date-time
+             * @description Instant, UTC
+             */
+            at: string;
+            /**
+             * Hi
+             * @description Mean + 1σ of a tap, % Si
+             */
+            hi: number;
+            /**
+             * Lo
+             * @description Mean − 1σ of a tap, % Si
+             */
+            lo: number;
+            /**
+             * Value
+             * @description Forecast mean, % Si
+             */
+            value: number;
+        };
+        /**
+         * SiCheck
+         * @description The newest Si analysis against what the filter expected before it.
+         */
+        SiCheck: {
+            /**
+             * Expected
+             * @description Expected Si of the tap, %
+             */
+            expected?: number | null;
+            /**
+             * Rule
+             * @description single: beyond 2σ; pair: two beyond 1σ
+             */
+            rule?: ("single" | "pair") | null;
+            /**
+             * Sd
+             * @description 1σ of the expectation, % Si
+             */
+            sd?: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "watch" | "unknown";
+            /** Text */
+            text: string;
+            /**
+             * Value
+             * @description The tap, % Si
+             */
+            value?: number | null;
+            /**
+             * Z
+             * @description (tap − expected) / σ
+             */
+            z?: number | null;
+        };
+        /** SiEstimate */
+        SiEstimate: {
+            /**
+             * At
+             * Format: date-time
+             * @description Instant of the estimate, UTC
+             */
+            at: string;
+            /**
+             * Sd
+             * @description 1σ of the estimate, % Si
+             */
+            sd?: number | null;
+            /**
+             * Value
+             * @description Hot-metal Si, %
+             */
+            value: number;
+        };
         /**
          * SiForecastData
          * @description One attempt of the hot-metal Si forecast at a new origin (``services.forecasts.issue_si``, SV-1.5). Usable
@@ -13298,6 +13490,170 @@ export interface components {
              * @description Upper end of the 90 % range, mass %
              */
             upper_pct?: number | null;
+        };
+        /**
+         * SiScore
+         * @description The Si forecast against the taps, next to the last tap held and to the forecast without the fuel input.
+         */
+        SiScore: {
+            /**
+             * Bias Model Pct
+             * @description Mean forecast − measured, % Si
+             */
+            bias_model_pct?: number | null;
+            /** Days */
+            days: number;
+            /**
+             * Horizon H
+             * @description Lead of the forecast, h
+             */
+            horizon_h: number;
+            /**
+             * N
+             * @description Taps scored
+             */
+            n: number;
+            /**
+             * Ratio
+             * @description RMSE forecast / RMSE last tap held
+             */
+            ratio?: number | null;
+            /**
+             * Rmse Model Pct
+             * @description RMSE of the forecast, % Si
+             */
+            rmse_model_pct?: number | null;
+            /**
+             * Rmse No Input Pct
+             * @description RMSE of the forecast without the fuel input, % Si
+             */
+            rmse_no_input_pct?: number | null;
+            /**
+             * Rmse Persistence Pct
+             * @description RMSE of the last published tap held, % Si
+             */
+            rmse_persistence_pct?: number | null;
+            /** Text */
+            text: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "better" | "worse" | "insufficient";
+            /**
+             * Within 1Sd
+             * @description Share of the taps inside ±1σ, fraction
+             */
+            within_1sd?: number | null;
+            /**
+             * Within 2Sd
+             * @description Share of the taps inside ±2σ, fraction
+             */
+            within_2sd?: number | null;
+        };
+        /** SiTap */
+        SiTap: {
+            /**
+             * At
+             * Format: date-time
+             * @description Tap time, UTC
+             */
+            at: string;
+            /**
+             * Received
+             * @description When the analysis was published, UTC
+             */
+            received?: string | null;
+            /**
+             * Value
+             * @description Hot-metal Si, %
+             */
+            value: number;
+        };
+        /**
+         * SiView
+         * @description Hot-metal Si: taps, the filter's estimate and its forecast band with the fuel delivered as an input.
+         */
+        SiView: {
+            /** @description A tap horizon_h from now (σ of a tap) */
+            ahead?: components["schemas"]["SiEstimate"] | null;
+            /**
+             * Available
+             * @description False with fewer taps than the filter needs, or when switched off
+             */
+            available: boolean;
+            /**
+             * Band
+             * @description Forecast from the newest tap to the horizon
+             */
+            band?: components["schemas"]["SiBandPoint"][];
+            check: components["schemas"]["SiCheck"];
+            /**
+             * Estimate
+             * @description Estimate after each tap of the hours
+             */
+            estimate?: components["schemas"]["SiEstimate"][];
+            /** @description The fuel input of the next tap; None when the input is off */
+            fuel?: components["schemas"]["FuelInput"] | null;
+            /**
+             * Fuel Effect Pct
+             * @description What the fuel input adds to the next tap, % Si
+             */
+            fuel_effect_pct?: number | null;
+            /**
+             * Fuel Gain Pct Per Kg Thm
+             * @description Effect of the fuel input, % Si per kg/tHM
+             * @default 0
+             */
+            fuel_gain_pct_per_kg_thm: number;
+            /** Horizon H */
+            horizon_h: number;
+            last_tap?: components["schemas"]["SiTap"] | null;
+            /**
+             * Low Pct
+             * @description A tap below it is low, % Si: the lower edge of BAND-03 unless configured
+             */
+            low_pct: number;
+            /** @description The next tap, at its expected time (σ of a tap) */
+            next_tap?: components["schemas"]["SiEstimate"] | null;
+            /** @description Si of the thermal state now (σ of the state) */
+            now?: components["schemas"]["SiEstimate"] | null;
+            /**
+             * P Low Next
+             * @description Probability of the next tap below low_pct, fraction
+             */
+            p_low_next?: number | null;
+            /** @description Plausibility band of the Si (BAND-03) */
+            plant_band?: components["schemas"]["SiBand"] | null;
+            /** Scores */
+            scores?: components["schemas"]["SiScore"][];
+            /**
+             * Stale
+             * @description No tap within stale_after_h: the estimate is the level alone
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Tap Age H
+             * @description Now minus the newest tap, h
+             */
+            tap_age_h?: number | null;
+            /**
+             * Tap Interval H
+             * @description Median interval of the recent taps, h
+             */
+            tap_interval_h?: number | null;
+            /**
+             * Taps
+             * @description Measured Si per tap over the hours
+             */
+            taps?: components["schemas"]["SiTap"][];
+            /**
+             * Taps Used
+             * @description Taps the filter ran over, count
+             * @default 0
+             */
+            taps_used: number;
         };
         /**
          * SlagBalanceRow
@@ -14471,7 +14827,7 @@ export interface components {
             forced: boolean;
             /**
              * Fuel Rate Kg Thm
-             * @description Coke as charged + nut coke + PCI, kg/tHM
+             * @description Coke and nut coke as charged + PCI as injected, kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
