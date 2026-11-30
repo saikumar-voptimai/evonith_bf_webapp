@@ -1,6 +1,7 @@
 """Live model view of the Blend & Fuel Optimiser (user decisions 12 Nov 2026): the data clock, fuel and blast now, the
 coke balance with the charged coke of the last charges, the HMT filter with its band, score and check, the twin's
-hourly windows with the PCI guard, page 11's model check on the FORGE view, and the route."""
+hourly windows with the PCI guard, page 11's model check on the FORGE view, the hot-metal Si filter and the fuel
+delivered by the charges as an input of both forecasts (user decision 30 Nov 2026), and the route."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from services import forge, live_model
 from services import store as store_service
 from tests.test_api_auth import PASSWORDS, build
 from tests.test_api_live import session_cookie
+from utils.coke_energy import fuel_input
 from utils.coke_energy.charge_record import charge_table
 
 NOW = datetime(2026, 11, 12, 9, 0, tzinfo=UTC)  # 14:30 IST
@@ -76,6 +78,29 @@ def _charges() -> pd.DataFrame:
     """A charge every 10 min, 4.5 t coke on 25 t ferrous burden (180 kg/t), published 30 min later."""
     times = pd.date_range("2026-11-08 14:00", "2026-11-12 14:20", freq="10min")  # naive IST
     raw = pd.DataFrame({"coke_1_mt": 4.5, "nut_coke_1_mt": 1.1, "sinter_1_mt": 19.0, "ore_1_mt": 6.0}, index=times)
+    return charge_table(raw, times, times + pd.Timedelta(minutes=30))
+
+
+def _analyses() -> pd.DataFrame:
+    """The hot-metal frame of the source: the taps of ``_taps`` with their Si (0.45 ± 0.08 %), one analysis missing
+    and one outside the valid range."""
+    t = _taps()
+    si = 0.45 + np.random.default_rng(2).normal(0.0, 0.08, len(t))
+    si[5], si[9] = np.nan, 2.4
+    return pd.DataFrame(
+        {"t": t.index, "hmt_gt_1480c": t["hmt"].to_numpy(), "chem_pct_si": si, "received": t["received"].to_numpy()}
+    )
+
+
+#: From here every charge carries 5.0 t coke instead of 4.5 t on 25 t ferrous burden (IST, 6.5 h before ``NOW``).
+FUEL_STEP = pd.Timestamp("2026-11-12 08:00")
+
+
+def _long_charges() -> pd.DataFrame:
+    """The charge record over the fuel inputs' read (33 days), with the step of ``FUEL_STEP``."""
+    times = pd.date_range("2026-10-09 00:00", "2026-11-12 14:20", freq="10min")
+    raw = pd.DataFrame({"coke_1_mt": 4.5, "nut_coke_1_mt": 1.1, "sinter_1_mt": 19.0, "ore_1_mt": 6.0}, index=times)
+    raw.loc[raw.index >= FUEL_STEP, "coke_1_mt"] = 5.0
     return charge_table(raw, times, times + pd.Timedelta(minutes=30))
 
 
@@ -219,6 +244,116 @@ def test_the_hmt_view_checks_the_newest_tap_and_flags_stale_taps(twin) -> None:
     assert len(few.taps) == 5 and few.taps[0].received is None and any("needs 8" in n for n in few.notes)
 
 
+def test_the_si_filter_runs_on_the_analyses_of_the_taps(twin) -> None:
+    _windows(twin)
+    v = _view(twin, taps=lambda a, b: _analyses())
+    frame = _analyses()
+    valid = frame["chem_pct_si"].between(0.05, 1.5)
+    si, h = v.si, v.hmt
+    assert si is not None and si.available and si.taps_used == int(valid.sum()) == len(frame) - 2
+    assert h.available and h.taps_used == len(frame)  # the HMT of the same frame
+    assert len(si.taps) == 24 and si.last_tap == si.taps[-1] and si.last_tap.at == NOW - timedelta(minutes=30)
+    assert si.last_tap.value == pytest.approx(frame["chem_pct_si"].iloc[-1]) and si.last_tap.received is not None
+    assert si.now is not None and si.now.at == NOW and 0.38 < si.now.value < 0.52 and 0 < si.now.sd < 0.15
+    assert si.next_tap is not None and si.next_tap.at == NOW + timedelta(minutes=90) and si.next_tap.sd > si.now.sd
+    # the Si forecast reaches 4 h and is scored at 2 h and 4 h; a low analysis is one below the lower edge of BAND-03
+    assert si.horizon_h == 4.0 and si.ahead is not None and si.ahead.at == NOW + timedelta(hours=4)
+    assert si.band[0].at == si.last_tap.at and si.band[-1].at == NOW + timedelta(hours=4) and len(si.estimate) == 24
+    assert [s.horizon_h for s in si.scores] == [2.0, 4.0] and all(
+        s.n > 150 and s.verdict == "better" for s in si.scores
+    )
+    assert "% against ±" in si.scores[0].text and si.scores[0].rmse_model_pct == pytest.approx(0.08, abs=0.015)
+    assert si.plant_band is not None and (si.plant_band.lo, si.plant_band.hi, si.plant_band.fact) == (
+        0.2,
+        0.8,
+        "BAND-03",
+    )
+    assert si.low_pct == 0.2 and si.p_low_next is not None and 0 < si.p_low_next < 0.15
+    assert si.check.state in ("ok", "watch") and "%" in si.check.text and si.tap_interval_h == pytest.approx(2.0)
+    # a configured limit overrides the band's edge; switched off, or on taps without Si, the view carries none
+    high = _view(
+        twin, taps=lambda a, b: _analyses(), settings=live_model.Settings(si=live_model.SiSettings(low_pct=0.4))
+    )
+    assert high.si is not None and high.si.low_pct == 0.4 and high.si.p_low_next > si.p_low_next
+    off = live_model.Settings(si=live_model.SiSettings(enabled=False))
+    assert _view(twin, taps=lambda a, b: _analyses(), settings=off).si is None and _view(twin).si is None
+    # fewer analyses than the filter needs: the taps are shown, no estimate
+    few = _view(twin, taps=lambda a, b: _analyses().iloc[-5:])
+    assert few.si is not None and not few.si.available and len(few.si.taps) == 5 and few.si.now is None
+    assert few.si.check.state == "unknown" and few.si.low_pct == 0.2 and few.si.scores == []
+
+
+def test_the_fuel_delivered_enters_the_hmt_and_si_forecasts(twin) -> None:
+    _windows(twin)
+    args = {"taps": lambda a, b: _analyses(), "charges": lambda a, b: _long_charges()}
+    v = _view(twin, **args)
+    # the next tap is expected at 16:00 IST: its band 08:00-12:00 lies after the step, the references before it;
+    # 0.02 t coke per t ferrous more at the factor of the stored windows (320 / 180)
+    factor = v.coke.charged_factor
+    dev = factor * 1000.0 * 0.5 / 25.0
+    assert factor == pytest.approx(320.0 / 180.0) and dev == pytest.approx(35.56, abs=0.01)
+    for part, gain, effect in ((v.hmt, 0.125, v.hmt.fuel_effect_c), (v.si, 0.004, v.si.fuel_effect_pct)):
+        f = part.fuel
+        assert f is not None and f.deviation_kg_thm == pytest.approx(dev) and f.known_share == 1.0 and f.charges == 24
+        assert (f.lo_h, f.hi_h) == (4.0, 8.0) and effect == pytest.approx(gain * dev)
+        assert "+35.6 kg/tHM" in f.text and "100 % of the band charged" in f.text
+    assert v.hmt.fuel.ref_h == 24.0 and v.si.fuel.ref_h == 168.0
+    assert v.hmt.fuel_gain_c_per_kg_thm == 0.125 and v.si.fuel_gain_pct_per_kg_thm == 0.004
+    assert "+4.4 °C on the next tap" in v.hmt.fuel.text and "+0.142 % on the next tap" in v.si.fuel.text
+    # each score also gives the forecast without the input
+    for s in v.hmt.scores:
+        assert s.rmse_no_input_c is not None and "Without the fuel input: ±" in s.text
+    assert all(s.rmse_no_input_pct is not None for s in v.si.scores)
+    # without the inputs: no fuel block, and a lower next tap (the step raises the forecast)
+    none = fuel_input.Settings()
+    plain = _view(twin, **args, settings=live_model.Settings(fuel=none, si=live_model.SiSettings(fuel=none)))
+    assert plain.hmt.fuel is None and plain.si.fuel is None and plain.hmt.fuel_effect_c is None
+    assert plain.hmt.fuel_gain_c_per_kg_thm == 0.0 and plain.hmt.scores[0].rmse_no_input_c is None
+    assert "Without the fuel input" not in plain.hmt.scores[0].text
+    assert 2.0 < v.hmt.next_tap.value - plain.hmt.next_tap.value < 4.5
+    assert 0.07 < v.si.next_tap.value - plain.si.next_tap.value < 0.143
+    assert v.hmt.next_tap.sd == pytest.approx(plain.hmt.next_tap.sd)
+    # 6 h ahead (20:30 IST) the band 12:30-16:30 is charged to 14:00: the published part and the newest charges
+    # held with their persistence, less than the full deviation
+    assert 0.0 < v.hmt.ahead.value - plain.hmt.ahead.value < 0.125 * dev
+    # steady charging: no deviation; a reference with fewer than 60 charges: the input is left out and the view says so
+    steady = _view(twin, taps=lambda a, b: _analyses())
+    assert steady.si.fuel.deviation_kg_thm == pytest.approx(0.0, abs=1e-9) and "+0.0 kg/tHM" in steady.si.fuel.text
+    assert "+0.000 % on the next tap" in steady.si.fuel.text and steady.hmt.fuel_effect_c == pytest.approx(
+        0.0, abs=1e-9
+    )
+    short = _view(twin, taps=lambda a, b: _analyses(), charges=lambda a, b: _long_charges()["2026-11-12 02:00":])
+    for part in (short.hmt, short.si):
+        assert part.fuel is not None and part.fuel.deviation_kg_thm is None and part.fuel.known_share is None
+        assert "Fewer than 60 charges" in part.fuel.text and "no fuel input" in part.fuel.text
+    assert (
+        short.hmt.fuel_effect_c is None and short.si.fuel_effect_pct is None and short.coke.charged_basis == "default"
+    )
+    # the charge record is read over the scored days, the settling days and the longest reference
+    reads: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+    _view(twin, taps=args["taps"], charges=lambda a, b: reads.append((a, b)) or _long_charges())
+    assert live_model.Settings().fuel_days == 33 and reads[0][0] == pd.Timestamp("2026-10-10 14:30")
+    assert live_model.Settings(fuel=none, si=live_model.SiSettings(fuel=none)).fuel_days == 4
+    # the data clock still takes the delay of the newest days' charges
+    assert {s.key: s for s in v.clock.sources}["charges"].delay_min == 30
+
+
+def test_the_settings_read_the_shipped_config() -> None:
+    from pathlib import Path
+
+    import yaml
+
+    cfg = yaml.safe_load((Path(live_model.__file__).parents[1] / "config" / "coke_energy.yml").read_text("utf-8"))
+    s = live_model.Settings.from_config(cfg)
+    assert s == live_model.Settings()  # the shipped values are the defaults of the code
+    assert (s.fuel.gain, s.fuel.ref_h, s.si.fuel.gain, s.si.fuel.ref_h) == (0.125, 24.0, 0.004, 168.0)
+    assert (s.si.filter.tau_h, s.si.filter.s_d_c, s.si.filter.r_c) == (3.45, 0.174, 0.117)
+    off = live_model.Settings.from_config(
+        {"twin": {"live_model": {"hmt": {"fuel_input": {"gain": 0}}, "si": {"enabled": False}}}}
+    )
+    assert not off.fuel.active and not off.si.enabled and off.si.fuel.active
+
+
 def test_the_check_watches_a_biased_model_and_says_when_shifts_are_too_few() -> None:
     from utils.burden_engine.model_check import Thresholds
 
@@ -271,11 +406,15 @@ def test_the_route_serves_the_view_to_users(twin, monkeypatch) -> None:
         assert body["hours"] == 12 and body["shifts"]["days"] == 7 and body["process"]["telemetry"] == "live"
         assert [s["key"] for s in body["clock"]["sources"]] == ["process", "charges", "taps"]
         assert body["hmt"]["cold_tap_c"] == 1440.0 and body["coke"]["limit"] == 8.0
+        assert body["si"] is None and body["hmt"]["fuel"]["ref_h"] == 24.0  # these taps carry no Si
         assert client.get("/api/optimiser/live-model?hours=4", headers={"Cookie": cookies["op"]}).status_code == 422
         schemas = client.get("/api/openapi.json").json()["components"]["schemas"]
         for name, keys in {
             "LiveModelWindow": ("k_burnt", "valid", "top_gas_forge_c"),
             "CokeBalance": ("charged_now", "gap", "limit"),
-            "HmtView": ("now", "next_tap", "p_cold_next", "band"),
+            "HmtView": ("now", "next_tap", "p_cold_next", "band", "fuel", "fuel_effect_c"),
+            "SiView": ("now", "next_tap", "p_low_next", "band", "taps", "fuel_gain_pct_per_kg_thm"),
+            "FuelInput": ("deviation_kg_thm", "known_share", "ref_h"),
+            "SiScore": ("rmse_model_pct", "rmse_no_input_pct"),
         }.items():
             assert all(schemas[name]["properties"][k].get("description") for k in keys), name

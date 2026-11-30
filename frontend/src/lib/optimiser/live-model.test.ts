@@ -21,6 +21,9 @@ import {
 	scoreChip,
 	shiftSeries,
 	shiftTableRows,
+	siPlantBand,
+	siSeries,
+	siTiles,
 	statsLine,
 	topGasSeries,
 	updatedAt,
@@ -178,7 +181,10 @@ const VIEW: LiveModelView = {
 			value: 1481,
 			text: 'The newest tap, 1,481 °C, lies within ±2σ of the expected 1,491 ± 14 °C.'
 		},
-		plant_band: { lo: 1440, hi: 1520, fact: 'BAND-02' }
+		plant_band: { lo: 1440, hi: 1520, fact: 'BAND-02' },
+		fuel: null,
+		fuel_gain_c_per_kg_thm: 0,
+		fuel_effect_c: null
 	},
 	latest: window(1),
 	hourly: [window(5), window(4), window(3), window(1)],
@@ -366,6 +372,136 @@ describe('HMT, ηCO and top gas', () => {
 	it('annotates now', () => {
 		expect(annotations(VIEW)).toEqual([{ t: Date.parse(NOW), label: 'Now' }]);
 		expect(annotations(null)).toEqual([]);
+	});
+});
+
+const FUEL = {
+	deviation_kg_thm: 35.6,
+	known_share: 1,
+	charges: 24,
+	lo_h: 4,
+	hi_h: 8,
+	ref_h: 24,
+	text: 'Fuel of the charges 4–8 h before the next tap: +35.6 kg/tHM against the 24 h before.'
+};
+
+const SI: NonNullable<LiveModelView['si']> = {
+	available: true,
+	taps_used: 198,
+	last_tap: { at: at(1.5), value: 0.52, received: at(1) },
+	now: { at: NOW, value: 0.5, sd: 0.11 },
+	next_tap: { at: at(-0.5), value: 0.61, sd: 0.19 },
+	low_pct: 0.2,
+	p_low_next: 0.016,
+	ahead: { at: at(-4), value: 0.58, sd: 0.21 },
+	horizon_h: 4,
+	tap_interval_h: 2,
+	tap_age_h: 1.5,
+	stale: false,
+	estimate: [
+		{ at: at(4), value: 0.47, sd: 0.1 },
+		{ at: at(1.5), value: 0.5, sd: 0.1 }
+	],
+	band: [
+		{ at: at(1.5), value: 0.5, lo: 0.38, hi: 0.62 },
+		{ at: at(-4), value: 0.58, lo: 0.37, hi: 0.79 }
+	],
+	taps: [
+		{ at: at(4), value: 0.44, received: at(3.4) },
+		{ at: at(1.5), value: 0.52, received: at(1) }
+	],
+	scores: [
+		{
+			horizon_h: 2,
+			days: 14,
+			n: 150,
+			rmse_model_pct: 0.18,
+			rmse_persistence_pct: 0.245,
+			rmse_no_input_pct: 0.193,
+			bias_model_pct: 0.004,
+			ratio: 0.73,
+			within_1sd: 0.84,
+			within_2sd: 0.97,
+			verdict: 'better',
+			text: '2 h ahead: ±0.180 % against ±0.245 % for the last tap held. Without the fuel input: ±0.193 %.'
+		}
+	],
+	check: {
+		state: 'ok',
+		rule: null,
+		z: 0.3,
+		expected: 0.48,
+		sd: 0.19,
+		value: 0.52,
+		text: 'The newest tap, 0.52 %, lies within ±2σ of the expected 0.48 ± 0.190 %.'
+	},
+	plant_band: { lo: 0.2, hi: 0.8, fact: 'BAND-03' },
+	fuel: { ...FUEL, ref_h: 168 },
+	fuel_gain_pct_per_kg_thm: 0.004,
+	fuel_effect_pct: 0.1424
+};
+
+describe('hot-metal Si and the fuel delivered', () => {
+	const view: LiveModelView = {
+		...VIEW,
+		hmt: { ...VIEW.hmt, fuel: FUEL, fuel_gain_c_per_kg_thm: 0.125, fuel_effect_c: 4.45 },
+		si: SI
+	};
+	it('shows the Si tiles with two decimals, the chance of a low Si and the fuel delivered', () => {
+		const tiles = siTiles(view);
+		expect(tiles.map((x) => [x.key, x.label, x.value, x.spread ?? null, x.unit, x.digits])).toEqual([
+			['tap', 'Last tap', 0.52, null, '%', 2],
+			['now', 'Estimate now', 0.5, 0.11, '%', 2],
+			['next', 'Next tap', 0.61, 0.19, '%', 2],
+			['ahead', 'In 4 h', 0.58, 0.21, '%', 2],
+			['fuel', 'Fuel delivered', 35.6, null, 'kg/tHM', 1]
+		]);
+		expect(tiles[0]).toMatchObject({ series: 'si', note: '13:00 IST, received 13:30' });
+		expect(tiles[2]!.note).toBe('about 15:00 IST · below 0.20\u00a0%: 2\u00a0%');
+		expect(tiles[4]!.note).toBe(
+			'+0.142\u00a0% on the next tap · charges 4–8\u00a0h before it against the 168\u00a0h before'
+		);
+		const rare = { ...view, si: { ...SI, p_low_next: 0.001, stale: true } };
+		expect(siTiles(rare)[2]!.note).toBe('about 15:00 IST · below 0.20\u00a0%: <1\u00a0%');
+		expect(siTiles(rare)[1]!.note).toBe('no recent tap: the long-run level');
+		// taps without Si, and a view before the first read: no tiles
+		expect(siTiles(VIEW)).toEqual([]);
+		expect(siTiles(null)).toEqual([]);
+	});
+	it('adds the fuel tile to the HMT tiles only with the input', () => {
+		expect(hmtTiles(VIEW).map((x) => x.key)).toEqual(['tap', 'now', 'next', 'ahead']);
+		const fuel = hmtTiles(view).at(-1)!;
+		expect(fuel).toMatchObject({ key: 'fuel', value: 35.6, unit: 'kg/tHM', digits: 1 });
+		expect(fuel.note).toBe(
+			'+4.5\u00a0°C on the next tap · charges 4–8\u00a0h before it against the 24\u00a0h before'
+		);
+		// a reference with too few charges: the tile says so and carries no value
+		const none = { ...FUEL, deviation_kg_thm: null, known_share: null };
+		const bare = hmtTiles({ ...view, hmt: { ...view.hmt, fuel: none, fuel_effect_c: null } }).at(-1)!;
+		expect(bare).toMatchObject({ key: 'fuel', value: null, note: 'too few charges before the band' });
+	});
+	it('draws the Si as the temperature, in its own colour, with BAND-03 behind', () => {
+		const [taps, estimate, forecast] = siSeries(view);
+		expect([taps!.id, estimate!.id, forecast!.id]).toEqual(['si', 'si_estimate', 'si_forecast']);
+		expect([taps!.colour, estimate!.colour, forecast!.colour]).toEqual([
+			'series-si',
+			'series-si',
+			'series-si'
+		]);
+		expect(taps!.marksOnly).toBe(true);
+		expect(taps!.points).toEqual([
+			[Date.parse(at(4)), 0.44],
+			[Date.parse(at(1.5)), 0.52]
+		]);
+		expect(forecast!.dashed).toBe(true);
+		expect(forecast!.band).toMatchObject({ fill: 'series-si-band', label: '±1σ of a tap' });
+		expect(forecast!.band!.points.at(-1)).toEqual([Date.parse(NOW) + 4 * H, 0.37, 0.79]);
+		expect(siSeries(VIEW)).toEqual([]);
+		expect(siPlantBand(view)).toEqual({ lo: 0.2, hi: 0.8, label: 'BAND-03 0.20–0.80 %' });
+		expect(siPlantBand(VIEW)).toBeUndefined();
+		// the chips of the temperature word the Si score and check as well
+		expect(scoreChip(SI.scores)).toEqual({ kind: 'ok', label: 'Forecast beats the last tap held' });
+		expect(checkChip(SI.check)).toEqual({ kind: 'ok', label: 'Newest tap inside the band' });
 	});
 });
 

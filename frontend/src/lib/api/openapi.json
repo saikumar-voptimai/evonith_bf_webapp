@@ -9880,6 +9880,68 @@
         "title": "FuelEditorInputs",
         "type": "object"
       },
+      "FuelInput": {
+        "description": "Fuel delivered by the charges as an input of a tap forecast (``utils.coke_energy.fuel_input``).",
+        "properties": {
+          "charges": {
+            "default": 0,
+            "description": "Charges of that share, count",
+            "title": "Charges",
+            "type": "integer"
+          },
+          "deviation_kg_thm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel of the charges lo_h to hi_h before the next tap against the ref_h before, dry kg/tHM",
+            "title": "Deviation Kg Thm"
+          },
+          "hi_h": {
+            "description": "The band ends this long before the tap, h",
+            "title": "Hi H",
+            "type": "number"
+          },
+          "known_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of that band charged and published, fraction",
+            "title": "Known Share"
+          },
+          "lo_h": {
+            "description": "The band begins this long before the tap, h",
+            "title": "Lo H",
+            "type": "number"
+          },
+          "ref_h": {
+            "description": "Hours of the reference before the band, h",
+            "title": "Ref H",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lo_h",
+          "hi_h",
+          "ref_h",
+          "text"
+        ],
+        "title": "FuelInput",
+        "type": "object"
+      },
       "FuelInputRow": {
         "additionalProperties": false,
         "properties": {
@@ -10543,6 +10605,18 @@
             "description": "RMSE of the forecast, \u00b0C",
             "title": "Rmse Model C"
           },
+          "rmse_no_input_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE of the forecast without the fuel input, \u00b0C",
+            "title": "Rmse No Input C"
+          },
           "rmse_persistence_c": {
             "anyOf": [
               {
@@ -10679,6 +10753,35 @@
             },
             "title": "Estimate",
             "type": "array"
+          },
+          "fuel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FuelInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fuel input of the next tap; None when the input is off"
+          },
+          "fuel_effect_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the fuel input adds to the next tap, \u00b0C",
+            "title": "Fuel Effect C"
+          },
+          "fuel_gain_c_per_kg_thm": {
+            "default": 0.0,
+            "description": "Effect of the fuel input, \u00b0C per kg/tHM",
+            "title": "Fuel Gain C Per Kg Thm",
+            "type": "number"
           },
           "horizon_h": {
             "title": "Horizon H",
@@ -14464,6 +14567,17 @@
               }
             ],
             "description": "None until the FORGE view is built"
+          },
+          "si": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hot-metal Si from the taps; None when the taps carry no Si"
           },
           "taps": {
             "description": "Measured HMT per tap over the hours",
@@ -22960,6 +23074,186 @@
         "title": "ShiftReportSummary",
         "type": "object"
       },
+      "SiBand": {
+        "properties": {
+          "fact": {
+            "description": "Fact of the process fact register",
+            "title": "Fact",
+            "type": "string"
+          },
+          "hi": {
+            "description": "Upper edge, % Si",
+            "title": "Hi",
+            "type": "number"
+          },
+          "lo": {
+            "description": "Lower edge, % Si",
+            "title": "Lo",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lo",
+          "hi",
+          "fact"
+        ],
+        "title": "SiBand",
+        "type": "object"
+      },
+      "SiBandPoint": {
+        "properties": {
+          "at": {
+            "description": "Instant, UTC",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "hi": {
+            "description": "Mean + 1\u03c3 of a tap, % Si",
+            "title": "Hi",
+            "type": "number"
+          },
+          "lo": {
+            "description": "Mean \u2212 1\u03c3 of a tap, % Si",
+            "title": "Lo",
+            "type": "number"
+          },
+          "value": {
+            "description": "Forecast mean, % Si",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "value",
+          "lo",
+          "hi"
+        ],
+        "title": "SiBandPoint",
+        "type": "object"
+      },
+      "SiCheck": {
+        "description": "The newest Si analysis against what the filter expected before it.",
+        "properties": {
+          "expected": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Expected Si of the tap, %",
+            "title": "Expected"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single",
+                  "pair"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "single: beyond 2\u03c3; pair: two beyond 1\u03c3",
+            "title": "Rule"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1\u03c3 of the expectation, % Si",
+            "title": "Sd"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "watch",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tap, % Si",
+            "title": "Value"
+          },
+          "z": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(tap \u2212 expected) / \u03c3",
+            "title": "Z"
+          }
+        },
+        "required": [
+          "state",
+          "text"
+        ],
+        "title": "SiCheck",
+        "type": "object"
+      },
+      "SiEstimate": {
+        "properties": {
+          "at": {
+            "description": "Instant of the estimate, UTC",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1\u03c3 of the estimate, % Si",
+            "title": "Sd"
+          },
+          "value": {
+            "description": "Hot-metal Si, %",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "value"
+        ],
+        "title": "SiEstimate",
+        "type": "object"
+      },
       "SiForecastData": {
         "description": "One attempt of the hot-metal Si forecast at a new origin (``services.forecasts.issue_si``, SV-1.5). Usable\npaths (status ok, warning, out_of_domain) are in the ledger; others carry the reason the inputs were not usable.",
         "properties": {
@@ -23148,6 +23442,357 @@
           "target_end"
         ],
         "title": "SiForecastPoint",
+        "type": "object"
+      },
+      "SiScore": {
+        "description": "The Si forecast against the taps, next to the last tap held and to the forecast without the fuel input.",
+        "properties": {
+          "bias_model_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean forecast \u2212 measured, % Si",
+            "title": "Bias Model Pct"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "horizon_h": {
+            "description": "Lead of the forecast, h",
+            "title": "Horizon H",
+            "type": "number"
+          },
+          "n": {
+            "description": "Taps scored",
+            "title": "N",
+            "type": "integer"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE forecast / RMSE last tap held",
+            "title": "Ratio"
+          },
+          "rmse_model_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE of the forecast, % Si",
+            "title": "Rmse Model Pct"
+          },
+          "rmse_no_input_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE of the forecast without the fuel input, % Si",
+            "title": "Rmse No Input Pct"
+          },
+          "rmse_persistence_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE of the last published tap held, % Si",
+            "title": "Rmse Persistence Pct"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "better",
+              "worse",
+              "insufficient"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          },
+          "within_1sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the taps inside \u00b11\u03c3, fraction",
+            "title": "Within 1Sd"
+          },
+          "within_2sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the taps inside \u00b12\u03c3, fraction",
+            "title": "Within 2Sd"
+          }
+        },
+        "required": [
+          "horizon_h",
+          "days",
+          "n",
+          "verdict",
+          "text"
+        ],
+        "title": "SiScore",
+        "type": "object"
+      },
+      "SiTap": {
+        "properties": {
+          "at": {
+            "description": "Tap time, UTC",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "received": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the analysis was published, UTC",
+            "title": "Received"
+          },
+          "value": {
+            "description": "Hot-metal Si, %",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "value"
+        ],
+        "title": "SiTap",
+        "type": "object"
+      },
+      "SiView": {
+        "description": "Hot-metal Si: taps, the filter's estimate and its forecast band with the fuel delivered as an input.",
+        "properties": {
+          "ahead": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A tap horizon_h from now (\u03c3 of a tap)"
+          },
+          "available": {
+            "description": "False with fewer taps than the filter needs, or when switched off",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "band": {
+            "description": "Forecast from the newest tap to the horizon",
+            "items": {
+              "$ref": "#/components/schemas/SiBandPoint"
+            },
+            "title": "Band",
+            "type": "array"
+          },
+          "check": {
+            "$ref": "#/components/schemas/SiCheck"
+          },
+          "estimate": {
+            "description": "Estimate after each tap of the hours",
+            "items": {
+              "$ref": "#/components/schemas/SiEstimate"
+            },
+            "title": "Estimate",
+            "type": "array"
+          },
+          "fuel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FuelInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fuel input of the next tap; None when the input is off"
+          },
+          "fuel_effect_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the fuel input adds to the next tap, % Si",
+            "title": "Fuel Effect Pct"
+          },
+          "fuel_gain_pct_per_kg_thm": {
+            "default": 0.0,
+            "description": "Effect of the fuel input, % Si per kg/tHM",
+            "title": "Fuel Gain Pct Per Kg Thm",
+            "type": "number"
+          },
+          "horizon_h": {
+            "title": "Horizon H",
+            "type": "number"
+          },
+          "last_tap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiTap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "low_pct": {
+            "description": "A tap below it is low, % Si: the lower edge of BAND-03 unless configured",
+            "title": "Low Pct",
+            "type": "number"
+          },
+          "next_tap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next tap, at its expected time (\u03c3 of a tap)"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Si of the thermal state now (\u03c3 of the state)"
+          },
+          "p_low_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Probability of the next tap below low_pct, fraction",
+            "title": "P Low Next"
+          },
+          "plant_band": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiBand"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plausibility band of the Si (BAND-03)"
+          },
+          "scores": {
+            "items": {
+              "$ref": "#/components/schemas/SiScore"
+            },
+            "title": "Scores",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "description": "No tap within stale_after_h: the estimate is the level alone",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "tap_age_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Now minus the newest tap, h",
+            "title": "Tap Age H"
+          },
+          "tap_interval_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median interval of the recent taps, h",
+            "title": "Tap Interval H"
+          },
+          "taps": {
+            "description": "Measured Si per tap over the hours",
+            "items": {
+              "$ref": "#/components/schemas/SiTap"
+            },
+            "title": "Taps",
+            "type": "array"
+          },
+          "taps_used": {
+            "default": 0,
+            "description": "Taps the filter ran over, count",
+            "title": "Taps Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available",
+          "low_pct",
+          "horizon_h",
+          "check"
+        ],
+        "title": "SiView",
         "type": "object"
       },
       "SlagBalanceRow": {

@@ -1191,7 +1191,23 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   it with the taps published by then (`created_at`), next to the last tap held; watch when the newest tap is beyond
   2σ or two in a row beyond 1σ on one side. The SV-1.4 forecast (`hmt_forecast_c` of the snapshots, gate pending)
   is no longer shown here: it divides a coke surplus by dK/dHMT = 0.09 kg/tHM per °C, so 1 kg/tHM of noise is
-  11 °C; (5) a folded chart of ηCO and top-gas temperature measured vs the balance's; below it page 11's model
+  11 °C. **Fuel delivered as an input of the tap forecasts, and the hot-metal Si** (user decision 30 Nov 2026):
+  `utils/coke_energy/fuel_input.py` (`Delivered.deviation(target, origin)`: dry kg/tHM of coke + nut coke per
+  tonne of ferrous burden of the charges dumped 4–8 h before a tap, at the factor of `charge_record`, against the
+  `ref_h` before that band; a forecast uses the charges published by its origin and fills the rest of the band
+  with the newest 2 h of charges × 0.85 per hour of lead); `hmt_filter.run / filter_taps / backtest(effect=)` run
+  on the taps less `gain × deviation` and a forecast adds the effect of its target. HMT: gain 0.125 °C per kg/tHM,
+  reference 24 h (`twin.live_model.hmt.fuel_input`). Si: the same filter with its own parameters (τ 3.45 h,
+  s_d 0.174 %, r 0.117 %; `twin.live_model.si`, horizon 4 h, scored at 2 h and 4 h, low limit = lower edge of
+  BAND-03), gain 0.0040 % per kg/tHM, reference 168 h; `SiView` (`LiveModelView.si`, None when the taps carry no
+  Si), `FuelInput` on both views, every score with `rmse_no_input_*` (a second back-test without the input). Test
+  on 5 Sep 2025 – 12 Nov 2026 with each period scored on the other's fit, RMSE with / without the input: Si 0.93
+  at 2 h and 4 h on Jun–Nov 2026 and 0.98 on Sep 2025 – May 2026; HMT 0.993–1.000, intervals include 1 (the gate
+  G4 of 13 Nov 2026, 5 % at 2 h and 4 h on two periods, is met by the Si forecast on Jun–Nov 2026 only; the input
+  is in the model by the user's decision). The charge record is read over `Settings.fuel_days` (33 d: scored
+  days, settling days, longest reference). SPA: `siTiles`, `siSeries`, `siPlantBand`, `fuelTile` in
+  `live-model.ts`, the *Hot-metal silicon* block of `LiveModelPanel`, entity colour `series-si` (= slot 6, also
+  the Live Twin's Si). Tests `tests/test_fuel_input.py`, `tests/test_services_live_model.py`; (5) a folded chart of ηCO and top-gas temperature measured vs the balance's; below it page 11's model
   check per shift over 7 / 14 / 30 days on the FORGE view (`utils.burden_engine.model_check` verdict, thresholds
   `burden_optimiser.yml → model_check`). Read again every 5 min and on every `twin.snapshot` event; the taps and the
   charge record are read from Neon at most once per 5 min. The plan panel (`PlanPanels`, props `live`, `acceptedAt`) shows the
