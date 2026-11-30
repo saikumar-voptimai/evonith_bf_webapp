@@ -250,8 +250,8 @@ coke_energy:
         # Fuel delivered by the charges as an input of the forecast (utils.coke_energy.fuel_input, user decision
         # 30 Nov 2026): dry kg/tHM of coke + nut coke of the charges dumped lo_h to hi_h before a tap, against the
         # ref_h before that band; the tap expected shifts by gain x deviation. Test on Sep 2025-Nov 2026 with each
-        # period scored on the other's fit: RMSE with / without the input 0.993-1.000 at 2-6 h, intervals include 1.
-        # gain 0 switches the input off.
+        # period scored on the other's fit: RMSE with / without the input 0.993-1.000 at 2-6 h, intervals include 1
+        # (13-30 Nov 2026 with these values: 0.994 at 2 h, 0.992 at 4 h). gain 0 switches the input off.
         fuel_input:
           gain: 0.125                # degC per kg/tHM
           lo_h: 4
@@ -262,9 +262,10 @@ coke_energy:
           min_ref_charges: 60
           clip_kg_thm: 60
       # Hot-metal Si from the taps: the same filter with its own parameters (maximum likelihood on the 4,690 analyses
-      # of Sep 2025-Nov 2026) and the fuel delivered as an input. Test as above: forecast against the last analysis
-      # held 0.180 against 0.245 % at 2 h (Jun-Nov 2026); RMSE with / without the input 0.93 at 2 h and 4 h on
-      # Jun-Nov 2026 and 0.98 on Sep 2025-May 2026 (gain 0.0035 / 0.00475 % per kg/tHM on the two periods).
+      # of 5 Sep 2025-12 Nov 2026; the fit to 30 Nov gives 3.45 / 0.172 / 0.116) and the fuel delivered as an input.
+      # Test as above: forecast against the last analysis held 0.178 against 0.240 % at 2 h (Jun-Nov 2026); RMSE
+      # with / without the input 0.94 / 0.93 at 2 h / 4 h on Jun-Nov 2026 and 0.98 on Sep 2025-May 2026 (gain 0.0035 /
+      # 0.00475 % per kg/tHM on the two periods); 13-30 Nov 2026 with these values: 0.963 at 2 h, 0.958 at 4 h.
       si:
         enabled: true
         filter:

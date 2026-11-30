@@ -15,20 +15,25 @@ For a forecast, the band of a tap ``h`` hours ahead reaches past the charges pub
 ``rho_per_h`` per hour from the origin to its centre (charging persists from hour to hour; lag-1 autocorrelation of
 the hourly deviation 0.57).
 
-Fit and test with this module and ``hmt_filter.backtest`` (57,350 charges and 4,690 taps, 5 Sep 2025 - 12 Nov 2026;
+Fit and test with this module and ``hmt_filter.backtest`` (60,065 charges and 4,929 taps, 5 Sep 2025 - 30 Nov 2026;
 band 4-8 h; taps published 65 min and charges 35 min after their time; each period scored with the gain and the
 filter parameters fitted on the other; RMSE with the input over RMSE without, 95 % interval by block bootstrap):
 
     Si,  reference 168 h, gain 0.0040 % per kg/tHM (0.0035 / 0.00475 on the two periods)
-         Jun-Nov 2026       0.933 (0.911-0.955) at 2 h   0.926 (0.900-0.950) at 4 h   0.950 (0.918-0.979) at 6 h
-         Sep 2025-May 2026  0.979 (0.961-0.995)          0.983 (0.962-1.005)          1.007 (0.980-1.036)
+         Jun-Nov 2026       0.936 (0.916-0.956) at 2 h   0.929 (0.904-0.952) at 4 h   0.952 (0.925-0.979) at 6 h
+         Sep 2025-May 2026  0.979 (0.961-0.994)          0.982 (0.961-1.002)          1.006 (0.980-1.033)
     HMT, reference 24 h, gain 0.125 degC per kg/tHM (0.125 / 0.125)
-         Jun-Nov 2026       0.993 (0.984-1.002)          0.995 (0.984-1.005)          0.998 (0.987-1.009)
-         Sep 2025-May 2026  0.996 (0.990-1.001)          0.998                        1.000
+         Jun-Nov 2026       0.993 (0.986-1.003)          0.994 (0.985-1.006)          0.998 (0.989-1.009)
+         Sep 2025-May 2026  0.996 (0.990-1.001)          0.998 (0.991-1.005)          1.000 (0.993-1.007)
+
+The shipped values (fitted on the record to 12 Nov 2026) on the taps after it, 13-30 Nov 2026 (230 taps, taps and
+charges with their recorded publication times): Si 0.963 (0.928-0.984) at 2 h and 0.958 (0.922-0.978) at 4 h;
+HMT 0.994 (0.979-1.001) and 0.992 (0.975-1.001).
 
 The Si forecast gains 2-7 % at 2 h and 4 h; the HMT forecast gains less than 1 % and its intervals include 1. The
-gate of 13 Nov 2026 (5 % at 2 h and 4 h on both periods) is met by the Si forecast on Jun-Nov 2026 only; the input
-is in the model by the user's decision of 30 Nov 2026, and the view scores each forecast with and without it.
+gate of 13 Nov 2026 (5 % at 2 h and 4 h on two periods) is met by the Si forecast on Jun-Nov 2026 only; the input
+is in the model by the user's decision of 30 Nov 2026, and the view scores each forecast with and without it. The
+Si gain comes from the level of the fuel charged against the week: with a 24-h reference it is below 1 %.
 
 The deviation has an SD of 15 kg/tHM (24 h reference) to 20 kg/tHM (168 h): blank and extra coke charges and
 ore-batch changes. It is clipped at ``clip_kg_thm``.

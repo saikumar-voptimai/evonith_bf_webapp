@@ -1201,10 +1201,12 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   s_d 0.174 %, r 0.117 %; `twin.live_model.si`, horizon 4 h, scored at 2 h and 4 h, low limit = lower edge of
   BAND-03), gain 0.0040 % per kg/tHM, reference 168 h; `SiView` (`LiveModelView.si`, None when the taps carry no
   Si), `FuelInput` on both views, every score with `rmse_no_input_*` (a second back-test without the input). Test
-  on 5 Sep 2025 – 12 Nov 2026 with each period scored on the other's fit, RMSE with / without the input: Si 0.93
-  at 2 h and 4 h on Jun–Nov 2026 and 0.98 on Sep 2025 – May 2026; HMT 0.993–1.000, intervals include 1 (the gate
-  G4 of 13 Nov 2026, 5 % at 2 h and 4 h on two periods, is met by the Si forecast on Jun–Nov 2026 only; the input
-  is in the model by the user's decision). The charge record is read over `Settings.fuel_days` (33 d: scored
+  on 5 Sep 2025 – 30 Nov 2026 with each period scored on the other's fit, RMSE with / without the input: Si 0.94 /
+  0.93 at 2 h / 4 h on Jun–Nov 2026 and 0.98 on Sep 2025 – May 2026; HMT 0.993–1.000, intervals include 1; the
+  shipped values on 13–30 Nov 2026 (after the fit record): Si 0.963 / 0.958, HMT 0.994 / 0.992 (the gate G4 of
+  13 Nov 2026, 5 % at 2 h and 4 h on two periods, is met by the Si forecast on Jun–Nov 2026 only; the input is in
+  the model by the user's decision; the Si gain comes from the fuel level against the week, below 1 % with a 24-h
+  reference). The charge record is read over `Settings.fuel_days` (33 d: scored
   days, settling days, longest reference). SPA: `siTiles`, `siSeries`, `siPlantBand`, `fuelTile` in
   `live-model.ts`, the *Hot-metal silicon* block of `LiveModelPanel`, entity colour `series-si` (= slot 6, also
   the Live Twin's Si). Tests `tests/test_fuel_input.py`, `tests/test_services_live_model.py`; (5) a folded chart of ηCO and top-gas temperature measured vs the balance's; below it page 11's model

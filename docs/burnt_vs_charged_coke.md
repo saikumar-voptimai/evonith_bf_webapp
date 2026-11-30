@@ -25,6 +25,51 @@ and each gives a number:
 Pearson's r alone is not enough: two series can correlate perfectly and differ by 10 kg/tHM. CCC is 1 only when the
 series are identical; C_b (≤ 1) is the level-and-scale part, r the scatter part.
 
+## Update 30 Nov 2026: record to 29 Nov, and the fuel delivered as a forecast input
+
+**Record extended.** Plant data exported on 30 Nov 2026 (hourly dataset to 30 Nov 12:00 IST, charges, laboratory
+moisture and taps to 30 Nov, DPR to 26 Nov; 27–29 Nov on the carried-forward DPR). The pipeline gives 820 shifts,
+663 stable (783 and 631 on the record of 29 Nov, which ended on 17 Nov).
+
+| Quantity, dry basis | Record to 17 Nov (631 stable) | Record to 29 Nov (663 stable) |
+|---|--:|--:|
+| Charged / TRACE / FORGE, mean, kg/tHM | 304.3 / 303.9 / 300.5 | 303.9 / 303.6 / 300.4 |
+| Charged − TRACE: SD shift / day, kg/tHM | 10.64 / 6.13 | 10.52 / 6.11 |
+| Concordance charged, TRACE: shift / day / week | 0.873 / 0.916 / 0.955 | 0.872 / 0.913 / 0.951 |
+| FORGE − TRACE: SD shift / day / week | 6.05 / 5.04 / 2.40 | 5.98 / 5.01 / 2.45 |
+| Raw burnt − coke:ferrous of the charges 4 h earlier, SD | 8.40 | 8.22 |
+| Charge record against the fuel-rate tag, median; SD | +0.7 %; 1.9 % | +0.6 %; 1.9 % |
+| Heat loss the balance requires / measured on cooling water, GJ/h | 46.3 / 8.1 | 47.4 / 8.1 |
+| Metered air above the oxygen balance; nitrogen-tie carbon against charged carbon | +4.6 %; −9.1 % | +4.4 %; −9.3 % |
+
+No figure moves beyond the rounding of the fact register's values; register v1.10 stands. Charging against the
+set-point, 11,873 charges (1 Sep – 30 Nov 2026): moisture added by the charging system 2.47 % for coke against
+2.53 % from the laboratory (nut coke 7.5 % against 6.5 %); in November 2.27 % against 2.52 %, so the dry coke
+delivered was 0.6 kg/tHM below the set-point on 13–30 Nov. Dry fuel delivered less set-point: SD 6.3 kg/tHM per
+hour, 2.1 per day, lag-1 autocorrelation of the hourly value 0.56. The coke-rate set-point was lowered from 305 to
+284 kg/tHM between 23 and 28 Nov and the coal set-point raised from 188 to 203 kg/tHM; charged and burnt coke
+followed (23 → 29 Nov, stable shifts: charged 299 → 281, TRACE 307 → 277, FORGE 310 → 284 kg/tHM dry).
+
+**Fuel delivered as an input of the tap forecasts** (`utils/coke_energy/fuel_input.py`, Live model). The earlier
+figures (HMT −0.8 %, Si −3.8 %) were measured against a regression on the last tap. Against the tap filter of the
+Live model, with the fuel of the charges 4–8 h before a tap as an input of the filter and each period scored on the
+other's fit (60,065 charges, 4,929 taps, 5 Sep 2025 – 30 Nov 2026), RMSE with the input over RMSE without:
+
+| Forecast | Period | 2 h | 4 h |
+|---|---|---|---|
+| Si, reference 168 h, 0.0040 % per kg/tHM | Jun – Nov 2026 | 0.936 (0.916–0.956) | 0.929 (0.904–0.952) |
+| | Sep 2025 – May 2026 | 0.979 (0.961–0.994) | 0.982 (0.961–1.002) |
+| | 13–30 Nov 2026, shipped values | 0.963 (0.928–0.984) | 0.958 (0.922–0.978) |
+| HMT, reference 24 h, 0.125 °C per kg/tHM | Jun – Nov 2026 | 0.993 (0.986–1.003) | 0.994 (0.985–1.006) |
+| | Sep 2025 – May 2026 | 0.996 (0.990–1.001) | 0.998 (0.991–1.005) |
+| | 13–30 Nov 2026, shipped values | 0.994 (0.979–1.001) | 0.992 (0.975–1.001) |
+
+The Si forecast gains 2–7 %; the HMT forecast gains less than 1 % and its intervals include 1. The gate of the
+coke-tracking study (5 % at 2 h and 4 h on two periods) is met by the Si forecast on Jun – Nov 2026 only. The input
+is in the Live model by the user's decision of 30 Nov 2026 (HMT and a new Si filter); each score is shown with and
+without it. The Si gain comes from the level of the fuel charged against the week: with a 24-h reference it is
+below 1 %, which is why the test of 13 Nov (4-h deviations) found none.
+
 ## Update 29 Nov 2026: missing moisture, restated facts and re-tests on dry coke
 
 **Missing moisture.** An hour without a laboratory value takes the previous measured value, however long the gap (the
@@ -32,8 +77,9 @@ limit of 24 h is removed; before, a longer gap fell back to the dataset's inhere
 without a sample in the last 48 h takes the median of its last three samples; hours before the first value take the
 first. Affected in the record: 6–9 Jan and 15–23 Feb 2026 and every hour after the last laboratory sample.
 
-**The plant charges on a dry basis.** The coke-rate, nut-coke-rate and fuel-rate tags are dry set-points; the
-charging system adds the moisture to the weight it charges. From 9,169 charges (1 Sep – 12 Nov 2026) the moisture it
+**The plant charges wet coke against a dry set-point.** The coke-rate, nut-coke-rate and fuel-rate tags are dry
+set-points; the coke weighed into the furnace is wet, and the charging system sets the weight per charge at
+set-point × hot metal per charge / (1 − moisture). The charge record holds that wet weight. From 9,169 charges (1 Sep – 12 Nov 2026) the moisture it
 adds is 2.52 % for coke, the laboratory's mean 2.52 %, and 7.5 % against 6.4 % for nut coke. The dry fuel delivered
 per charge differs from the set-point by 8.1 kg/tHM (SD per charge), 6.6 per hour and 2.2 per day; nut coke is
 delivered 1.2 kg/tHM above its set-point.
