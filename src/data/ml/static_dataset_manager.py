@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import os
 import shutil
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
@@ -27,6 +28,19 @@ log = logging.getLogger(__name__)
 _CACHE_META_NAME = "cache_meta.json"
 
 
+def _replace_atomically(source: Path, target: Path) -> None:
+    """Copy ``source`` over ``target`` so that a concurrent reader sees the old file or the new one, never part of
+    one (the worker refreshes the dataset while pages read it, SV-1.5). Windows refuses to replace a file another
+    process holds open; the plain copy of before is used then."""
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    shutil.copyfile(source, temporary)
+    try:
+        os.replace(temporary, target)
+    except PermissionError:
+        temporary.unlink(missing_ok=True)
+        shutil.copyfile(source, target)
+
+
 @dataclass
 class CacheMeta:
     """JSON-serialisable metadata for the local static dataset cache."""
@@ -42,6 +56,8 @@ class CacheMeta:
     columns: int = 0
     csv_file: str = ""
     source_url: str = ""
+    # The publisher's Last-Modified header: when the file was built.
+    source_last_modified: str = ""
 
     @property
     def confirmed_end_date(self) -> date | None:
@@ -90,12 +106,13 @@ class StaticDatasetManager:
         _ = start_date  # legacy compat
 
         if self.remote_url:
-            return self._clip_to_current_hour(
-                fetch_static_dataset_from_url(
-                    self.remote_url,
-                    timeout_seconds=self.remote_timeout_seconds,
-                )
+            fetched = fetch_static_dataset_from_url(
+                self.remote_url,
+                timeout_seconds=self.remote_timeout_seconds,
             )
+            clipped = self._clip_to_current_hour(fetched)
+            clipped.attrs.update(fetched.attrs)
+            return clipped
 
         df_base = fetch_static_dataset_from_database()
         df_base = self._clean_dataset(df_base)
@@ -230,8 +247,9 @@ class StaticDatasetManager:
         saved_path = self.static_path.parent / self._versioned_filename()
         df.to_csv(saved_path, index=True)
         if saved_path.resolve() != self.static_path.resolve():
-            shutil.copyfile(saved_path, self.static_path)
+            _replace_atomically(saved_path, self.static_path)
 
+        # After the CSV: a reader that sees the new metadata (build time) also sees the new rows.
         self._save_meta(self._build_meta(df, saved_path))
         self._rotate_versioned_files()
 
@@ -421,13 +439,18 @@ class StaticDatasetManager:
             columns=len(df.columns),
             csv_file=saved_path.name,
             source_url=self.remote_url,
+            source_last_modified=str(df.attrs.get("source_last_modified", "") or ""),
         )
 
     def _save_meta(self, meta: CacheMeta) -> None:
-        self._meta_path.write_text(
-            json.dumps(asdict(meta), indent=2),
-            encoding="utf-8",
-        )
+        text = json.dumps(asdict(meta), indent=2)
+        temporary = self._meta_path.with_name(f".{self._meta_path.name}.{os.getpid()}.tmp")
+        temporary.write_text(text, encoding="utf-8")
+        try:
+            os.replace(temporary, self._meta_path)
+        except PermissionError:  # Windows: a reader holds the file open
+            temporary.unlink(missing_ok=True)
+            self._meta_path.write_text(text, encoding="utf-8")
 
 
 __all__ = ["CacheMeta", "StaticDatasetManager"]

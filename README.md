@@ -1,845 +1,309 @@
 # Evonith BF2 — Blast Furnace Intelligence Platform
 
-A production-grade Streamlit web application for real-time monitoring, AI-powered analysis, and optimisation of **Blast Furnace 2 (BF2)** at Evonith Steel. The platform integrates live telemetry from InfluxDB, operational memory via Qdrant, relational data in PostgreSQL, and multiple LLM backends to provide operators and engineers with actionable furnace intelligence.
+Monitoring, modelling and optimisation of **Blast Furnace 2 (BF2)** at Evonith Steel: live telemetry from InfluxDB,
+manual plant reports from Neon PostgreSQL, a two-zone energy model of the furnace, blend and fuel optimisers, a
+conversational assistant (FurnaceMind) and a live digital twin evaluated every hour.
 
----
+The platform has three deployable parts that share one Python service layer, plus the shared data library:
 
-## Table of Contents
-
-1. [System Overview](#1-system-overview)
-2. [Architecture](#2-architecture)
-3. [Repository Structure](#3-repository-structure)
-4. [Pages](#4-pages)
-5. [Data Layer](#5-data-layer)
-6. [Core Analysis Engine](#6-core-analysis-engine)
-7. [AI Systems](#7-ai-systems)
-8. [Supporting Packages](#8-supporting-packages)
-9. [Configuration](#9-configuration)
-10. [Environment Variables](#10-environment-variables)
-11. [Setup and Running](#11-setup-and-running)
-12. [ML Dataset API Sidecar](#12-ml-dataset-api-sidecar)
-13. [Testing](#13-testing)
-14. [Key Domain Concepts](#14-key-domain-concepts)
-
----
-
-## 1. System Overview
-
-The platform has two deployable components:
-
-| Component | Purpose | Tech |
+| Part | Path | What it is |
 |---|---|---|
-| **Streamlit App** (`evonith_webapp/`) | Multi-page dashboard for operators and engineers | Python, Streamlit, LangChain |
-| **ML Dataset API** (`ml-dataset-api/`) | Raspberry Pi sidecar for ML dataset caching and delivery | Python, FastAPI, Uvicorn |
+| **Streamlit app** (legacy) | `src/app.py`, `src/custom_pages/` | The original 11-page dashboard; still the home of the model pages. Served under `/legacy` in production |
+| **twin-api** | `src/api/` | FastAPI behind the SPA: sign-in, jobs, event stream, twin, optimiser, reports, FurnaceMind, admin |
+| **twin-worker** | `src/worker/` | arq worker on Redis: scheduled and on-demand model runs (twin evaluation, optimiser, calibration, forecasts, reports) |
+| **SPA** | `frontend/` | SvelteKit 3 / Svelte 5 / TypeScript single-page app that is replacing the Streamlit pages one by one |
+| **Service layer** | `src/services/` | Streamlit-free data assembly and model orchestration shared by the API, the worker and the Streamlit pages |
+| `furnace_data/` | editable package | Shared data access: InfluxDB fetchers, Neon offline tables, relational models, dataset pipeline |
+| `furnace-data-service/` | FastAPI sidecar | Publishes the hourly ML dataset and offline reports over REST (port 8000 on the plant host) |
 
-The Streamlit app serves 8 pages, each tackling a distinct operational concern:
-
-- **Live monitoring** — temperature profiles, heat loads, cooling water
-- **Data exploration** — raw InfluxDB browsing and ML dataset management
-- **AI optimisation** — blast parameter recommendations against 3 objectives
-- **Channeling detection** — propensity scoring for gas-flow asymmetry
-- **Material balance** — per-element daily mass balance with Sankey, bars, and closure table
-- **FurnaceMind** — conversational AI co-operator with structured shift memory and reports
-- **Feedback** — ticket board for bug reports, feature requests, and issue tracking
+`CLAUDE.md` is the detailed reference (furnace basics, data schema, every model and page, the API and worker, the
+conventions); this README is the orientation.
 
 ---
 
-## 2. Architecture
+## Contents
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                      Streamlit App (src/)                        │
-│                                                                  │
-│  custom_pages/         ← 8 page entry points                    │
-│  │                                                               │
-│  ├── agents/           ← FurnaceMind subsystem (all AI code)      │
-│  │   ├── furnacemind/  ← Agent loop, skills, context, prompts    │
-│  │   ├── llm/          ← OpenRouter + OpenAI client wrappers     │
-│  │   ├── memory/       ← Qdrant vector stores, structured JSON   │
-│  │   ├── embeddings/   ← Sentence-transformer + cloud embeddings │
-│  │   └── multimodal/   ← File ingestion (PDF, DOCX, XLSX…)       │
-│  │                                                               │
-│  ├── data/             ← InfluxDB fetchers, ML pipeline,         │
-│  │   ├── fetchers/     ← specialised time-series fetchers        │
-│  │   └── ml/           ← ML dataset service, cleaning, caching   │
-│  │                                                               │
-│  ├── utils/            ← Logger, session, settings, prompts,     │
-│  │   ├── copilot/      ← AI Copilot page helpers                 │
-│  │   └── recommendations/ ← V-OptimAIse helpers                  │
-│  │                                                               │
-│  ├── ui/               ← Shared Streamlit components             │
-│  ├── plotters/         ← Contour chart builders                  │
-│  ├── domain/           ← Auth service (PostgreSQL)               │
-│  └── geometries/       ← Furnace shape geometry                  │
-└─────────────────────────────────────────────────────────────────┘
-          │                         │                    │
-          ▼                         ▼                    ▼
-   InfluxDB (AWS)            Qdrant (cloud)       PostgreSQL (Neon)
-   bf2_evonith_raw         shift_summaries,       users, hoppers,
-   bf2_evonith_offline_utc knowledge_docs         materials, history
-
-                 ▲
-                 │  REST
-   ┌─────────────────────────────┐
-   │  ML Dataset API (Pi/local)  │
-   │  FastAPI on :8080           │
-   │  lag-aware CSV caching      │
-   └─────────────────────────────┘
-```
+1. [Architecture](#1-architecture)
+2. [Quick start](#2-quick-start)
+3. [Repository layout](#3-repository-layout)
+4. [Pages](#4-pages)
+5. [Models](#5-models)
+6. [Data sources](#6-data-sources)
+7. [Configuration](#7-configuration)
+8. [Environment variables](#8-environment-variables)
+9. [Tests and checks](#9-tests-and-checks)
+10. [Deployment](#10-deployment)
+11. [Documentation](#11-documentation)
+12. [Domain notes](#12-domain-notes)
 
 ---
 
-## 3. Repository Structure
+## 1. Architecture
+
+```
+ Browser ──HTTPS──▶ Caddy (one origin)
+                     ├── /            SPA build (frontend/build, 200.html fallback)
+                     ├── /api/*       twin-api  (uvicorn, :8100)  ──┐
+                     └── /legacy/*    Streamlit (:8501)            │   src/services/  (shared, no Streamlit)
+                                                                   │        │
+                     twin-worker (python -m worker) ◀── Redis ─────┘        │
+                       scheduled jobs, SSE events (stream twin:events)      │
+                                                                            ▼
+        InfluxDB (AWS)          Neon PostgreSQL                 Qdrant            Open-Meteo
+        bf2_evonith_raw         offline_feed, plant_master,     FurnaceMind       blast moisture
+        online telemetry        ops_config, identity, twin      memory            (Wardha RH)
+```
+
+- Every Python process runs with `src/` on the path and `src/` as the working directory: imports are
+  `from services.x`, `from utils.x`, never `from src.x`.
+- Routers in `src/api/` and job handlers in `src/worker/kinds/` call `services.*` only. Streamlit pages wrap the
+  same service building blocks in `st.cache_data` through `src/ui/*/loaders.py`
+  (`tests/test_services_architecture.py` fails on a Streamlit import under `services/`).
+- The worker publishes job progress and model events to the Redis stream `twin:events`; the API forwards them to the
+  browser as server-sent events on `GET /api/stream`.
+- Persistent results of the API and worker live in the Neon schema `twin` (`src/data/twin/`, migrations
+  `alembic/twin/`).
+
+## 2. Quick start
+
+Prerequisites: Python 3.12 (uv installs it), [uv](https://docs.astral.sh/uv/) 0.7.x, Node.js ≥ 20 with pnpm, a
+`.env` at the repo root (section 8). Redis is optional in development: without it the worker is not started and the
+job routes answer 503.
+
+```bash
+uv sync                          # Python environment, furnace_data/ installed editable
+pnpm --dir frontend install      # SPA
+
+python scripts/dev.py            # SPA :5173 + twin-api :8100 + worker (if Redis answers) + Streamlit /legacy :8501
+python scripts/dev.py api web    # a subset: api | web | worker | legacy
+
+python run_streamlit.py          # Streamlit alone (options pass through, e.g. --server.baseUrlPath legacy)
+```
+
+Open http://localhost:5173 (the dev server proxies `/api` and `/legacy`, so the browser sees one origin as in
+production). Sign in with an account from Neon `identity.users`; roles are `user` < `supervisor` < `admin`.
+
+**Never run `streamlit run` directly.** `run_streamlit.py` imports torch first on Windows (DLL load order), runs
+`src/app.py` from the repository root whatever the current directory, and passes its arguments to Streamlit.
+
+Other everyday commands (`make help` lists them; on Windows run the recipes by hand):
+
+```bash
+make lint          # Prettier + ESLint; Ruff 0.17.2 on the programme's Python (make lint-py)
+make check         # svelte-check
+make test          # Vitest + pytest with BURDEN_ENGINE_FAST=1
+make client        # regenerate the typed API client after changing a route (commit openapi.json + schema.d.ts)
+make fixtures      # chart and legacy-page fixtures from the Python models (commit the JSON)
+make db-upgrade    # alembic -n twin upgrade head  (BF_TWIN_DB_URL, else DATABASE_URL)
+make lock-check    # uv lock --check + resolution for the Jetson (aarch64, CPython 3.12)
+```
+
+Lock changes: `uvx --from "uv==0.7.13" uv lock`, then `uv sync --frozen` (uv 0.11 rewrites the lock format).
+
+## 3. Repository layout
 
 ```
 evonith_webapp/
-├── run_streamlit.py            Entry point — imports torch first (Windows DLL fix)
-├── pyproject.toml
-├── CLAUDE.md                   AI-assistant domain knowledge
-├── README.md                   This file
-│
-├── src/                        All application code; CWD at runtime
-│   ├── app.py                  Streamlit navigation + auth gate
-│   ├── __init__.py
-│   │
-│   ├── custom_pages/           Page modules (named for Streamlit ordering)
-│   │   ├── 1_Welcome.py
-│   │   ├── 2_Data_Explorer.py
-│   │   ├── 3_Data_Visualisation.py
-│   │   ├── 4_Recommendations.py
-│   │   ├── 5_AI_Copilot.py
-│   │   ├── 6_Material_Balance.py
-│   │   ├── 7_FurnaceMind.py
-│   │   └── 8_Feedback.py
-│   │
-│   ├── agents/                 LLM agent machinery
-│   │   ├── furnace_tools.py    9 tool functions (fetch, merge, plot, search)
-│   │   ├── tool_errors.md      Log of recent tool call failures (fed to LLM context)
-│   │   └── furnacemind/         Agent orchestration sub-package
-│   │       ├── agent.py        Tool-calling loop + reasoning-model cleanup
-│   │       ├── artifacts.py    Plot/Data artifact panel renderer
-│   │       ├── context.py      SystemPromptContext: assembles system prompt
-│   │       ├── page.py         render_ai_cooperate() — top-level tab renderer
-│   │       ├── prompts.py      Static prompt strings (TOOL_POLICY, heatload, etc.)
-│   │       └── skills.py       SkillEngine: pre-computes analysis, builds skill prompts
-│   │
-│   ├── data/                   Data access layer
-│   │   ├── retrieval.py        Low-level InfluxDB fetch helpers (online + offline)
-│   │   ├── db.py               PostgreSQL SQLAlchemy session
-│   │   ├── tickets/            Feedback ticket persistence (SQLAlchemy 2.0)
-│   │   │   ├── models.py       ORM models: Ticket, TicketEvent, TicketImage
-│   │   │   ├── engine.py       Engine/session factory (SQLite default)
-│   │   │   ├── repository.py   Low-level CRUD
-│   │   │   └── service.py      Business logic + Pydantic view models
-│   │   ├── fetchers/           Specialised InfluxDB fetcher classes
-│   │   │   ├── base_data_fetcher.py
-│   │   │   ├── ts_data_fetcher.py
-│   │   │   ├── ts_heatload_data_fetcher.py
-│   │   │   ├── temp_data_fetcher.py
-│   │   │   ├── average_heatload_data_fetcher.py
-│   │   │   ├── circular_temperature_contour_data_fetcher.py
-│   │   │   └── longitudinal_temperature_contour_data_fetcher.py
-│   │   └── ml/                 ML dataset pipeline
-│   │       ├── main.py         MlDatasetFetcher — multi-source range fetch
-│   │       ├── ml_dataset_service.py  MlDatasetService — orchestrates full pipeline
-│   │       ├── static_dataset_manager.py  StaticDatasetManager — lag-aware CSV caching
-│   │       └── data_cleaning.py  DataCleaner — 16-stage configurable pipeline
-│   │
-│   ├── agents/                 FurnaceMind agent subsystem
-│   │   ├── furnacemind/         Agent orchestration (page, agent loop, context, skills)
-│   │   ├── llm/                LLM clients (OpenRouter, OpenAI)
-│   │   ├── memory/             Operational memory (schemas, stores, fm_memory, aggregation)
-│   │   ├── embeddings/         Embedding clients (local sentence-transformers, cloud)
-│   │   ├── multimodal/         Document ingestion + parsers
-│   │   └── furnace_tools.py    9 tool functions (fetch, merge, search, plot)
-│   │
-│   ├── ui/                     Streamlit UI components
-│   │   ├── layout.py           Page header, sidebar layout helpers
-│   │   ├── styles.py           CSS injection
-│   │   ├── components.py       Reusable widgets
-│   │   ├── furnacemind_sections.py  Constants + nav tab selector (shared across FM tabs)
-│   │   ├── live_ops.py         render_live_operations() + render_furnace_intelligence()
-│   │   ├── reports.py          render_reports() — shift/day/week/biweek report viewer
-│   │   ├── login_page.py       Cookie-based login form
-│   │   ├── user_management.py  Admin: create/edit users
-│   │   ├── burden_admin_page.py  Admin: burden distribution config
-│   │   └── hopper_admin_page.py  Admin: hopper/material config
-│   │
-│   ├── utils/                  Cross-cutting utilities
-│   │   ├── feedback_page.py    Feedback page UI helpers (board, KPIs, management)
-│   │   ├── logger.py           setup_logger() (YAML config) + get_logger(name)
-│   │   ├── session.py          is_logged_in(), is_admin(), is_supervisor()
-│   │   ├── settings.py         Pydantic Settings singleton (LLM, Qdrant, embeddings)
-│   │   ├── prompts.py          PromptTemplates: shift/daily/weekly/biweekly report prompts
-│   │   ├── anomaly_propensity.py  Channeling propensity z-score suite
-│   │   ├── payload_helpers.py  Payload construction helpers
-│   │   ├── rag_methods.py      RAG helper utilities
-│   │   ├── validators.py       Input validation helpers
-│   │   ├── window_helpers.py   Time-window construction
-│   │   ├── copilot/            AI Copilot page helpers
-│   │   │   ├── data.py         fetch_recent_online() + df_packet
-│   │   │   ├── llm.py          call_llm(), OPENAI_MODEL
-│   │   │   └── prompts.py      AI Copilot tab-specific prompt builders
-│   │   ├── material_balance/   Material Balance Visualiser package
-│   │   │   ├── __init__.py
-│   │   │   ├── constants.py    Atomic weights, oxide→element, MaterialSpec registry
-│   │   │   ├── data_sources.py Day-window fetchers (RM, HM/Slag, DPR, online)
-│   │   │   ├── dpr_mapping.py  DPR field mapping persistence + discovery
-│   │   │   └── compute.py      Element-balance math + run_full_balance(day)
-│   │   └── recommendations/    V-OptimAIse helpers
-│   │       ├── data.py         DataframesProcessor — merges CSV + live InfluxDB
-│   │       ├── optimiser.py    run_optimiser() — differential_evolution wrapper
-│   │       ├── optimiser_subprc.py  Subprocess-safe optimiser variant
-│   │       ├── bounds.py       Control parameter bounds (JSON-backed)
-│   │       ├── features.py     Feature engineering for model input
-│   │       ├── dependencies.py build_bf_dependency_graph()
-│   │       ├── llm.py          LLM review after optimisation
-│   │       └── prompts.py      Recommendations LLM prompt templates
-│   │
-│   ├── plotters/               Plotly chart builders
-│   │   ├── base_contour.py     Base class + furnace outline
-│   │   ├── circumferential_contour.py  CircumferentialPlotter
-│   │   ├── longitudinal_temp_contour.py  LongitudinalTemperaturePlotter
-│   │   ├── heatload_contour.py HeatloadContourPlotter
-│   │   └── material_balance_plots.py   Sankey, per-element bars, closure styler, furnace diagram
-│   │
-│   ├── llm/                    LLM client wrappers
-│   │   └── llm_client.py       OpenRouterClient + OpenAIClient + get_llm_client()
-│   │
-│   ├── embeddings/             Embedding clients
-│   │   ├── sentence_embedding.py  SentenceEmbedding (local, 384-dim)
-│   │   └── cloud_embedding.py  CloudEmbeddingClient (Voyage multimodal, 1024-dim)
-│   │
-│   ├── multimodal/             Document ingestion
-│   │   ├── ingestion.py        process_file() — builds DocumentPart records + indexes MRAG
-│   │   └── parsers.py          PDF, DOCX, PPTX, XLS/XLSX, TXT/image extractors
-│   │
-│   ├── domain/                 Business domain services
-│   │   └── auth_service.py     AuthService — PostgreSQL user auth + session cookies
-│   │
-│   ├── geometries/             Furnace physical geometry
-│   │   └── furnace_gen.py      Furnace class — profile coordinates, zone lookup
-│   │
-│   ├── config/                 Static configuration
-│   │   ├── config_loader.py    load_config(filename) → dict
-│   │   ├── page_registry.py    Central page navigation registry (PAGE_REGISTRY)
-│   │   ├── logger_setting.yml  Logging configuration (YAML-based)
-│   │   ├── setting_ds_dv.yml   InfluxDB mappings, data_mapping, furnace geometry
-│   │   ├── setting_vsense.yml  V-OptimAIse: models, control/input/output params
-│   │   ├── materials.yml       Hopper + raw material definitions
-│   │   ├── material_balance.yml Element list, ash assumptions, DPR mapping, closure thresholds
-│   │   └── schemas/            JSON payload schemas for shift/day/week/biweek reports
-│   │
-│   ├── assets/                 Static non-code assets
-│   │   ├── data/               CSVs, JSON, copilot analysis Markdown
-│   │   │   ├── ml_dataset_filtered.csv   Latest ML dataset (used by FurnaceMind)
-│   │   │   ├── control_bounds.json       V-OptimAIse parameter bounds
-│   │   │   └── copilot_analysis/         Static LLM context docs
-│   │   ├── models/             Pre-trained joblib models + scalers (3 objectives)
-│   │   ├── css/                Custom CSS for pages (incl. feedback_style.css)
-│   │   └── templates/          Jinja/HTML templates
-│   │
-│   ├── storage/                Runtime-generated storage
-│   │   ├── shift_summaries.json
-│   │   ├── daily_summaries.json
-│   │   ├── weekly_summaries.json
-│   │   ├── biweekly_summaries.json
-│   │   └── furnacemind/         FurnaceMind storage
-│   │       ├── ai_cooperate_memory.json  Persistent conversation memory
-│   │       ├── skill_params.yml          SkillEngine calibration (recalibrate without code changes)
-│   │       ├── TOOLS1.md / TOOLS2.md     Tool routing rules (injected into system prompt)
-│   │       ├── SKILLS_BESTSHIFT.md       Best-shift parameter bands
-│   │       ├── SKILLS_HEATLOAD.md        Heatload skill reference
-│   │       ├── SKILLS_OPTIMISE.md        Optimise skill reference
-│   │       └── SKILLS_SHIFTREPORT.md    Shift report skill reference
-│   │
-│
-└── ml-dataset-api/             FastAPI sidecar (see §12)
-    ├── app/
-    ├── config/
-    ├── data/
-    └── CODEBASE.md
+├── run_streamlit.py         Streamlit entry point (use this, not `streamlit run`)
+├── pyproject.toml, uv.lock  Python project (uv); furnace_data/ as an editable path dependency
+├── Makefile                 dev, lint, test, client, fixtures, db-*, audit-ui, lock-check
+├── CLAUDE.md                Detailed reference of the system
+├── alembic/                 twin/ = the `twin` schema migrations (-n twin); versions/ = the relational tables
+├── deploy/jetson/           Provisioning, systemd units, Caddyfile, release and rollback scripts
+├── docs/                    Model notes, decision records, benchmarks (section 11)
+├── frontend/                SvelteKit SPA (DESIGN.md: design system and chart rules)
+├── furnace_data/            Shared data-access package
+├── furnace-data-service/    Dataset REST sidecar (own pyproject and tests)
+├── scripts/                 dev.py, CI step wrapper, exporters, audits, model studies
+├── tests/                   pytest suite (174 files) and fixtures
+└── src/
+    ├── app.py               Streamlit navigation and login gate
+    ├── api/                 twin-api: main, auth, settings, routers/ (24 routers), security/
+    ├── worker/              twin-worker: runtime, settings, kinds/ (job handlers)
+    ├── services/            Service layer (45 modules): twin, optimiser, bmo, reports, status, facts, ...
+    ├── custom_pages/        The 11 Streamlit pages
+    ├── ui/                  Streamlit UI: per-page packages (bmo, burden_optimiser, coke_energy, furnace_status, furnacemind), admin pages, login
+    ├── utils/               Models and helpers: burden_engine, coke_energy, bmo, energy_balance, strata_flow (vendored), material_balance, recommendations, settings, memo
+    ├── data/                Adapters: fetchers (InfluxDB), ml (static dataset), bmo, burden_engine, coke_energy, furnace_status, tickets, twin
+    ├── domain/              Pure domain logic: auth, plant config, bmo, furnace_status, optimization_runtime
+    ├── agents/              FurnaceMind: agent loop, tools, skills, memory, embeddings, LLM clients, multimodal ingestion
+    ├── reports/             Shift report builder (furnace_report/)
+    ├── plotters/            Plotly contour and material-balance figures
+    ├── geometries/          Furnace profile and sensor masks
+    ├── config/              YAML configuration, page_registry.py, facts_register.json, schemas/
+    ├── assets/              Models, calibrations, CSS, static data and notes
+    └── storage/             Runtime data (mostly git-ignored): ledgers, caches, snapshots, tickets
 ```
-
----
 
 ## 4. Pages
 
-### Page 1 — Welcome (`1_🏭_Welcome.py`)
+### Streamlit (`src/custom_pages/`, registry `src/config/page_registry.py`)
 
-Landing dashboard showing plant branding and navigation overview. Loads logos from `assets/data/`.
-
----
-
-### Page 2 — Data Explorer (`2_📓_Data_Explorer.py`)
-
-Interactive browser for all InfluxDB data and the ML dataset pipeline.
-
-**Key features:**
-- Select any of the 6 online measurements or 4 offline report types
-- Configurable time range, aggregation interval, resampling frequency
-- ML Dataset tab: trigger a full pipeline rebuild, preview the cleaned dataset, download CSV
-- Raw data download as CSV
-
-**Dependencies:** `data/fetchers/`, `data/ml/`, `data/retrieval.py`, `config/setting_ds_dv.yml`
-
----
-
-### Page 3 — Data Visualisation (`3_📈_Data_Visualisation.py`)
-
-Interactive contour visualisations of the physical furnace.
-
-**Chart types:**
-- **Circumferential temperature** — ring-by-ring sensor heatmap at each elevation level
-- **Longitudinal temperature** — axial temperature profile (elevation vs time)
-- **Heatload contours** — stave-level heat loads across R6–R10
-
-**Dependencies:** `plotters/`, `data/fetchers/`, `geometries/furnace_gen.py`
-
----
-
-### Page 4 — V-OptimAIse Recommendations (`4_💡_Recommendations.py`)
-
-ML-driven blast parameter optimiser. Answers: *"Given current raw material quality and burden, what blast settings best achieve my target?"*
-
-**Three optimisation objectives:**
-
-| Objective | Model file | Direction |
+| Title | File | What it does |
 |---|---|---|
-| Maximise ETA CO | `assets/models/etaco_opt_dec.pkl` | Maximise |
-| Maximise Production Rate | `assets/models/prodrate_opt_dec.pkl` | Maximise |
-| Minimise Unit Cost | `assets/models/unitcost_opt_dec.pkl` | Minimise |
+| Welcome | `1_Welcome.py` | Landing tiles to every page; admin tools (users, hoppers, burden) |
+| Data Explorer | `2_Data_Explorer.py` | Browse InfluxDB measurements and Neon offline tables; build and download the ML dataset |
+| V-Board | `3_Data_Visualisation.py` | Circumferential and longitudinal temperature contours, stave heat loads |
+| V-Sense | `4_Recommendations.py` | Blast-parameter optimiser: differential evolution on pre-trained models for ηCO, production and unit cost |
+| CoPilot | `5_AI_Copilot.py` | Unit-cost drivers, burden-distribution findings, channeling propensity and anomaly review with an LLM |
+| Material Balance | `6_Material_Balance.py` | Per-element daily mass balance (Sankey, bars, closure table) |
+| FurnaceMind | `7_FurnaceMind.py` | Tool-calling assistant over live, offline and twin data; skills; shift reports tab |
+| Blend Mix Optimiser | `9_Blend_Optimizer.py` | Ore + flux LP blend at a fixed production with the energy-balance coke rate, Si and charged-coke forecasts |
+| Coke Energy Model | `10_Coke_Energy.py` | Two-zone (Rist) energy balance per shift: coke burnt vs charged vs modelled; calibration |
+| Burden & Fuel Optimiser | `11_Burden_Fuel_Optimiser.py` | Ore + flux + fuel blend and production level on the energy model, Fixed-ω or STRATA-ω |
+| Feedback | `8_Feedback.py` | Ticket board (SQLite by default) |
 
-**Algorithm:** `scipy.optimize.differential_evolution` (strategy `best1bin`, polish=True, λ_reg regularisation penalty against large jumps from current operating point).
+### SPA (`frontend/src/routes/`, navigation `frontend/src/lib/nav.ts`)
 
-**7 control parameters** (user can fix/lock any):
-Hot Blast Pressure, Top Pressure, Hot Blast Temperature, Steam, Hot Blast Volume, O₂ Enrichment, PCI Rate.
-
-**9 read-only input groups:** Coke, Nut Coke, PCI, Ore, Sinter, Pellet, Flux, Burden distribution, Other.
-
-After optimisation, results are sent to OpenAI for a concise numeric review.
-
-**Dependencies:** `utils/recommendations/`, `assets/models/`, `assets/data/control_bounds.json`, `config/setting_vsense.yml`
-
----
-
-### Page 5 — AI Copilot (`5_🤖_AI_Copilot.py`)
-
-**Three independent analysis tabs using OpenAI Responses API + code_interpreter.**
-
-#### Tab 1: Unit Cost Drivers
-Static LLM analysis of fuel cost drivers vs the best historical period (Apr–Jun 2024). Sections: high-confidence drivers, counter-moving levers, action checklist.
-
-#### Tab 2: Burden Distribution Impact
-Empirical findings from an OLS model (~5,900 rows, R²≈0.43):
-- More NON-COKE portions → lower cost
-- More COKE portions → higher cost  
-- NON-COKE weighted angle outward → lower cost
-- Best pattern: ~10–11 coke portions, ~8 non-coke portions, NON-COKE angle ~28° with ≥25% outer share
-
-#### Tab 3: Channeling Analysis
-Channeling = asymmetric gas flow through the burden, detected via temperature spread at the 18660mm (Stack) sensors.
-
-`compute_propensity_suite()` fetches the last 8 hours of live data (15-min average) and returns 4 propensity scores (0–100):
-
-| Metric | Signal |
-|---|---|
-| Channeling | Std-dev of `temp_18660_a/b/c/d` |
-| ΔP instability | `body_dp_total` anomaly |
-| Permeability instability | `body_perm` anomaly |
-| Top pressure instability | `top_press_avg` variability |
-
-Score formula: `100 × (0.6 × magnitude + 0.4 × variability)` — alarm when z_abs_max ≥ 2.5 AND z_std ≥ 1.0.
-
-**Dependencies:** `utils/copilot/`, `utils/anomaly_propensity.py`, `data/retrieval.py`
-
----
-
-### Page 6a — Material Balance Visualiser (`6_⚖️_Material_Balance.py`)
-
-Single-date element balance: for each of 12 elements (Fe, C, Si, Ca, Mg, Al, Mn, S, P, O, N, H), how many tonnes entered the furnace via raw materials + blast + steam, and how many left via hot metal + slag + top gas.
-
-**Key features:**
-- Date picker (default yesterday IST, max yesterday); Refresh button
-- Overall mass closure KPI tile (colour-coded green/yellow/red)
-- Three tabs: Sankey diagram (total mass or element-focused), per-element stacked bars (4×3 grid), closure table (traffic-light row colours)
-- Lightweight furnace cross-section diagram with labelled inflow/outflow arrows
-- DPR field mapping expander (one-time configuration; persisted to `material_balance.yml`)
-- Assumptions & limitations expander
-
-**Element conversion pipeline:**
-1. Fetch RM (3-shift avg), HM/Slag (day avg), DPR, online `process_params` for the picked day
-2. Resolve material masses from DPR (with RM-sum fallback)
-3. For each material, apply `direct/oxide/H2O/ASH/LOI` rules via `MaterialSpec` to compute element tonnes
-4. Add gas-phase inputs: blast O+N, O₂ enrichment O, steam H+O
-5. Compute outputs: HM elements (direct wt%), slag elements (oxide split), top-gas C+O+H+N
-6. Build closure table: In_t / Out_t / Closure% per element
-
-**Math layer (`utils/material_balance/`)** is fully decoupled from Streamlit — `compute.py` and `constants.py` have zero Streamlit imports and are unit-testable.
-
-**Dependencies:** `utils/material_balance/`, `plotters/material_balance_plots.py`, `data/retrieval.py`, `utils/recommendations/dependencies.py` (bosh-vol formula), `config/material_balance.yml`
-
----
-
-### Page 7 — FurnaceMind (`7_🧠_FurnaceMind.py`)
-
-**Two-tab AI assistant for operators.**
-
-#### Tab: AI Co-Operate
-
-Conversational AI backed by OpenRouter with a full tool-calling loop. Supports reasoning models (DeepSeek-R1, MiniMax M2.5) — `<think>` blocks are stripped before display.
-
-**System prompt assembly** (`agents/furnacemind/context.py`):
-1. `AI_COOPERATE_SYSTEM` base prompt
-2. `CLAUDE.md` domain knowledge (up to 24,000 chars)
-3. `TOOLS*.md` — tool routing rules
-4. `SKILLS*.md` — skill benchmark data
-5. Persistent conversation memory (summary + do-not-repeat rules + preferences)
-6. Recent tool errors (last 2,500 chars of `tool_errors.md`)
-
-**Skills** (pre-computed before LLM is called — model receives numbers, not code):
-
-| Skill | Trigger phrase | What happens |
+| Route | Role | Page |
 |---|---|---|
-| Optimise Unit Cost | "optimise" / "unit cost" | 30-day ML data → Tier1/Tier2/Tier3 gap analysis → prompt with pre-computed numbers |
-| Shift to Best | "shift to best" + date + label | Static shift data → Tier1 gap vs best-shift bands → bar chart |
-| Check Heatloads | "heatload" / "check heat" | LLM fetches live data + executes plot code → report template |
+| `/status` (landing) | user | Furnace status: V-Board snapshot every 10 s from the worker, zone status, trends |
+| `/reports` | user | Shift reports with KPI checks, handover record, print layout |
+| `/furnacemind` | user | FurnaceMind chat over the API (SSE, Plotly artifacts, skills, feedback) |
+| `/bmo` | user | Blend Mix Optimiser: plan board, constraints, Step 2 Fixed-ω runs, accept plan |
+| `/optimiser` | user (runs: supervisor) | Blend Simulator — the Burden & Fuel Optimiser through `POST /api/optimiser/runs` |
+| `/models` | user | Digital twin models (placeholder until SV-7.6) |
+| `/admin/*` | admin | Fact register, what-if, burnt vs charged, validation (STRATA-Learn), calibration, users & hoppers, jobs & health, audit log; model views Live Twin, TRACE, FORGE, STRATA |
+| `/dev/components` | — | Component catalogue |
 
-**Tools available to the LLM:**
+Streamlit pages are linked from the SPA by title (`legacyHref`, generated from the page registry). Retirement of a
+Streamlit page follows `docs/retirement.md`.
 
-| Tool | Function |
-|---|---|
-| `fetch_online_data` | InfluxDB live telemetry (up to 90 days, auto-windowed) |
-| `fetch_offline_data` | Manual/shift report data (HM_SLAG, CHARGE, RAW_MATERIAL, DPR) |
-| `merge_furnace_data` | Align + merge online + offline datasets |
-| `fetch_ml_data` | Load static ML dataset into session |
-| `load_static_shift_data` | Load a specific shift's data slice |
-| `search_shift_history` | Semantic search on Qdrant shift summaries (384-dim) |
-| `search_knowledge_docs` | Semantic search on uploaded operator docs (1024-dim) |
-| `execute_python_plot` | Execute sandboxed Plotly code; result in `st.session_state["fm_fig"]` |
-| `concat_datasets` | Concatenate two datasets |
+## 5. Models
 
-**Persistent memory** (`agents/memory/fm_memory.py`):
-- `conversation_summary` — compressed summary of past sessions
-- `do_not_repeat` — rules learned from operator corrections (max 12)
-- `preferences` — operator preferences
-- `recent_turns` — last 8 turn pairs
-
-#### Tab: Reports
-
-Renders `ui/reports.py` — shift/daily/weekly/bi-weekly report viewer embedded in the FurnaceMind layout.
-
----
-
-### Page 8 — Feedback (`8_Feedback.py`)
-
-A shared ticket board for operators and engineers to report bugs, suggest improvements, and track resolution.
-
-**Key features:**
-- New Feedback form: page selector, criticality, description, ideal closure, screenshot uploads
-- Board view: filterable/sortable ticket cards with status badges and criticality indicators
-- Overview KPIs: open/in-progress/resolved counts
-- Management panel (admin/supervisor only): status updates, comments, deletion
-
-**Data layer:** `data/tickets/` — SQLAlchemy 2.0 ORM with service/repository pattern. Three tables: `tickets`, `ticket_events` (audit trail), `ticket_images` (screenshot metadata). SQLite by default (`src/storage/feedback/tickets.db`); override via `TICKETS_DB_URL` env var.
-
-**Dependencies:** `data/tickets/`, `utils/feedback_page.py`, `config/page_registry.py`, `assets/css/feedback_style.css`
-
----
-
-## 5. Data Layer
-
-### InfluxDB Buckets
-
-**Online:** `bf2_evonith_raw` (30-second resolution, AWS eu-central-1)
-
-| Measurement | Content |
-|---|---|
-| `process_params` | ~30 primary operational fields (blast, gas, KPIs) |
-| `temperature_profile` | 110 circumferential wall sensors across 11 elevations |
-| `heatload_delta_t` | Cooling stave heat loads R6–R10 + quadrant aggregates |
-| `delta_t` | Cooling water ΔT per stave and row average |
-| `cooling_water` | Flow, pressure, temperature per cooling circuit zone |
-| `miscellaneous` | Stock levels, flare stack, PCI switches, charging rate |
-
-**Offline:** `bf2_evonith_offline_utc` (manual entry)
-
-| Report | Measurement | Cadence |
+| Model | Where | One line |
 |---|---|---|
-| Hot Metal & Slag | `hotmetal_slag_updated_data` | Hourly |
-| Charge | `latest_charge_data` | Hourly |
-| Raw Material Composition | `rm_updated_data` | 8-hourly |
-| Daily Production Report | `dpr_data` | Daily |
+| Coke Energy Model | `utils/coke_energy/`, page 10, `services/coke_energy.py` | Two-zone (Rist) energy and oxygen balance per 8-h shift; burnt coke from the blast, charged coke from the charge record; calibration on the last 14 days of stable shifts; blast moisture from Open-Meteo |
+| Burden engine | `utils/burden_engine/`, page 11, `services/optimiser.py` | Sequential LP (HiGHS) on the two-zone balance: cheapest production level, fixed production, maximum production; prices and slag credit; fact register `config/facts_register.json` |
+| STRATA-ω | `utils/burden_engine/omega_model.py`, `assets/burden_engine/omega_model.json` | Blend-dependent shaft efficiency from the STRATA-Flow network (`utils/strata_flow/`, vendored); solver processes; STRATA-Learn shadow mode in `learn/` |
+| Live twin | `services/twin.py`, `utils/coke_energy/twin.py` | Window [t − 8 h, t) every hour: K_TRACE, K_FORGE, K_STRATA, ω_imp, ω_STRATA; drift alarm; burden transit; gated HMT forecast |
+| Blend Mix Optimiser | `utils/bmo/`, `services/bmo*.py`, page 9 | Ore + flux LP at fixed production; energy-balance coke correction; charged-coke and HM Si forecasts (ledgers in `src/storage/bmo_*`) |
+| V-Sense | `utils/recommendations/`, page 4 | Differential evolution over 7 blast controls on XGBoost/sklearn models (`assets/models/`) |
+| Material balance | `utils/material_balance/`, page 6 | 12-element daily balance from raw materials, blast, steam, hot metal, slag and top gas |
+| FurnaceMind | `agents/`, `services/furnacemind.py`, page 7 | OpenRouter tool-calling loop with 13 tools (data fetch, merge, plot, Qdrant search, twin reads) and pre-computed skills |
+| Shift reports | `reports/furnace_report/`, `services/reports.py` | KPI checks against `config/shift_report.yml`, LLM narrative, stored in `twin.shift_report` |
 
-### Fetcher Class Hierarchy
+Details, formulas and decisions: `CLAUDE.md` sections 4–7 and 11–12, and the documents in section 11 below.
 
-```
-BaseDataFetcher (data/fetchers/base_data_fetcher.py)
-├── TimeSeriesDataFetcher     — generic time-series
-├── TimeSeriesHeatLoadDataFetcher — heatload rows + quadrants
-├── TempDataFetcher           — temperature_profile fields
-├── AverageHeatLoadDataFetcher — per-row averages
-├── CircumferentialTemperatureDataFetcher — elevation ring data
-└── LongitudinalTemperatureDataFetcher    — axial profile
-```
+## 6. Data sources
 
-All fetchers read their field lists from `config/setting_ds_dv.yml → data_mapping`.
-
-### ML Dataset Pipeline (`data/ml/`)
-
-`MlDatasetService` orchestrates a 4-step multi-source fetch:
-1. Fetch all 6 online InfluxDB measurements over the requested range
-2. Fetch offline data (charge, raw material) and align on timestamp
-3. Apply `DataCleaner` (16-stage configurable pipeline: outlier removal, interpolation, lag features, derived columns)
-4. Write versioned CSVs to `storage/` (max 3 kept by `StaticDatasetManager`)
-
-The static dataset at `assets/data/ml_dataset_filtered.csv` is the latest committed snapshot used by FurnaceMind's ML skills.
-
-### PostgreSQL
-
-Used for authentication and admin data (users, hoppers, materials, burden config). Accessed via SQLAlchemy through `data/db.py`. Schema uses **SCD Type-2** pattern (`valid_upto IS NULL` = current row).
-
-### Tickets Database
-
-SQLite-first, PostgreSQL-ready persistence for the Feedback page. Default location: `src/storage/feedback/tickets.db`. Override via `TICKETS_DB_URL` env var.
-
-Three tables: `tickets`, `ticket_events`, `ticket_images`. Schema auto-created via `Base.metadata.create_all()`. Follows service → repository → models pattern in `data/tickets/`.
-
-### Qdrant Vector Store
-
-Two collections:
-
-| Collection | Embeddings | Dim | Content |
-|---|---|---|---|
-| `furnace_shift_summaries` (env: `SHIFT_QDRANT_COLLECTION`) | Local sentence-transformers | 384 | Shift/day/week/biweek report summaries |
-| `furnacemind_knowledge` (env: `KNOWLEDGE_QDRANT_COLLECTION`) | Voyage multimodal | 1024 | Uploaded operator documents |
-
----
-
-## 6. Core Analysis Engine
-
-All core logic in `core/` has zero Streamlit dependencies — fully testable in isolation.
-
-### Shift Building (`core/shift_builder.py`)
-
-`ShiftBuilder.build_shifts(df)` partitions a time-indexed DataFrame into fixed 8-hour windows:
-
-```
-Shift A: 06:00–14:00 IST
-Shift B: 14:00–22:00 IST
-Shift C: 22:00–06:00 IST
-```
-
-Returns `Dict[shift_id, ShiftData]` where `shift_id` = `YYYY-MM-DD_Shift_A/B/C`.
-
-### Shift Analysis (`core/shift_analyzer.py`)
-
-`ShiftAnalyzer.analyze()` performs z-score analysis on each numeric column:
-- z_warn threshold ≈ 2.5, z_critical ≈ 3.5
-- 0 anomalies → stable | 1–3 → warning | >3 → unstable
-- Calls LLM with structured prompts from `utils/prompts.py` (7-section report format)
-- Returns `(llm_summary, structured_summary)` which feeds `memory/structured_store.py`
-
-### Stability Index (`core/stability_index.py`)
-
-`FurnaceStabilityIndex.compute()` — three penalty components (each capped at sub-100):
-- **Variability penalty** (max 40) — avg coefficient of variation across critical parameters
-- **Anomaly penalty** (max 40) — 5 points per anomalous parameter
-- **Trend penalty** (max 20) — slope of ETA CO linear fit
-
-Final score: `100 - sum(penalties)`, clamped to [0, 100].
-
-### Contextual Analysis (`core/contextual_analyzer.py`)
-
-Compares the current shift against the N most recent shifts from `StructuredStore`, identifying parameter deltas, trend direction, and persistent anomalies. Uses `PromptTemplates.CONTEXTUAL_ANALYSIS_TASK` for the LLM report.
-
-### Aggregation (`memory/aggregation.py`)
-
-`aggregate_daily()`, `aggregate_weekly()`, `aggregate_biweekly()` — roll up shift summaries using LLM synthesis. Results saved to `StructuredStore`.
-
----
-
-## 7. AI Systems
-
-### FurnaceMind AI Co-Operate
-
-**LLM:** OpenRouter (any model — tested with GPT-4o, DeepSeek-R1, MiniMax M2.5)  
-**Architecture:** Custom tool-calling loop (`agents/furnacemind/agent.py`) — NOT LangChain AgentExecutor  
-**Max iterations:** 8 tool calls per turn  
-**Thinking models:** `<think>…</think>` blocks stripped from output
-
-The `SkillEngine` (`agents/furnacemind/skills.py`) pre-computes all numerical analysis before calling the LLM. The model receives only numbers and a report template — never generates or runs code for analysis.
-
-Calibration lives entirely in `storage/furnacemind/skill_params.yml` — recalibrate regression coefficients, benchmark percentiles, and parameter bands without touching Python.
-
-### V-OptimAIse
-
-**LLM:** OpenAI Responses API (for post-optimisation review)  
-**Optimiser:** `scipy.optimize.differential_evolution`
-
-Objective function:
-```
-f(x) = maxmin × ŷ_scaled(x) + λ_reg × ‖x_scaled − x_prev_scaled‖²
-```
-where `maxmin = -1` for maximise objectives. The regularisation term prevents impractical step-changes from the current operating point.
-
-### AI Copilot
-
-**LLM:** OpenAI Responses API with `code_interpreter`  
-**Static analysis:** Pre-built context docs in `assets/data/copilot_analysis/`
-
----
-
-## 8. Supporting Packages
-
-### `llm/llm_client.py`
-
-Two clients behind `get_llm_client(prefer)`:
-
-| Client | Use case | API |
+| Source | Content | Access |
 |---|---|---|
-| `OpenRouterClient` | FurnaceMind agent | OpenRouter (OpenAI-compatible) |
-| `OpenAIClient` | AI Copilot, Recommendations review | OpenAI Responses API |
+| InfluxDB `bf2_evonith_raw` (AWS eu-central-1) | Online telemetry: `process_params`, `temperature_profile` (110 wall sensors), `heatload_delta_t`, `delta_t`, `cooling_water`, `miscellaneous` | `furnace_data.influx`, field map `src/config/setting_ds_dv.yml → data_mapping` |
+| Neon PostgreSQL `offline_feed` | Charge, DPR, hot metal and slag analysis, raw-material chemistry and strength, the historical ML dataset | `furnace_data.offline` (`fetch_offline_data`, `fetch_offline_report`; whitelist `offline_tables.yml`) |
+| Neon `plant_master`, `ops_config`, `identity` | Materials, hoppers, units; burden and hopper history (SCD-2); users and roles | `furnace_data.relational` |
+| Neon `twin` | Jobs, snapshots, optimiser runs, decisions, shift records and reports, alarms, fact versions, audit log, operator inputs, FurnaceMind conversations | `src/data/twin/` (`TwinStore`), `alembic/twin/` |
+| Hourly ML dataset | Merged online + offline hourly rows (IST) | Published by `furnace-data-service`; local rotating cache `src/data/ml/static_dataset_manager.py` |
+| Qdrant | FurnaceMind shift summaries (384-dim local embeddings), knowledge documents and skills (1024-dim Voyage) | `agents/memory/`, `agents/embeddings/` |
+| Redis | Job queue, event stream `twin:events`, worker heartbeat, live status copies, session revocations | `BF_REDIS_URL` |
+| Open-Meteo | Daily relative humidity at Wardha → blast moisture | `utils/coke_energy/weather.py`; shipped record in `assets/coke_energy/` |
+| SQLite | Feedback tickets (`src/storage/feedback/tickets.db`, git-ignored); twin-store outbox | `TICKETS_DB_URL`, `BF_TWIN_OUTBOX` |
 
-`OpenRouterClient.chat_completions()` sends `HTTP-Referer` and `X-Title` headers for OpenRouter tracking.
+## 7. Configuration
 
-### `embeddings/`
+All in `src/config/`:
 
-| Client | Model | Dim | Use |
-|---|---|---|---|
-| `SentenceEmbedding` | `all-MiniLM-L6-v2` (local) | 384 | Shift summary search |
-| `CloudEmbeddingClient` | Voyage `voyage-multimodal-3.5` | 1024 | Knowledge doc and image search |
-
-### `multimodal/`
-
-`process_file(file, knowledge_store, embedding_client)` — normalizes uploads into `DocumentPart` records, embeds text/table/image/page parts with `CloudEmbeddingClient`, upserts deterministic Qdrant points, and records document metadata in PostgreSQL when a user-scoped repository is available.
-
-Supported formats: PDF (text + rendered page images), DOCX, PPTX (text + embedded images), XLS/XLSX, CSV, TXT/Markdown, and image files.
-
-### `plotters/`
-
-Contour plotters extend `base_contour.py` which loads `Furnace` geometry from `geometries/furnace_gen.py`. The material balance plotter is standalone.
-
-| Plotter | Chart |
+| File | Purpose |
 |---|---|
-| `CircumferentialPlotter` | Polar heatmap of ring sensors |
-| `LongitudinalTemperaturePlotter` | Contour plot (elevation × time) |
-| `HeatloadContourPlotter` | Stave heat load grid |
-| `material_balance_plots` | Sankey, per-element bars, closure table styler, furnace diagram |
+| `setting_ds_dv.yml` | InfluxDB measurement and field mappings, furnace geometry, sensor layout, dataset URL and cleaning |
+| `setting_vsense.yml` | V-Sense models, control and input parameters, regularisation |
+| `setting_bmo.yml`, `bmo_operator_inputs.yml`, `bmo_ore_mapping.yml` | Blend Mix Optimiser: models, limits, prices, ore mapping; operator inputs are versioned in `twin.operator_inputs` |
+| `coke_energy.yml`, `energy_balance.yml` | Coke Energy Model, twin settings (freshness, alarms, drift, transit), blast moisture source |
+| `burden_optimiser.yml`, `facts_register.json` | Burden & Fuel Optimiser limits and prices; the fact register (every coefficient outside the balance, plausibility bands) |
+| `furnace_status.yml`, `shift_report.yml`, `live_inputs.yml` | Furnace status display rules, report KPI thresholds, live-input groups |
+| `material_balance.yml`, `materials.yml`, `materials_map.yml` | Material balance constants and DPR mapping; hoppers and materials |
+| `furnacemind.yml`, `anomaly.yml`, `logger_setting.yml` | FurnaceMind, channeling propensity, logging |
+| `page_registry.py` | The Streamlit pages, their titles, sections and retirement state |
 
-### `memory/structured_store.py`
+## 8. Environment variables
 
-Atomic JSON writes (write to `.tmp`, then rename) for shift/daily/weekly/biweekly summaries. Provides idempotent save, range queries, and a unified `get_report(level, window_id)` API used by the Reports UI.
+Read from the environment or `.env` at the repo root (`scripts/dev.py` passes it to every process).
 
-### `domain/auth_service.py`
+| Group | Variables |
+|---|---|
+| Databases | `DATABASE_URL` (Neon; `NEON_DATABASE_URL` / `NEON_STR` fallbacks), `BF_TWIN_DB_URL` (default `DATABASE_URL`; `off` disables the twin store), `BF_TWIN_OUTBOX`, `TICKETS_DB_URL` |
+| InfluxDB | `INFLUX_ONLINE_TOKEN`, `INFLUX_OFFLINE_TOKEN` (sidecar) |
+| Redis and worker | `BF_REDIS_URL`, `BF_WORKER_POOL`, `BF_WORKER_MAX_JOBS`, `BF_WORKER_JOB_TIMEOUT`, `BF_WORKER_SKIP_SCHEDULES`, `BF_WORKER_CATCH_UP`, `BF_WORKER_LIVE_STATUS`, `BF_STRATA_SOLVERS` |
+| twin-api | `BF_API_JWT_SECRET` (≥ 32 characters, required in prod), `BF_API_COOKIE_SECURE`, `BF_API_COOKIE_NAME`, `BF_API_TRUSTED_PROXIES`, `BF_API_SESSION_HOURS`, `BF_API_LOGIN_MAX_FAILURES`, `BF_API_LOGIN_WINDOW_S`, `BF_API_STREAM_HEARTBEAT_S`, `BF_API_ENVIRONMENT`, `BF_API_STATIC_DIR`, `BF_API_FM_WARM_UP`, `BF_API_IDENTITY_DB_URL` |
+| LLM | `LLM_PROVIDER`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (+ `_LOW_`/`_MEDIUM_`/`_HIGH_MODEL` and reasoning efforts), `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_API_MODE`, `LLM_MAX_TOKENS`, `MEMORY_*`, `SEMANTIC_MEMORY_*` |
+| Embeddings | `LOCAL_EMBEDDING_{PROVIDER,MODEL,DEVICE,DIM}`, `CLOUD_EMBEDDING_{PROVIDER,MODEL,API_KEY,DIM}` (`VOYAGE_API_KEY` fallback) |
+| Qdrant | `QDRANT_ENDPOINT` + `QDRANT_API_KEY` (cloud) or `QDRANT_URL` (local), `SHIFT_QDRANT_COLLECTION`, `KNOWLEDGE_QDRANT_COLLECTION`, `SKILL_QDRANT_COLLECTION`, `SEMANTIC_MEMORY_QDRANT_COLLECTION`, `FEEDBACK_QDRANT_COLLECTION` |
+| Models | `COKE_ENERGY_WEATHER_LIVE` (`0`: no Open-Meteo request), `COKE_ENERGY_TODAY` (fix the plan day), `BF_LIVE_PCI` (`0`: no live PCI default), `BF_RECENT_CONTROLS` (`0`: no InfluxDB read of the optimiser's recent controls) |
+| Caddy (production) | `BF_SITE`, `BF_TLS`, `BF_HSTS`, `BF_SPA_ROOT`, `BF_API_UPSTREAM`, `BF_LEGACY_UPSTREAM`, `BF_HTTP_PORT`, `BF_HTTPS_PORT` |
+| Tests | `BURDEN_ENGINE_FAST`, `BF_TEST_REQUIRE_SERVICES`, `BF_TEST_DATABASE_URL` |
 
-Cookie-based session management via `streamlit-cookies-manager` (prefix `bf_dashboard_`). Three roles: `admin`, `supervisor`, `user`. Checked via `utils/session.py`: `is_logged_in()`, `is_admin()`, `is_supervisor()`.
+Defaults and the file that reads each variable: `CLAUDE.md` section 12 and the tail of that file.
 
----
-
-## 9. Configuration
-
-### `config/setting_ds_dv.yml`
-
-Master data mapping config:
-- `influx_online` / `influx_offline` — connection details
-- `data_mapping` — `{measurement: {human_label: influx_field}}` — used everywhere for label↔field translation
-- `furnace_geometry` — sensor elevations, counts, zone boundaries
-- `DATA` — path to the historical ML dataset CSV (`src/assets/data/V13_df_filtered.csv`)
-
-### `config/setting_vsense.yml`
-
-V-OptimAIse configuration:
-- `Optimisation.models` — 3 model entries with `{file, scaler, target, direction}`
-- `Optimisation.control_parameters` — 7 control params with display names
-- `Optimisation.input_parameters` — 9 groups of read-only features
-- `LAMBDA_REG`, `OPTIM_STEPS`, `TIMESTEPS`
-
-### `config/material_balance.yml`
-
-Material Balance Visualiser configuration:
-- `elements` — 12 tracked elements (Fe, C, Si, Ca, Mg, Al, Mn, S, P, O, N, H)
-- `constants` — gas-phase constants (air density, O₂/N₂ fractions, molar volume)
-- `coke_ash_assumption_pct` / `pci_ash_assumption_pct` — constant oxide split for coke and PCI ash (used when shift-level ash chemistry is unavailable)
-- `dpr_field_mapping` — user-configured mapping from canonical mass fields to raw DPR column names (persisted via the in-page expander)
-- `future_streams` — placeholder fields for dust catcher, sludge, granulation loss (all null in v1)
-- `closure_thresholds` — `good: [95, 105]`, `warning: [85, 115]` for traffic-light row colours
-
-### `storage/furnacemind/skill_params.yml`
-
-SkillEngine calibration — recalibrate after a new regression run without touching Python:
-- `tier1` — `{col: {best_mid, abs_coeff, lag_hours, unit, adverse: {type, threshold}}}`
-- `tier2` — `{col: {band_lo, band_hi, adverse_threshold}}`
-- `tier3_guardrail_cols`
-- `unit_cost_col`, `benchmark_percentile`
-
----
-
-## 10. Environment Variables
+## 9. Tests and checks
 
 ```bash
-# LLM
-LLM_PROVIDER=openrouter          # or openai
-OPENAI_API_KEY=sk-...
-OPENAI_MODEL=gpt-4o-mini
-OPENAI_API_MODE=responses        # or chat
-OPENROUTER_API_KEY=sk-or-...
-
-# Embeddings
-LOCAL_EMBEDDING_MODEL=all-MiniLM-L6-v2
-CLOUD_EMBEDDING_PROVIDER=voyage
-CLOUD_EMBEDDING_MODEL=voyage-multimodal-3.5
-CLOUD_EMBEDDING_API_KEY=<voyage-api-key>   # or VOYAGE_API_KEY
-CLOUD_EMBEDDING_DIM=1024
-
-# Qdrant
-QDRANT_ENDPOINT=https://...      # or QDRANT_URL
-QDRANT_API_KEY=...
-SHIFT_QDRANT_COLLECTION=furnace_shift_summaries
-KNOWLEDGE_QDRANT_COLLECTION=furnacemind_knowledge
-
-# PostgreSQL
-DATABASE_URL=postgresql+psycopg2://user:pass@host/db
-
-# Tickets (optional — SQLite default if unset)
-TICKETS_DB_URL=sqlite:///src/storage/feedback/tickets.db
-
-# InfluxDB
-INFLUX_ONLINE_TOKEN=...
-INFLUX_OFFLINE_TOKEN=...
+pytest tests/                              # full suite
+BURDEN_ENGINE_FAST=1 pytest tests/         # skips the 10–50 s production cases of the burden engine (make test-py)
+pytest tests/test_burden_engine*.py        # one area
+cd furnace-data-service && uv run pytest test/
+pnpm --dir frontend test                   # Vitest
+make audit-ui                              # axe-core, overflow, keyboard checks on the built SPA (Playwright)
 ```
 
----
+- `tests/conftest.py` puts `src/` and `furnace_data/` on the path, turns off the Open-Meteo request and the twin
+  store, fixes the plan day (`COKE_ENERGY_TODAY=2026-10-15`), leaves every plant-data job unscheduled and sets
+  placeholder `QDRANT_URL` and `OPENROUTER_API_KEY` values (no test calls Qdrant or an LLM).
+- Tests that need PostgreSQL, Redis or Caddy carry `requires_service` (`needs_postgres`, `needs_redis`): skipped
+  without the service, failed with `BF_TEST_REQUIRE_SERVICES=1` (CI).
+- Never write stubs into `sys.modules` while a file is collected; use `tests.module_stubs.import_with_stubs`.
+- Parity fixtures: `make fixtures` (charts, legacy pages), `make client` (OpenAPI client); tests fail on drift.
+- Golden page-9 runs: `tests/test_bmo_golden.py` (5 plant days, about 4 min); rebuild with
+  `python -m tests.bmo_golden --write`.
 
-## 11. Setup and Running
+**CI** (`.github/workflows/`): `ci.yml` (static, python-tests with PostgreSQL + Redis + Caddy, frontend),
+`nightly.yml` (full suite), `release.yml` (artifacts of a tag). All three run on `workflow_dispatch` only
+(`gh workflow run ci.yml --ref <branch>`); nothing runs on push, pull request or schedule.
 
-### Prerequisites
+## 10. Deployment
 
-- Python 3.11+
-- `uv` package manager
-- Access to InfluxDB, Qdrant, PostgreSQL instances
-- `.env` file at repo root with variables from §10
+Production is one NVIDIA Jetson (JetPack 6, Ubuntu 22.04, aarch64) behind Caddy. Everything is in `deploy/jetson/`:
 
-### Install and Run
+| Step | Command |
+|---|---|
+| Base system (root, idempotent) | `provision.sh` then `verify_base.sh` |
+| Python on the device | `install_python.sh` (uv 0.7.13, CPython 3.12) |
+| Services | systemd units `bf-redis`, `bf-furnace-data` (:8000), `bf-twin-api` (:8100), `bf-twin-worker`, `bf-streamlit` (:8501), `bf-caddy` (:443), `bf-healthcheck.timer`, grouped by `bf-webapp.target` |
+| Release | `sudo deploy/jetson/release.sh <tag>` (CI release artifacts, `uv sync --frozen`, migrations, switch, smoke test, automatic rollback); `rollback.sh [<tag>]` |
+| Benchmark | `benchmark.sh --open-issue` → `docs/jetson_benchmark.md` |
 
-```bash
-# Install dependencies
-uv sync
+Every Python dependency needs a linux-aarch64 wheel (`make lock-check`, `docs/jetson_wheel_audit.md`). Settings for
+the units come from `/etc/bf-webapp/env`. See `deploy/jetson/README.md` and `docs/deployment_handover.md`.
 
-# Run the app (always use this — imports torch first for Windows DLL fix)
-python run_streamlit.py
+## 11. Documentation
 
-# Run tests
-pytest tests/
+| Document | Content |
+|---|---|
+| `CLAUDE.md` | The system reference: furnace basics, data schema, every page and model, API, worker, conventions |
+| `docs/burden_fuel_optimiser.md` | Burden & Fuel Optimiser guide: modes, engine, STRATA-ω, fact register, validation |
+| `docs/burnt_vs_charged_coke.md` | Burnt vs charged coke per averaging window (CCC, Bland–Altman) |
+| `docs/coke_energy_model_plan.md` | Plan and status of the Coke Energy Model (page 10) |
+| `docs/energy_balance_calculation_procedure.md`, `docs/energy_balance_findings_and_open_decisions.md` | Energy-balance procedure and the decision record behind it |
+| `docs/bmo_fuel_slag_si_findings.md`, `docs/bmo_si_live_forecast.md`, `docs/bmo_charged_coke_phase1_acceptance.md` | Blend Mix Optimiser studies: fuel model, slag, Si forecast, charged-coke forecast acceptance |
+| `docs/coke_rate_model_outcomes.md`, `docs/coke_rate_model_v5_review.md` | Coke-rate model backtests and the V5 review |
+| `docs/operator_action_ledger.md`, `docs/plant_data_request.md`, `docs/slag_replay_vs_lab.md` | Operator-action study, plant data request, slag replay against the laboratory |
+| `docs/retirement.md` | Retirement of the Streamlit pages: replacement, parity tests, gates, sign-off |
+| `docs/deployment_handover.md`, `docs/jetson_benchmark.md`, `docs/jetson_wheel_audit.md` | Deployment handover, device benchmark, wheel audit |
+| `frontend/DESIGN.md` | SPA design system: tokens, components, charts, rules |
+| `deploy/jetson/README.md` | Device setup, units, Caddy, release flow |
+| `furnace-data-service/CODEBASE.md` | The dataset sidecar: layout, routes, lag-aware cache |
+| `src/assets/burden_engine/assumptions.md`, `optimiser_notes.md` | Assumptions shown on page 11 / `/optimiser`; notes sent with the optimiser commentary |
 
-# Add a new dependency
-uv add <package>
-```
+## 12. Domain notes
 
-**Do not invoke `streamlit run` directly.** `run_streamlit.py` pre-imports `torch` before Streamlit starts to prevent Windows DLL load-order errors.
-
-All pages execute with `src/` as the Python working directory. Use:
-```python
-from agents.furnacemind.agent import run_agent_loop   # correct
-from src.agents.furnacemind.agent import run_agent_loop  # wrong
-```
-
----
-
-## 12. ML Dataset API Sidecar
-
-A FastAPI service intended to run on a Raspberry Pi (or any local server). See `ml-dataset-api/CODEBASE.md` for full details.
-
-**Port:** 8080
-
-**Endpoint groups:**
-
-| Group | Endpoints | Description |
-|---|---|---|
-| `/data/online` | `POST /data/online/fetch` | Synchronous InfluxDB live telemetry fetch |
-| `/data/offline` | `POST /data/offline/fetch` | Synchronous offline report fetch |
-| `/dataset` | `POST /dataset/trigger`, `GET /dataset/status/{id}`, `GET /dataset/download` | Async ML dataset pipeline with background task tracking |
-
-**Caching strategy:** `StaticDatasetManager` maintains a versioned CSV with lag-aware end timestamps. New fetches only pull the uncached tail; the static head is reused. Maximum 3 CSVs kept; auto-rotation on rebuild.
-
-**Run:**
-```bash
-cd ml-dataset-api
-uv sync
-python run.py
-```
-
----
-
-## 13. Testing
-
-```bash
-# Run all tests
-pytest tests/
-
-# Run with coverage
-pytest tests/ --cov=src --cov-report=term-missing
-
-# ML Dataset API tests (no real InfluxDB required)
-cd ml-dataset-api
-uv run --group dev pytest test/ --cov=app --cov-fail-under=80
-```
-
-**Key test files:**
-- `tests/test_tickets_service.py` — Ticket CRUD, status transitions, audit events (uses in-memory SQLite)
-- `tests/test_page_registry.py` — Page registry consistency checks
-- `tests/test_database_facade_sqlalchemy.py` — PostgreSQL database facade
-
----
-
-## 14. Key Domain Concepts
-
-### Blast Furnace Basics
-
-BF2 converts iron ore + coke + sinter/pellets into hot metal (liquid iron). Hot blast (preheated air + O₂ + steam) is injected at the bottom through tuyeres. PCI (Pulverised Coal Injection) partially replaces coke.
-
-**Coke-to-PCI substitution ratio: 0.53** — 1 kg PCI replaces 0.53 kg coke.
-
-**Unit Cost formula:** `0.25 × (Coke Rate + 0.53 × PCI Rate)` [Lakhs/tHM]
-
-### Furnace Zones (bottom to top)
-
-| Zone | Elevation (m) | Description |
-|---|---|---|
-| Hearth | 0–5.5 | Molten iron + slag; tapped via taphole |
-| Tuyere | 5.5–10.5 | Hot blast injection; PCI injected; raceway combustion |
-| Bosh | 10.5–12.9 | Widest zone; burden softening and melting begins |
-| Belly | 12.9–15.0 | Transition zone |
-| Stack | 15.0–20.0 | Solid burden descends; CO reduction of ore |
-
-### Key KPIs
-
-| KPI | InfluxDB field | Good direction |
-|---|---|---|
-| Fuel Rate | `fuel_rate` | Lower |
-| ETA CO | `body_etaco` | Higher (gas utilisation) |
-| Production Rate | `production_per_hour` | Higher |
-| Coke Rate | `coke_rate` | Lower |
-| PCI Rate | `coal_rate_actual_value` | Within RAFT constraints |
-| RAFT | `body_raft` | ~2100–2200°C |
-| Permeability | `body_perm` | Higher (less resistance) |
-| Total ΔP | `body_dp_total` | Lower |
-
-### Shifts
-
-Fixed 8-hour windows in IST:
-- **Shift A:** 06:00–14:00
-- **Shift B:** 14:00–22:00
-- **Shift C:** 22:00–06:00
-
-### Three Naming Systems for the Same Parameters
-
-The codebase bridges three naming conventions:
-
-| Parameter | InfluxDB field | ML dataset column | MCartech tag |
-|---|---|---|---|
-| Fuel Rate | `fuel_rate` | `Act. Fuel RateKg/Thm.` | `BF2 Fuel rate (Kg/THM)` |
-| ETA CO | `body_etaco` | `FurnaceTopGasAnalysisCO2ETACO` | `BF2_BODY_ETACO` |
-| Production | `production_per_hour` | `ProductionTonnesPerHr` | `BF2 Production per hr` |
-
-The `data_mapping` section in `config/setting_ds_dv.yml` is the authoritative translation table used throughout the app.
+- **Shifts:** fixed 8-hour windows in IST — A 06:00–14:00, B 14:00–22:00, C 22:00–06:00. Every shift analysis,
+  report and twin window uses them.
+- **KPIs:** fuel rate (`fuel_rate`, kg/tHM, lower is better), coke rate (`coke_rate`), PCI rate
+  (`coal_rate_actual_value`), ηCO (`body_etaco`, higher is better), production (`production_per_hour`), RAFT
+  (`body_raft`), permeability (`body_perm`), total ΔP (`body_dp_total`).
+- **Zones** (elevation from the bottom): hearth 0–5.5 m, tuyere 5.5–10.5 m, bosh 10.5–12.9 m, belly 12.9–15.0 m,
+  stack 15.0–20.0 m. The furnace profile and the 110 wall sensors are in `setting_ds_dv.yml`.
+- **Coke-to-PCI substitution:** 0.53 kg coke per kg PCI; **unit cost** = 0.25 × (coke rate + 0.53 × PCI rate)
+  Lakhs/tHM (V-Sense).
+- **Naming:** the same parameter has an InfluxDB field, an ML-dataset column and a plant tag
+  (`fuel_rate` / `Act. Fuel RateKg/Thm.` / `BF2 Fuel rate (Kg/THM)`); `setting_ds_dv.yml → data_mapping` is the
+  translation table.

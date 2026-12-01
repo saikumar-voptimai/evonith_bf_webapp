@@ -1,0 +1,131 @@
+# Burden & Fuel Optimiser page (custom_pages/11_Burden_Fuel_Optimiser.py) - epic #260.
+#
+# The engine (src/utils/burden_engine) takes its physics from the two-zone (Rist) model in src/utils/coke_energy and its
+# rules of thumb, plausibility bands and default limits from src/config/facts_register.json. This file only sets where
+# the page's inputs come from and the defaults the operator starts from.
+
+burden_optimiser:
+  yard:
+    # Raw-material chemistry: use the latest valid lab sample, never a window average.
+    chemistry_mode: latest
+    # Provider lookup setting only; latest mode selects one lab row and does not average this window.
+    chemistry_window_days: 30
+    # Stock caps each material's t/day: stock / horizon. 1 day = the Blend Mix Optimiser's rule (t/day <= stock).
+    stock_horizon_days: 1.0
+    # Materials whose chemistry fell back to bmo_ore_mapping.yml defaults are left out unless the operator adds them.
+    exclude_fallback_chemistry: true
+    # Burden-resistance rule tags (fact register FLOW-03, FLOW-04).
+    k_rules:
+      gomti_clo: gomti
+      lloyds_oversize_clo: oversize
+
+  prices:
+    # Price basis (DATA-14). Ferrous and flux: plant prices of 23 Oct 2026 (NMDC ROM 10,323, Lloyds CLO 8,877, NMDC
+    # Donimalai 6,141, Geomin 4,204, sinter 8,784, Lloyds pellet 10,515; limestone 2,369, dolomite 1,196, quartzite
+    # 1,792 Rs/t); materials without a given price keep the operator's saved value. Fuels: BF-2 October-26 cost sheet,
+    # FTD Costing 22 Oct 2026. The same prices are the defaults in bmo_operator_inputs.yml (live yard); the reference
+    # yard (offline) takes them from here.
+    source: "Plant prices 23 Oct 2026; fuels: BF-2 cost sheet FTD Costing 22 Oct 2026"
+    materials:
+      sinter_sp_02: 8784
+      geomin_clo: 4204
+      lloyds_clo: 8877
+      nmdc_donimalai: 6141
+      gomti_clo: 5349
+      jrs_ventures: 6831
+      jayaswal_neco: 6650
+      titani_ferrous_clo: 4939
+      acore_ind_pvt_ltd: 8473
+      nmdc_rom: 10323
+      lloyds_oversize_clo: 6162
+      bacheli_fines_over_size: 10000
+      lloyds_pellet: 10515
+      sarda_pellet: 9650
+    fluxes:
+      quartz: 1792
+      limestone: 2369
+      dolomite: 1196
+    fuel:
+      coke_price: 31960
+      nut_price: 26292
+      pci_price: 21168
+    # Granulated slag sale price, Rs/t (ASM-20; plant, 23 Oct 2026). The optimiser's objective is ore + flux + coke -
+    # slag credit. The operator's saved value (fuel_ash_editor -> slag) takes precedence.
+    slag_price_rs_per_t: 457.85
+
+  charging:
+    # Operator figure (Oct 2026): 26.46 t non-coke per charge, at most 6.5 charges/h (FLOW-12). The Blend Mix
+    # Optimiser's saved UAT value is 6.35/h; the page shows both and uses the one the operator picks.
+    charge_t: 26.46
+    charges_per_h: 6.5
+
+  thermal:
+    # Client basis (ASM-08). PCI and nut coke are fixed inputs; HMT and Si are band-checked (BAND-02/03).
+    # hm_Si is the thermal Si of the coke balance only. The slag balance holds the Blend Mix Optimiser's Si / S / C
+    # (setting_bmo.yml -> slag_balance, operator-editable on page 9), with its dust rows and minor-oxide rules, so
+    # both pages report one slag for one blend (user decision 11 Nov 2026).
+    # nut_kg_thm is the plant's nut-coke rate, dry (its burden sheet: 70 dry, about 74-76 as charged); the engine
+    # charges it at the nut-coke moisture of the calibration. pci_kg_thm is the plant's coal rate, dry as well; the
+    # engine injects it with the coal moisture of the calibration.
+    HMT: 1470.0
+    hm_Si: 0.38
+    pci_kg_thm: 190.0
+    nut_kg_thm: 70.0
+
+  production:
+    default_target_t_day: 2270.0
+    frontier_lo_t_h: 84.0
+    frontier_step_t_h: 1.0
+    o2_levels: 9               # oxygen grid from today's enrichment up to the enrichment limit
+
+  model_check:
+    # The model against the furnace, shown before the optimisation: burnt coke per shift against the energy-balance
+    # (the optimiser's model) and oxygen-balance predictions from the Coke Energy pipeline. "On track" when, over the
+    # stable shifts of the period, the energy model's bias is within ok_bias_kgthm and its SD within ok_sd_kgthm
+    # (~1.5 x the validated shift SD of 7.7 kg/tHM, register DATA-06).
+    default_days: 14
+    ok_bias_kgthm: 8.0
+    ok_sd_kgthm: 12.0
+    min_shifts: 6
+    stale_after_days: 2    # warn when the latest scored shift is older than this
+    # Burden descent time, stockline to tuyeres: the lag at which the thermal state answers a fuel change, 6-7 h
+    # (docs/bmo_fuel_slag_si_findings.md). Used in the burnt-against-charged-coke tab's text only.
+    descent_time_h: 6.5
+
+  recent_controls:
+    # The controls a plan holds (user decision 1 Dec 2026: recent values, every mode): the median of the 10-min means
+    # of the last 1 h; when that hour is not usable, of the last 3 h; then of the last 8 h; then the 14-day median of
+    # the stable shifts (the calibration's regime). The 1-h and 3-h levels need the furnace running in every 10-min
+    # bin, every value inside its band, the span steady (max - min of the 10-min means within `steady`) and
+    # `min_coverage` of the bins present; the 8-h level takes the running bins inside the band when they cover
+    # `min_coverage_8h` of the window. Hot-blast pressure is reported, not held: the plan computes the pressure its
+    # blast needs and keeps it within the hot-blast pressure and pressure-drop limits.
+    levels_h: [1, 3, 8]
+    bin_minutes: 10
+    min_coverage: 0.8
+    min_coverage_8h: 0.5
+    max_age_minutes: 30          # newest 10-min bin older than this: the InfluxDB levels are skipped
+    running_min_nm3h: 60000      # hot blast at or above this in a bin = the furnace running at production
+    tags:                        # key: [process_params field, band low, band high, steady (max - min), scale]
+                                 # band and steady in the control's unit = tag x scale (default 1)
+      hbt: [hot_blast_temp, 1000, 1300, 15]
+      hot_blast: [hot_blast_vol_nm3h, 60000, 140000, 5000]
+      o2_flow: [oxygen_flow, 0, 9000, 500]
+      pb: [hot_blast_press, 1.5, 3.5, 0.10]
+      pt: [top_press_avg, 0.8, 2.0, 0.08]
+      steam: [steam_injection, 0, 20, 0.5, 0.001]   # tag in kg/h, held in t/h
+      pci: [coal_rate_actual_value, 80, 320, 30]
+
+  calibration:
+    # Two-zone calibration (shaft efficiency, lower/upper-zone losses, r_H): medians over the stable shifts of the
+    # previous N days from the Coke Energy pipeline; the shipped Jul-Oct 2026 calibration when there are too few.
+    window_days: 14
+    min_shifts: 10
+    fallback_path: src/assets/burden_engine/cal_2z_jul_oct_2026.json
+    # Operating regime (today's controls): medians of the 10-min data over the previous N days.
+    regime_window_days: 14
+
+  # Blast moisture (DATA-04: not measured; no steam added): the plan default is the Open-Meteo daily relative humidity
+  # at Wardha for today, mapped to 7-21 g/Nm3 and fetched live (DATA-11, utils.coke_energy.weather.plan_blast_moisture;
+  # coke_energy.yml -> blast_moisture.open_meteo). The calibration uses its window's Open-Meteo mean. The operator can
+  # override the plan value on the page.

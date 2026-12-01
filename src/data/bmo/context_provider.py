@@ -18,14 +18,15 @@ import pandas as pd
 import yaml
 
 from domain.optimization_runtime import DatasetContextService, build_runtime_config
+from data.bmo.dust_inputs import DPR_HM_COLUMN, DUST_STREAMS, dpr_dust_rates
 from utils.bmo.types import FluxInput, OreChemistry, OreInput
 from furnace_data.dataset.service import DatasetService as OnlineDatasetService
 
 from furnace_data.offline import (
+    OFFLINE_TABLES as _OFFLINE_TABLES,
     fetch_offline_data as _fetch_offline_data,
     fetch_offline_report as _fetch_offline_report,
 )
-
 
 HM_FE_COLUMN = "chem_pct_fe"
 HM_PI_CHEM_COLUMNS = ("chem_pct_c", "chem_pct_si", "chem_pct_s")
@@ -148,6 +149,7 @@ class EvonithBmoContextProvider:
         self._last_fuel_analysis_diagnostics: dict[str, Any] = {}
         self._last_hm_slag_diagnostics: dict[str, Any] = {}
         self._last_dpr_diagnostics: dict[str, Any] = {}
+        self._last_dust_diagnostics: dict[str, Any] = {}
         self._last_history_diagnostics: dict[str, Any] = {}
         self._last_process_diagnostics: dict[str, Any] = {}
         self._last_flux_diagnostics: dict[str, Any] = {}
@@ -233,6 +235,18 @@ class EvonithBmoContextProvider:
         return numeric.loc[valid].iloc[-1].dropna()
 
     @staticmethod
+    def _loi_from_snapshot(snapshot: pd.Series, fallback: dict[str, Any]) -> float:
+        """LOI from the same lab row as the rest of the chemistry. Read outside
+        ``chemistry_field_map`` so a missing LOI never changes which row is used."""
+        val = snapshot.get("loi", None) if snapshot is not None else None
+        if val is None or pd.isna(val):
+            val = fallback.get("loi_pct", 0.0)
+        try:
+            return max(0.0, float(val))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
     def _average_non_null(row_group: pd.DataFrame) -> pd.Series:
         numeric = row_group.drop(
             columns=["time", "material_code", "source_table"], errors="ignore"
@@ -253,6 +267,17 @@ class EvonithBmoContextProvider:
     @staticmethod
     def _material_charge_column(material_code: str) -> str:
         return f"{material_code}_mt"
+
+    @staticmethod
+    def _charge_table_columns(columns: list[str]) -> list[str]:
+        """Only the charge_data columns the table has. A material without a
+        charge column (e.g. ore_13, Titani, in the plant master but not on the
+        charge sheet) must not fail the whole query; callers treat a missing
+        column as "not charged"."""
+        allowed = _OFFLINE_TABLES.get("offline_feed.charge_data")
+        if not allowed:
+            return list(columns)
+        return [column for column in columns if column in allowed]
 
     @staticmethod
     def _material_code_from_quantity_column(column_name: str) -> str:
@@ -300,8 +325,7 @@ class EvonithBmoContextProvider:
         groups = config.get("charge_columns", {}) or {}
         wanted = ("coke", "nut_coke", "sinter", "ore", "pellet", "flux")
         return {
-            group: [str(column) for column in groups.get(group, [])]
-            for group in wanted
+            group: [str(column) for column in groups.get(group, [])] for group in wanted
         }
 
     def _recent_context_window(
@@ -352,7 +376,9 @@ class EvonithBmoContextProvider:
             frames.append(frame)
 
         if issues:
-            warnings.extend([f"Online model context issue: {issue}" for issue in issues])
+            warnings.extend(
+                [f"Online model context issue: {issue}" for issue in issues]
+            )
 
         if not frames:
             self._last_online_context_diagnostics = {
@@ -383,12 +409,16 @@ class EvonithBmoContextProvider:
             "source": "online_influx",
             "enabled": True,
             "max_lag_hours": int(max_lag_hours),
-            "start_time": self._iso(online_df.index.min())
-            if not online_df.empty
-            else self._iso(start_local),
-            "end_time": self._iso(online_df.index.max())
-            if not online_df.empty
-            else self._iso(end_local),
+            "start_time": (
+                self._iso(online_df.index.min())
+                if not online_df.empty
+                else self._iso(start_local)
+            ),
+            "end_time": (
+                self._iso(online_df.index.max())
+                if not online_df.empty
+                else self._iso(end_local)
+            ),
             "rows": int(len(online_df)),
             "columns": int(len(online_df.columns)),
             "column_names": list(map(str, online_df.columns)),
@@ -414,11 +444,7 @@ class EvonithBmoContextProvider:
         fetch_end_utc = end_utc + pd.Timedelta(hours=1)
         columns_by_group = self._charge_columns_by_group()
         all_columns = sorted(
-            {
-                column
-                for columns in columns_by_group.values()
-                for column in columns
-            }
+            {column for columns in columns_by_group.values() for column in columns}
         )
         if not all_columns:
             self._last_charge_context_diagnostics = {
@@ -452,7 +478,9 @@ class EvonithBmoContextProvider:
             return pd.DataFrame(), warnings
 
         charge_df = self._frame_with_time_column(df)
-        present_columns = [column for column in all_columns if column in charge_df.columns]
+        present_columns = [
+            column for column in all_columns if column in charge_df.columns
+        ]
         if charge_df.empty or not present_columns:
             self._last_charge_context_diagnostics = {
                 "source": "offline_feed.charge_data",
@@ -486,7 +514,9 @@ class EvonithBmoContextProvider:
         out = hourly.rename(columns=rename_dict)
 
         def group_sum(group: str) -> pd.Series | None:
-            cols = [col for col in columns_by_group.get(group, []) if col in hourly.columns]
+            cols = [
+                col for col in columns_by_group.get(group, []) if col in hourly.columns
+            ]
             if not cols:
                 return None
             return hourly[cols].sum(axis=1)
@@ -591,11 +621,7 @@ class EvonithBmoContextProvider:
     def get_charge_mix_snapshot(self) -> dict[str, Any]:
         columns_by_group = self._charge_columns_by_group()
         all_columns = sorted(
-            {
-                column
-                for columns in columns_by_group.values()
-                for column in columns
-            }
+            {column for columns in columns_by_group.values() for column in columns}
         )
         if not all_columns:
             self._last_charge_mix_diagnostics = {"rows": [], "warnings": []}
@@ -656,7 +682,8 @@ class EvonithBmoContextProvider:
                     present = [column for column in columns if column in frame.columns]
                     if present:
                         group_totals[group] = float(
-                            frame[present].apply(pd.to_numeric, errors="coerce")
+                            frame[present]
+                            .apply(pd.to_numeric, errors="coerce")
                             .fillna(0.0)
                             .sum()
                             .sum()
@@ -670,9 +697,9 @@ class EvonithBmoContextProvider:
                             "window": window_name,
                             "group": group,
                             "quantity_mt": total,
-                            "share_pct": (total / total_mt * 100.0)
-                            if total_mt > 0.0
-                            else 0.0,
+                            "share_pct": (
+                                (total / total_mt * 100.0) if total_mt > 0.0 else 0.0
+                            ),
                             "rows": int(len(frame)),
                             "anchor_time": self._iso(latest_utc),
                         }
@@ -687,9 +714,127 @@ class EvonithBmoContextProvider:
         }
         return self._last_charge_mix_diagnostics
 
-    def get_recent_manual_blend_snapshot(
-        self, selected_ores: list[OreInput]
+    def _manual_blend_from_static_dataset(
+        self,
+        selected_ores: list[OreInput],
+        *,
+        lookback_hours: float,
     ) -> dict[str, Any]:
+        """Return median hourly burden shares from the furnace dataset."""
+
+        hours = max(1.0, float(lookback_hours))
+        warnings: list[str] = []
+        try:
+            path = self._dataset_service.resolve_static_path()
+            frame = pd.read_csv(path, index_col=0)
+            frame.index = pd.to_datetime(frame.index, errors="coerce", utc=True)
+            frame = frame[~frame.index.isna()].sort_index()
+        except Exception as exc:
+            frame = pd.DataFrame()
+            warnings.append(f"Could not read the furnace dataset manual blend: {exc}")
+
+        rename_dict = self._dataset_rename_dict()
+        material_codes = [
+            str(ore.metadata.get("material_key", "")).strip() for ore in selected_ores
+        ]
+        sinter_count = sum(code.startswith("sinter") for code in material_codes)
+        pellet_count = sum(code.startswith("pellet") for code in material_codes)
+        columns_by_ore: dict[str, str] = {}
+        missing_names: list[str] = []
+        available = set(map(str, frame.columns))
+        for ore, material_code in zip(selected_ores, material_codes):
+            column = rename_dict.get(f"{material_code}_mt", "")
+            if (
+                column not in available
+                and material_code.startswith("sinter")
+                and sinter_count == 1
+            ):
+                column = "SINTER_CALC_MT"
+            if (
+                column not in available
+                and material_code.startswith("pellet")
+                and pellet_count == 1
+            ):
+                column = "TOTAL_PELLET_CALC_MT"
+            if column in available:
+                columns_by_ore[ore.ore_id] = column
+            else:
+                missing_names.append(ore.display_name)
+
+        rows: list[dict[str, Any]] = []
+        window = pd.DataFrame()
+        if not frame.empty and columns_by_ore:
+            latest = frame.index.max()
+            window = frame[
+                (frame.index > latest - pd.Timedelta(hours=hours))
+                & (frame.index <= latest)
+            ]
+            quantities = pd.DataFrame(index=window.index)
+            for ore in selected_ores:
+                column = columns_by_ore.get(ore.ore_id)
+                quantities[ore.ore_id] = (
+                    pd.to_numeric(window[column], errors="coerce").fillna(0.0)
+                    if column
+                    else 0.0
+                )
+            totals = quantities.sum(axis=1)
+            quantities = quantities.loc[totals > 0.0]
+            totals = totals.loc[quantities.index]
+            window = window.loc[quantities.index]
+            if not quantities.empty:
+                median_shares = quantities.div(totals, axis=0).mul(100.0).median()
+                share_total = float(median_shares.sum())
+                if share_total > 0.0:
+                    median_shares = median_shares.mul(100.0 / share_total)
+                median_quantities = quantities.median()
+                for ore in selected_ores:
+                    rows.append(
+                        {
+                            "ore_id": ore.ore_id,
+                            "ore_name": ore.display_name,
+                            "material_code": str(
+                                ore.metadata.get("material_key", "")
+                            ).strip(),
+                            "charge_column": columns_by_ore.get(ore.ore_id, ""),
+                            "quantity_mt": float(
+                                median_quantities.get(ore.ore_id, 0.0)
+                            ),
+                            "share_pct": float(median_shares.get(ore.ore_id, 0.0)),
+                        }
+                    )
+
+        if missing_names:
+            warnings.append(
+                "Furnace dataset has no separate burden column for: "
+                + ", ".join(missing_names)
+                + "."
+            )
+        if not rows:
+            warnings.append(
+                f"No positive selected-material burden was found in the last {hours:g} hours."
+            )
+        self._last_manual_blend_diagnostics = {
+            "source": "static_furnace_dataset",
+            "aggregation": "median_hourly_share",
+            "lookback_hours": hours,
+            "start_time": self._iso(window.index.min()) if not window.empty else "",
+            "end_time": self._iso(window.index.max()) if not window.empty else "",
+            "rows_used": int(len(window)),
+            "rows": rows,
+            "warnings": warnings,
+        }
+        return self._last_manual_blend_diagnostics
+
+    def get_recent_manual_blend_snapshot(
+        self,
+        selected_ores: list[OreInput],
+        lookback_hours: float | None = None,
+    ) -> dict[str, Any]:
+        if lookback_hours is not None:
+            return self._manual_blend_from_static_dataset(
+                selected_ores, lookback_hours=lookback_hours
+            )
+
         columns_by_ore = {
             ore.ore_id: self._material_charge_column(
                 str(ore.metadata.get("material_key", "")).strip()
@@ -709,7 +854,9 @@ class EvonithBmoContextProvider:
                 table_name="offline_feed.charge_data",
                 time_range=(start_time, end_time),
                 query_type="raw",
-                columns=["date_time", *sorted(set(columns_by_ore.values()))],
+                columns=self._charge_table_columns(
+                    ["date_time", *sorted(set(columns_by_ore.values()))]
+                ),
             )
             charge_df = self._frame_with_time_column(df)
         except Exception as exc:
@@ -770,7 +917,9 @@ class EvonithBmoContextProvider:
                     }
                 )
             if total_mt <= 0:
-                warnings.append("Last completed shift has zero selected-material charge.")
+                warnings.append(
+                    "Last completed shift has zero selected-material charge."
+                )
 
         self._last_manual_blend_diagnostics = {
             "source": "offline_feed.charge_data",
@@ -911,7 +1060,9 @@ class EvonithBmoContextProvider:
             for material_code in material_codes
             if material_code
         }
-        columns = ["date_time", *sorted(set(columns_by_material.values()))]
+        columns = self._charge_table_columns(
+            ["date_time", *sorted(set(columns_by_material.values()))]
+        )
         end_time = datetime.now(timezone.utc)
         time_range = (end_time - timedelta(days=max(1, lookback_days)), end_time)
         warnings: list[str] = []
@@ -926,11 +1077,19 @@ class EvonithBmoContextProvider:
                 columns=columns,
             )
         except Exception as exc:
-            return {}, rows, [f"Charge usage query failed for chemistry latest mode: {exc}"]
+            return (
+                {},
+                rows,
+                [f"Charge usage query failed for chemistry latest mode: {exc}"],
+            )
 
         charge_df = self._frame_with_time_column(df)
         if charge_df.empty:
-            return {}, rows, ["No charge rows returned for chemistry latest usage lookup."]
+            return (
+                {},
+                rows,
+                ["No charge rows returned for chemistry latest usage lookup."],
+            )
 
         for material_code, column in columns_by_material.items():
             if column not in charge_df.columns:
@@ -1047,12 +1206,16 @@ class EvonithBmoContextProvider:
                     "table": table_name,
                     "returned_rows": int(len(chem_df)),
                     "materials_requested": ", ".join(sorted(material_codes)),
-                    "start_time": self._iso(chem_df["time"].min())
-                    if "time" in chem_df.columns and not chem_df.empty
-                    else "",
-                    "end_time": self._iso(chem_df["time"].max())
-                    if "time" in chem_df.columns and not chem_df.empty
-                    else "",
+                    "start_time": (
+                        self._iso(chem_df["time"].min())
+                        if "time" in chem_df.columns and not chem_df.empty
+                        else ""
+                    ),
+                    "end_time": (
+                        self._iso(chem_df["time"].max())
+                        if "time" in chem_df.columns and not chem_df.empty
+                        else ""
+                    ),
                 }
             )
             if chem_df.empty:
@@ -1090,19 +1253,26 @@ class EvonithBmoContextProvider:
                     "source": source,
                     "table": table_name,
                     "rows_used": int(len(source_group)),
-                    "start_time": self._iso(source_group["time"].min())
-                    if "time" in source_group.columns and not source_group.empty
-                    else "",
-                    "end_time": self._iso(source_group["time"].max())
-                    if "time" in source_group.columns and not source_group.empty
-                    else "",
-                    "sample_timestamp": self._iso(source_group["time"].max())
-                    if "time" in source_group.columns and not source_group.empty
-                    else "",
+                    "start_time": (
+                        self._iso(source_group["time"].min())
+                        if "time" in source_group.columns and not source_group.empty
+                        else ""
+                    ),
+                    "end_time": (
+                        self._iso(source_group["time"].max())
+                        if "time" in source_group.columns and not source_group.empty
+                        else ""
+                    ),
+                    "sample_timestamp": (
+                        self._iso(source_group["time"].max())
+                        if "time" in source_group.columns and not source_group.empty
+                        else ""
+                    ),
                     "latest_used_time": self._iso(latest_used_time),
                 }
 
         fallback_count = 0
+        fallback_names: list[str] = []
         material_rows: list[dict[str, Any]] = []
         for ore_cfg in self._ores_cfg:
             ore_id = str(ore_cfg.get("id"))
@@ -1112,6 +1282,7 @@ class EvonithBmoContextProvider:
             snapshot = snapshots.get(material_key, pd.Series(dtype=float))
             if snapshot.empty:
                 fallback_count += 1
+                fallback_names.append(str(ore_cfg.get("display_name", ore_id)))
                 meta = {
                     "source": "fallback",
                     "table": self._chemistry_table_for(material_key),
@@ -1146,6 +1317,7 @@ class EvonithBmoContextProvider:
                 p_pct=float(chem_values.get("p_pct", 0.0)),
                 na2o_pct=float(chem_values.get("na2o_pct", 0.0)),
                 k2o_pct=float(chem_values.get("k2o_pct", 0.0)),
+                loi_pct=self._loi_from_snapshot(snapshot, fallback),
             )
             material_rows.append(
                 {
@@ -1153,16 +1325,14 @@ class EvonithBmoContextProvider:
                     "display_name": str(ore_cfg.get("display_name", ore_id)),
                     "material_code": material_key,
                     **meta,
-                    **{
-                        key: float(value)
-                        for key, value in chem_values.items()
-                    },
+                    **{key: float(value) for key, value in chem_values.items()},
                 }
             )
 
         if fallback_count:
             warnings.append(
-                f"Chemistry unavailable for {fallback_count} material(s); using configured fallback chemistry."
+                f"Chemistry unavailable for {fallback_count} materials "
+                f"({', '.join(fallback_names)}); using configured fallback chemistry."
             )
 
         self._last_chemistry_diagnostics = {
@@ -1171,9 +1341,9 @@ class EvonithBmoContextProvider:
             "start_time": self._iso(time_range[0]),
             "end_time": self._iso(time_range[1]),
             "fallback_count": fallback_count,
-            "latest_usage_lookback_days": latest_usage_lookback_days
-            if mode == "latest"
-            else None,
+            "latest_usage_lookback_days": (
+                latest_usage_lookback_days if mode == "latest" else None
+            ),
             "tables": table_rows,
             "usage_rows": usage_rows,
             "material_rows": material_rows,
@@ -1240,7 +1410,9 @@ class EvonithBmoContextProvider:
             material_codes = pd.Series("", index=fuel_df.index, dtype="string")
 
         for fuel_id, (material_prefix, source_columns) in FUEL_MOISTURE_FIELDS.items():
-            family = fuel_df[material_codes.str.startswith(material_prefix, na=False)].copy()
+            family = fuel_df[
+                material_codes.str.startswith(material_prefix, na=False)
+            ].copy()
             for analysis_field, candidate_columns in (
                 ("moisture_pct", source_columns),
                 ("vm_pct", ("vm",)),
@@ -1250,9 +1422,7 @@ class EvonithBmoContextProvider:
                         column
                         for column in candidate_columns
                         if column in family.columns
-                        and pd.to_numeric(family[column], errors="coerce")
-                        .notna()
-                        .any()
+                        and pd.to_numeric(family[column], errors="coerce").notna().any()
                     ),
                     None,
                 )
@@ -1277,9 +1447,7 @@ class EvonithBmoContextProvider:
 
                 field_family = family.copy()
                 numeric = pd.to_numeric(field_family[selected_column], errors="coerce")
-                valid = numeric.notna() & numeric.between(
-                    0.0, 100.0, inclusive="both"
-                )
+                valid = numeric.notna() & numeric.between(0.0, 100.0, inclusive="both")
                 if mode == "avg":
                     # Lab exports use zero as an empty placeholder in averaged
                     # chemistry windows, consistent with the ore chemistry path.
@@ -1492,9 +1660,11 @@ class EvonithBmoContextProvider:
             "source": f"static_dataset_{mode}",
             "n_rows_used": int(len(df)),
             "observed_slag_rate_kg_per_thm": 0.0,
-            "sample_timestamp": self._iso(df.index.max())
-            if isinstance(df.index, pd.DatetimeIndex)
-            else "",
+            "sample_timestamp": (
+                self._iso(df.index.max())
+                if isinstance(df.index, pd.DatetimeIndex)
+                else ""
+            ),
         }
         for col in HM_ALL_CHEM_COLUMNS:
             static_col = col.upper()
@@ -1522,12 +1692,16 @@ class EvonithBmoContextProvider:
         self._last_hm_slag_diagnostics = {
             "source": snapshot.get("source"),
             "sample_timestamp": snapshot.get("sample_timestamp", ""),
-            "start_time": self._iso(df.index.min())
-            if isinstance(df.index, pd.DatetimeIndex)
-            else "",
-            "end_time": self._iso(df.index.max())
-            if isinstance(df.index, pd.DatetimeIndex)
-            else "",
+            "start_time": (
+                self._iso(df.index.min())
+                if isinstance(df.index, pd.DatetimeIndex)
+                else ""
+            ),
+            "end_time": (
+                self._iso(df.index.max())
+                if isinstance(df.index, pd.DatetimeIndex)
+                else ""
+            ),
             "n_rows_used": snapshot.get("n_rows_used", 0),
             "hm_fe_pct_for_target": snapshot.get("hm_fe_pct_for_target", 0.0),
             "observed_slag_rate_kg_per_thm": 0.0,
@@ -1602,12 +1776,16 @@ class EvonithBmoContextProvider:
         if hm_total <= 0:
             self._last_dpr_diagnostics = {
                 "source": "offline_db",
-                "start_time": self._iso(dpr_df.index.min())
-                if isinstance(dpr_df.index, pd.DatetimeIndex)
-                else self._iso(start),
-                "end_time": self._iso(dpr_df.index.max())
-                if isinstance(dpr_df.index, pd.DatetimeIndex)
-                else self._iso(end),
+                "start_time": (
+                    self._iso(dpr_df.index.min())
+                    if isinstance(dpr_df.index, pd.DatetimeIndex)
+                    else self._iso(start)
+                ),
+                "end_time": (
+                    self._iso(dpr_df.index.max())
+                    if isinstance(dpr_df.index, pd.DatetimeIndex)
+                    else self._iso(end)
+                ),
                 "row_count": int(len(dpr_df)),
                 "slag_generation_mt": slag_total,
                 "total_hot_metal_mt": hm_total,
@@ -1617,18 +1795,87 @@ class EvonithBmoContextProvider:
         rate = slag_total / hm_total * 1000.0
         self._last_dpr_diagnostics = {
             "source": "offline_db",
-            "start_time": self._iso(dpr_df.index.min())
-            if isinstance(dpr_df.index, pd.DatetimeIndex)
-            else self._iso(start),
-            "end_time": self._iso(dpr_df.index.max())
-            if isinstance(dpr_df.index, pd.DatetimeIndex)
-            else self._iso(end),
+            "start_time": (
+                self._iso(dpr_df.index.min())
+                if isinstance(dpr_df.index, pd.DatetimeIndex)
+                else self._iso(start)
+            ),
+            "end_time": (
+                self._iso(dpr_df.index.max())
+                if isinstance(dpr_df.index, pd.DatetimeIndex)
+                else self._iso(end)
+            ),
             "row_count": int(len(dpr_df)),
             "slag_generation_mt": slag_total,
             "total_hot_metal_mt": hm_total,
             "observed_slag_rate_kg_per_thm": rate,
         }
         return rate
+
+    def get_dpr_dust_rates(
+        self, window_days: int = 30, min_charges_per_day: int = 100
+    ) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        """
+        Top-gas dust per stream (dust catcher, GCP) from the DPR over the window.
+
+        The DPR's daily dust is pooled over the charges ``charge_data`` counts on
+        the same IST days, giving kg per charge (and kg/tHM for display). Days
+        with fewer than ``min_charges_per_day`` charges are left out. Failures
+        are non-blocking: the page falls back to the configured dust rows.
+
+        Args:
+             - window_days: int - Days of DPR to use, ending now.
+             - min_charges_per_day: int - Minimum charges for a day to count.
+
+        Returns:
+             - return tuple[dict, list[str]] - Rates keyed by dust id, warnings.
+        """
+
+        end = datetime.now(timezone.utc)
+        start = end - timedelta(days=int(window_days))
+        warnings: list[str] = []
+        try:
+            dpr = _fetch_offline_data(
+                table_name="offline_feed.dpr_data",
+                time_range=(start, end),
+                query_type="raw",
+                columns=["date_time", DPR_HM_COLUMN, *[s.dpr_column for s in DUST_STREAMS]],
+            )
+            # One row per charge; only its timestamp (the frame's index) is needed.
+            charges = _fetch_offline_data(
+                table_name="offline_feed.charge_data",
+                time_range=(start, end),
+                query_type="raw",
+                columns=["date_time"],
+            )
+        except Exception as exc:  # noqa: BLE001 - non-blocking, configured rows remain
+            warnings.append(f"DPR dust query failed: {exc}")
+            self._last_dust_diagnostics = {
+                "source": "offline_db", "start_time": self._iso(start), "end_time": self._iso(end), "error": str(exc),
+            }
+            return {}, warnings
+        charge_times = (
+            charges.index
+            if isinstance(getattr(charges, "index", None), pd.DatetimeIndex)
+            else pd.DatetimeIndex([])
+        )
+        rates = dpr_dust_rates(dpr, charge_times, min_charges=int(min_charges_per_day))
+        missing = [s.name for s in DUST_STREAMS if s.dust_id not in rates]
+        if missing:
+            warnings.append(
+                "No DPR dust in the last %d days for %s; using the configured quantity."
+                % (int(window_days), ", ".join(missing))
+            )
+        self._last_dust_diagnostics = {
+            "source": "offline_feed.dpr_data+offline_feed.charge_data",
+            "start_time": self._iso(start),
+            "end_time": self._iso(end),
+            "dpr_rows": int(len(dpr)) if dpr is not None else 0,
+            "charges": int(len(charge_times)),
+            "rows": [{"dust_id": k, **v} for k, v in rates.items()],
+            "warnings": list(warnings),
+        }
+        return rates, warnings
 
     def get_history_frame(
         self, online_lag_hours: int = 0
@@ -1692,9 +1939,9 @@ class EvonithBmoContextProvider:
                 "online_lag_hours": int(online_lag_hours),
                 "online_rows": int(len(online_df)),
                 "charge_context_rows": int(len(charge_df)),
-                "live_context_cap": self._iso(live_context_end)
-                if live_context_end is not None
-                else "",
+                "live_context_cap": (
+                    self._iso(live_context_end) if live_context_end is not None else ""
+                ),
                 "warnings": list(warnings),
             }
             return df, warnings
@@ -1773,13 +2020,22 @@ class EvonithBmoContextProvider:
                 query_type="raw",
                 columns=[
                     "material_code",
-                    "property_1", "property_2", "property_3", "property_4",
-                    "property_1_name", "property_2_name",
-                    "property_3_name", "property_4_name",
+                    "property_1",
+                    "property_2",
+                    "property_3",
+                    "property_4",
+                    "property_1_name",
+                    "property_2_name",
+                    "property_3_name",
+                    "property_4_name",
                 ],
             )
         except Exception as exc:  # noqa: BLE001 - diagnostics, never break inference
-            self._last_coke_strength_diagnostics = {"source": "error", "error": str(exc), "values": {}}
+            self._last_coke_strength_diagnostics = {
+                "source": "error",
+                "error": str(exc),
+                "values": {},
+            }
             return out
 
         if df is None or df.empty or "material_code" not in df.columns:
@@ -1788,7 +2044,10 @@ class EvonithBmoContextProvider:
 
         coke = df[df["material_code"].astype(str).str.lower().str.startswith("coke")]
         if coke.empty:
-            self._last_coke_strength_diagnostics = {"source": "no_coke_rows", "values": {}}
+            self._last_coke_strength_diagnostics = {
+                "source": "no_coke_rows",
+                "values": {},
+            }
             return out
 
         latest = coke.sort_index().iloc[-1]
@@ -1807,8 +2066,11 @@ class EvonithBmoContextProvider:
 
         self._last_coke_strength_diagnostics = {
             "source": "raw_material_strength_analysis",
-            "latest_timestamp": self._iso(coke.index.max())
-            if isinstance(coke.index, pd.DatetimeIndex) else "",
+            "latest_timestamp": (
+                self._iso(coke.index.max())
+                if isinstance(coke.index, pd.DatetimeIndex)
+                else ""
+            ),
             "material_code": str(latest.get("material_code")),
             "values": dict(out),
         }
@@ -1861,9 +2123,11 @@ class EvonithBmoContextProvider:
         for feature, value in coke_strength.items():
             process_context.setdefault(feature, value)
         self._last_process_diagnostics = {
-            "source": "static_csv+online_influx"
-            if self._last_online_context_diagnostics.get("rows", 0)
-            else "static_csv",
+            "source": (
+                "static_csv+online_influx"
+                if self._last_online_context_diagnostics.get("rows", 0)
+                else "static_csv"
+            ),
             "latest_timestamp": self._iso(history_df.index.max()),
             "field_count": int(len(process_context)),
             "values": dict(process_context),
@@ -1923,7 +2187,9 @@ class EvonithBmoContextProvider:
                     row = charge_df.loc[valid].iloc[-1]
                     charge_timestamp = self._iso(row.get("time"))
                     for column in present:
-                        value = pd.to_numeric(pd.Series([row.get(column)]), errors="coerce").iloc[0]
+                        value = pd.to_numeric(
+                            pd.Series([row.get(column)]), errors="coerce"
+                        ).iloc[0]
                         if pd.notna(value) and float(value) != 0.0:
                             quantity_by_code[
                                 self._material_code_from_quantity_column(column)
@@ -1967,8 +2233,12 @@ class EvonithBmoContextProvider:
 
             if not chem_df.empty and "material_code" in chem_df.columns:
                 chem_df = chem_df[chem_df["material_code"].isin(material_codes)]
-                for material_code, group in chem_df.groupby("material_code", sort=False):
-                    group = group.sort_values("time") if "time" in group.columns else group
+                for material_code, group in chem_df.groupby(
+                    "material_code", sort=False
+                ):
+                    group = (
+                        group.sort_values("time") if "time" in group.columns else group
+                    )
                     source_group = group
                     if mode == "avg":
                         snapshot = self._average_non_zero(source_group)
@@ -1995,9 +2265,11 @@ class EvonithBmoContextProvider:
                         "source": source,
                         "table": "offline_feed.flux_chemistry",
                         "rows_used": int(len(source_group)),
-                        "sample_timestamp": self._iso(source_group["time"].max())
-                        if "time" in source_group.columns and not source_group.empty
-                        else "",
+                        "sample_timestamp": (
+                            self._iso(source_group["time"].max())
+                            if "time" in source_group.columns and not source_group.empty
+                            else ""
+                        ),
                     }
 
         inputs: list[FluxInput] = []
@@ -2049,6 +2321,7 @@ class EvonithBmoContextProvider:
             "fuel_analysis": dict(self._last_fuel_analysis_diagnostics),
             "hm_slag": dict(self._last_hm_slag_diagnostics),
             "dpr": dict(self._last_dpr_diagnostics),
+            "dust": dict(self._last_dust_diagnostics),
             "history": dict(self._last_history_diagnostics),
             "process": dict(self._last_process_diagnostics),
             "flux": dict(self._last_flux_diagnostics),
@@ -2058,6 +2331,31 @@ class EvonithBmoContextProvider:
             "charge_mix": dict(self._last_charge_mix_diagnostics),
             "manual_blend": dict(self._last_manual_blend_diagnostics),
         }
+
+    def get_operator_inputs(self, at: datetime | None = None) -> Any:
+        """
+        Return the operator's saved inputs that complete this provider's data.
+
+        Prices, share bounds and availability of the ores (the mapping's values
+        in ``build_ore_inputs`` are only defaults), flux prices, stock and
+        limits, fuel prices and ash chemistry, slag targets and charging limits.
+        They come from ``services.operator_inputs`` (SV-3.1): the version in
+        force in Neon ``twin.operator_inputs``, ``bmo_operator_inputs.yml`` as
+        seed and fallback; page 9, page 11 and the API read the same source.
+
+        Args:
+             - at: datetime | None - Timezone-aware time of a past version; None for the version in force.
+
+        Returns:
+             - return OperatorInputs - The document (``inputs``) and where it came from, or None when no version
+               was valid at ``at``.
+        """
+
+        from services import operator_inputs
+
+        if at is None:
+            return operator_inputs.load_current()
+        return operator_inputs.load_at(at)
 
     def build_ore_inputs(
         self, mode: str = "latest", window_days: int | None = None

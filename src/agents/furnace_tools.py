@@ -1,6 +1,6 @@
 """Tool functions for the FurnaceMind AI Co-Operate agent.
 
-Exposes ten tool functions dispatched by
+Exposes fourteen tool functions dispatched by
 :func:`execute_openai_tool_call`:
 
 1. ``fetch_online_data`` — fetch InfluxDB telemetry for any measurement group.
@@ -13,6 +13,9 @@ Exposes ten tool functions dispatched by
 8. ``search_knowledge_docs`` — semantic search over uploaded operator documents.
 9. ``render_heatload_plot`` — deterministic plot for recent heatload telemetry.
 10. ``execute_python_plot`` — sandboxed execution of agent-generated Plotly code.
+11-14. ``get_twin_snapshot``, ``get_twin_series``, ``get_transit``,
+    ``get_optimiser_result`` — the live twin and the optimiser's plan through
+    the twin API's services (``agents.twin_tools``, SV-5.3).
 """
 
 import base64
@@ -27,7 +30,6 @@ from typing import Any, Dict, List, Literal, Optional
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-import streamlit as st
 from langchain.tools import tool
 from pydantic import BaseModel, Field, ValidationError
 
@@ -46,6 +48,9 @@ from furnace_data.offline import fetch_offline_report as _fetch_offline_report_d
 from furnace_data.offline import (
     resolve_offline_table_name,
 )
+from agents import twin_tools
+from agents.furnacemind import tool_state
+from utils.memo import memo
 from utils.shift_windows import shift_window_naive
 
 # CONFIG
@@ -63,18 +68,28 @@ _KNOWLEDGE_RERANK_CANDIDATES = 16
 _KNOWLEDGE_RETURN_LIMIT = 8
 
 
+def _state() -> Dict[str, Any]:
+    """Return the tools' working state (SV-5.1).
+
+    The agent service binds one mapping per conversation
+    (``agents.furnacemind.tool_state.bind``); inside a Streamlit script run the
+    unbound state is the browser session's ``st.session_state`` (page 7).
+    """
+    return tool_state.current()  # type: ignore[return-value]
+
+
 def _ensure_dataset_store() -> Dict[str, Any]:
-    """Return the Streamlit session-state store for temporary datasets.
+    """Return the tools' store for temporary datasets.
 
     FurnaceMind tools pass data between model/tool calls by storing fetched or
-    merged DataFrames in ``st.session_state["fm_datasets"]``. This helper lazily
+    merged DataFrames in the tool state under ``fm_datasets``. This helper lazily
     creates that dictionary and protects against stale non-dictionary values.
     """
-    if "fm_datasets" not in st.session_state or not isinstance(
-        st.session_state.get("fm_datasets"), dict
+    if "fm_datasets" not in _state() or not isinstance(
+        _state().get("fm_datasets"), dict
     ):
-        st.session_state["fm_datasets"] = {}
-    return st.session_state["fm_datasets"]
+        _state()["fm_datasets"] = {}
+    return _state()["fm_datasets"]
 
 
 def _new_dataset_id(prefix: str) -> str:
@@ -86,11 +101,11 @@ def _new_dataset_id(prefix: str) -> str:
 
     Returns:
         Stable session-local id containing the prefix, UTC timestamp, and a
-        monotonically increasing Streamlit session counter.
+        monotonically increasing counter of the tool state.
     """
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    counter = st.session_state.get("fm_dataset_counter", 0) + 1
-    st.session_state["fm_dataset_counter"] = counter
+    counter = _state().get("fm_dataset_counter", 0) + 1
+    _state()["fm_dataset_counter"] = counter
     return f"{prefix}_{ts}_{counter}"
 
 
@@ -323,10 +338,10 @@ def _current_artifact_turn_id() -> str | None:
     from previous questions.
 
     Returns:
-        Clean turn id from Streamlit session state, or ``None`` when no agent
+        Clean turn id from the tool state, or ``None`` when no agent
         turn is active.
     """
-    value = st.session_state.get("fm_current_artifact_turn_id")
+    value = _state().get("fm_current_artifact_turn_id")
     clean = str(value or "").strip()
     return clean or None
 
@@ -344,9 +359,9 @@ def _tag_artifact_turn(key: str) -> None:
     """
     turn_id = _current_artifact_turn_id()
     if turn_id:
-        st.session_state[key] = turn_id
+        _state()[key] = turn_id
     else:
-        st.session_state.pop(key, None)
+        _state().pop(key, None)
 
 
 def _save_dataset(*, dataset_id: str, df: pd.DataFrame, meta: Dict[str, Any]) -> None:
@@ -363,8 +378,8 @@ def _save_dataset(*, dataset_id: str, df: pd.DataFrame, meta: Dict[str, Any]) ->
     """
     store = _ensure_dataset_store()
     store[dataset_id] = {"df": df, "meta": meta}
-    st.session_state.fm_df = df
-    st.session_state.fm_df_meta = meta
+    _state()["fm_df"] = df
+    _state()["fm_df_meta"] = meta
     _tag_artifact_turn("fm_df_turn_id")
 
 
@@ -407,18 +422,31 @@ def _parse_ist_naive(s: str) -> pd.Timestamp:
     return ts
 
 
+@memo(ttl_seconds=3600, max_entries=1)
+def _static_dataset_outside_streamlit() -> pd.DataFrame:
+    """The static ML dataset without ``st.cache_data`` (agent service in the API process), cached 1 h per process."""
+    return getattr(load_static_dataset, "__wrapped__", load_static_dataset)()
+
+
 def _load_ml_dataset() -> tuple[pd.DataFrame, pd.Timestamp, pd.Timestamp]:
     """
     Load the static ML dataset with aggressive session-level caching.
     Returns (df, data_start, data_end). The index is tz-naive IST at hourly resolution.
+    Outside a Streamlit script run (agent service) the dataset comes from a
+    process-wide cache instead, so Streamlit is never loaded there.
     """
-    cache_key = "fm_ml_df_cache"
-    if cache_key not in st.session_state:
-        df = load_static_dataset()
+    if tool_state.in_streamlit():
+        cache_key = "fm_ml_df_cache"
+        if cache_key not in _state():
+            df = load_static_dataset()
+            if df.empty:
+                raise ValueError("Static ML dataset returned no rows.")
+            _state()[cache_key] = df
+        df: pd.DataFrame = _state()[cache_key]
+    else:
+        df = _static_dataset_outside_streamlit()
         if df.empty:
             raise ValueError("Static ML dataset returned no rows.")
-        st.session_state[cache_key] = df
-    df: pd.DataFrame = st.session_state[cache_key]
     return df, df.index.min(), df.index.max()
 
 
@@ -1237,6 +1265,41 @@ def get_openai_tool_schemas() -> list[dict]:
         {
             "type": "function",
             "function": {
+                "name": "show_skill_chart",
+                "description": "Show the chart a quick skill prepared (its question names the chart_id). Use it instead of writing plot code when a skill asks for it.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "chart_id": {
+                            "type": "string",
+                            "description": "The chart_id named in the skill's question, e.g. 'shift_pulse'.",
+                        }
+                    },
+                    "required": ["chart_id"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "lookup_plant_facts",
+                "description": "Look up the plant fact register of BF-02: responses, bands, assumptions and data facts with their value, status, grade and the trial or question that would settle them, and why a fact is still open. Use for questions about plant facts, sensitivities, open questions and trials.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Words that must all appear, e.g. 'PCI coke' or 'slag'."},
+                        "ids": {"type": "array", "items": {"type": "string"}, "description": "Fact ids, e.g. ['COKE-01', 'BAND-02']."},
+                        "open_only": {"type": "boolean", "description": "Only facts not yet settled on BF-02."},
+                        "trial": {"type": "string", "description": "A trial or question code, e.g. 'T5' or 'Q6'."},
+                    },
+                    "additionalProperties": False,
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "execute_python_plot",
                 "description": "Execute restricted Python to create a Plotly figure named 'fig' using preloaded df, pd, px, go, make_subplots, and np. Do not include import statements or fig.show(). Multi-series plots receive FurnaceMind default styling with distinct colors.",
                 "parameters": {
@@ -1337,6 +1400,7 @@ def get_openai_tool_schemas() -> list[dict]:
                 },
             },
         },
+        *twin_tools.SCHEMAS,
     ]
 
 
@@ -1367,12 +1431,21 @@ def execute_openai_tool_call(*, name: str, arguments: Dict[str, Any]) -> str:
         return search_knowledge_docs.invoke(arguments)
     if name == "render_heatload_plot":
         return render_heatload_plot.invoke(arguments)
+    if name == "show_skill_chart":
+        return show_skill_chart(chart_id=str(arguments.get("chart_id") or ""))
+    if name == "lookup_plant_facts":
+        from agents.furnacemind.plant_facts import lookup_plant_facts
+
+        allowed = {"query", "ids", "open_only", "trial"}
+        return lookup_plant_facts(**{k: v for k, v in arguments.items() if k in allowed})
     if name == "execute_python_plot":
         if not arguments.get("code"):
             return "Error: execute_python_plot requires a non-empty 'code' argument containing valid Python that creates a Plotly figure named 'fig'."
         return execute_python_plot.invoke(arguments)
     if name == "load_static_shift_data":
         return load_static_shift_data(**arguments)
+    if name in twin_tools.TOOLS:
+        return twin_tools.dispatch(name, arguments)
     return f"Unknown tool: {name}"
 
 
@@ -1438,7 +1511,7 @@ def _stored_document_file_for_payload(payload: dict[str, Any]) -> Any | None:
         Repository file record with original upload bytes, or ``None`` when the
         repository/user/document mapping is unavailable.
     """
-    repository = st.session_state.get("knowledge_document_repository")
+    repository = _state().get("knowledge_document_repository")
     if repository is None or not hasattr(repository, "get_document_file_by_mrag_id"):
         return None
     mrag_document_id = str(payload.get("document_id") or "").strip()
@@ -1450,7 +1523,7 @@ def _stored_document_file_for_payload(payload: dict[str, Any]) -> Any | None:
             mrag_document_id=mrag_document_id,
         )
     except Exception as exc:
-        st.session_state["fm_last_knowledge_visual_error"] = str(exc)
+        _state()["fm_last_knowledge_visual_error"] = str(exc)
         return None
 
 
@@ -1504,7 +1577,7 @@ def _render_pdf_page_visual(file_bytes: bytes, page_number: int | None) -> bytes
                 image_bytes = page.get("image_bytes")
                 return bytes(image_bytes) if image_bytes else None
     except Exception as exc:
-        st.session_state["fm_last_knowledge_visual_error"] = str(exc)
+        _state()["fm_last_knowledge_visual_error"] = str(exc)
     return None
 
 
@@ -1531,7 +1604,7 @@ def _render_pptx_slide_visual(
                 image_bytes = slide.get("image_bytes")
                 return bytes(image_bytes) if image_bytes else None
     except Exception as exc:
-        st.session_state["fm_last_knowledge_visual_error"] = str(exc)
+        _state()["fm_last_knowledge_visual_error"] = str(exc)
     return None
 
 
@@ -1563,7 +1636,7 @@ def _extract_pptx_embedded_visual(
                 return None
             return bytes(image_blobs[index])
     except Exception as exc:
-        st.session_state["fm_last_knowledge_visual_error"] = str(exc)
+        _state()["fm_last_knowledge_visual_error"] = str(exc)
     return None
 
 
@@ -1685,7 +1758,7 @@ def _store_knowledge_image_results(results: list[dict[str, Any]]) -> None:
             ``_KNOWLEDGE_IMAGE_RESULT_LIMIT``.
 
     Side effects:
-        Writes ``fm_mrag_image_results`` in Streamlit session state for
+        Writes ``fm_mrag_image_results`` in the tool state for
         ``consume_pending_mrag_image_message`` to consume after the tool call.
     """
     attachments: list[dict[str, Any]] = []
@@ -1704,9 +1777,9 @@ def _store_knowledge_image_results(results: list[dict[str, Any]]) -> None:
             break
 
     if attachments:
-        st.session_state["fm_mrag_image_results"] = attachments
+        _state()["fm_mrag_image_results"] = attachments
     else:
-        st.session_state.pop("fm_mrag_image_results", None)
+        _state().pop("fm_mrag_image_results", None)
 
 
 def _store_knowledge_document_refs(results: list[dict[str, Any]]) -> None:
@@ -1736,9 +1809,9 @@ def _store_knowledge_document_refs(results: list[dict[str, Any]]) -> None:
         refs.append(ref)
 
     if refs:
-        st.session_state["fm_last_knowledge_document_refs"] = refs
+        _state()["fm_last_knowledge_document_refs"] = refs
     else:
-        st.session_state.pop("fm_last_knowledge_document_refs", None)
+        _state().pop("fm_last_knowledge_document_refs", None)
 
 
 def _active_knowledge_document_ids(*, user_id: str | None = None) -> set[str] | None:
@@ -1759,7 +1832,7 @@ def _active_knowledge_document_ids(*, user_id: str | None = None) -> set[str] | 
         shared documents. ``None`` means the SQL repository is unavailable, so
         the caller should continue without this active-document filter.
     """
-    repository = st.session_state.get("knowledge_document_repository")
+    repository = _state().get("knowledge_document_repository")
     if repository is None:
         return None
 
@@ -1887,14 +1960,14 @@ def _log_knowledge_retrieval_trace(
     Returns:
         None.
     """
-    repository = st.session_state.get("knowledge_retrieval_trace_repository")
+    repository = _state().get("knowledge_retrieval_trace_repository")
     if repository is None:
         return
 
     try:
         repository.create_trace(
             user_id=user_id,
-            conversation_id=st.session_state.get("fm_conversation_id"),
+            conversation_id=_state().get("fm_conversation_id"),
             query=query,
             qdrant_collection=getattr(knowledge_store, "collection_name", None),
             results=results,
@@ -1907,9 +1980,9 @@ def _log_knowledge_retrieval_trace(
                 "returned_limit": len(results),
             },
         )
-        st.session_state.pop("fm_last_knowledge_trace_error", None)
+        _state().pop("fm_last_knowledge_trace_error", None)
     except Exception as exc:
-        st.session_state["fm_last_knowledge_trace_error"] = str(exc)
+        _state()["fm_last_knowledge_trace_error"] = str(exc)
 
 
 def consume_pending_mrag_image_message() -> dict[str, Any] | None:
@@ -1925,7 +1998,7 @@ def consume_pending_mrag_image_message() -> dict[str, Any] | None:
         A user message containing source labels and ``image_url`` parts, or
         ``None`` when no queued image can be attached.
     """
-    attachments = st.session_state.pop("fm_mrag_image_results", []) or []
+    attachments = _state().pop("fm_mrag_image_results", []) or []
     if not attachments:
         return None
 
@@ -2255,12 +2328,12 @@ def render_heatload_plot() -> str:
     """Render the standard heatload trend chart from the active dataframe.
 
     Use this after ``fetch_online_data`` has loaded recent heatload and
-    temperature-profile telemetry into ``st.session_state["fm_df"]``. The chart
+    temperature-profile telemetry into the tool state (``fm_df``). The chart
     is built in trusted application code instead of model-generated Python, so
     common heatload questions get a stable multi-panel plot without depending on
     the plotting sandbox accepting arbitrary subplot code.
     """
-    df = st.session_state.get("fm_df")
+    df = _state().get("fm_df")
     if df is None or not isinstance(df, pd.DataFrame) or df.empty:
         return "No active dataframe is available. Fetch heatload data first."
 
@@ -2331,13 +2404,35 @@ def render_heatload_plot() -> str:
         title_text="Heatloads - last 8 hours (IST)",
         showlegend=True,
     )
-    st.session_state.fm_fig = apply_default_plot_style(fig)
+    _state()["fm_fig"] = apply_default_plot_style(fig)
     _tag_artifact_turn("fm_fig_turn_id")
     return (
         "Successfully generated standard heatload plot with "
         f"{len(row_cols)} row traces, {len(quad_cols)} quadrant traces, "
         f"and {len(temp_cols)} temperature traces."
     )
+
+
+def show_skill_chart(*, chart_id: str) -> str:
+    """Show the chart a quick skill prepared (``agents.furnacemind.plant_skills.run`` stores it under ``chart_id``).
+
+    The chart is built in application code from the skill's own numbers, so the answer shows exactly what the skill
+    computed without model-written plotting code.
+    """
+    charts = _state().get("fm_skill_charts") or {}
+    payload = charts.get(chart_id)
+    if not payload:
+        known = ", ".join(sorted(charts)) or "none"
+        return f"No chart '{chart_id}' was prepared in this conversation (prepared: {known}). Answer without it."
+    import plotly.io as pio  # noqa: PLC0415
+
+    fig = pio.from_json(payload)
+    # The skill styled its chart (colours by meaning, margins for the bar labels): only the template is applied.
+    fig.update_layout(template="plotly_white")
+    _state()["fm_fig"] = fig
+    _tag_artifact_turn("fm_fig_turn_id")
+    title = getattr(getattr(fig.layout, "title", None), "text", None) or chart_id
+    return f"Showing the skill chart: {title}."
 
 
 @tool
@@ -2366,8 +2461,8 @@ def execute_python_plot(code: str) -> str:
         fig = px.line(df.reset_index(), x='index', y='fuel_rate', title='Fuel Rate')
     """
     try:
-        # Load the active DataFrame directly from session state (no disk I/O needed)
-        df = st.session_state.get("fm_df")
+        # Load the active DataFrame directly from the tool state (no disk I/O needed)
+        df = _state().get("fm_df")
 
         import numpy as np  # noqa: PLC0415 — local import intentional for sandbox context
         from plotly.subplots import make_subplots  # noqa: PLC0415
@@ -2393,8 +2488,8 @@ def execute_python_plot(code: str) -> str:
 
         if "fig" in local_vars:
             # Save the figure object to session state for the UI to pick up
-            st.session_state.fm_fig = apply_default_plot_style(local_vars["fig"])
-            st.session_state.last_plot_code = code
+            _state()["fm_fig"] = apply_default_plot_style(local_vars["fig"])
+            _state()["last_plot_code"] = code
             _tag_artifact_turn("fm_fig_turn_id")
             return "Successfully generated Plotly figure."
         elif captured_output:
@@ -2416,7 +2511,7 @@ def execute_python_plot(code: str) -> str:
             },
             error=str(e),
         )
-        st.session_state.last_plot_error = str(e)
+        _state()["last_plot_error"] = str(e)
         return f"Python Error: {str(e)}"
 
 
@@ -2426,7 +2521,7 @@ def search_shift_history(query: str) -> str:
     Search past shift summaries using semantic similarity.
     Use for questions about past shifts, stability, anomalies, or shift performance.
     """
-    shift_store = st.session_state.get("shift_store")
+    shift_store = _state().get("shift_store")
     if shift_store is None:
         return "Shift store not initialized."
 
@@ -2463,13 +2558,13 @@ def search_knowledge_docs(query: str) -> str:
         Formatted evidence chunks with source labels and scores, or a clear
         empty-state message when no active or relevant knowledge is available.
     """
-    knowledge_store = st.session_state.get("knowledge_store")
+    knowledge_store = _state().get("knowledge_store")
     if knowledge_store is None:
         return "Knowledge store not initialized."
 
-    st.session_state.pop("fm_mrag_image_results", None)
-    st.session_state.pop("fm_last_knowledge_document_refs", None)
-    user_id = st.session_state.get("fm_user_id")
+    _state().pop("fm_mrag_image_results", None)
+    _state().pop("fm_last_knowledge_document_refs", None)
+    user_id = _state().get("fm_user_id")
     active_document_ids = _active_knowledge_document_ids(user_id=user_id)
     if active_document_ids == set():
         return "No active shared knowledge documents found."

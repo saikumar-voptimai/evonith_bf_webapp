@@ -600,13 +600,20 @@ def test_anchor_choice_does_not_change_which_blend_wins():
     assert np.sign(observed_gap) == np.sign(model_gap)
 
 
-def test_shipped_anchor_basis_keeps_the_coke_rate_a_prediction():
-    """The shipped config must back-solve coke from the model, not read the tag.
+def test_shipped_anchor_basis_defaults_to_data_driven_prediction():
+    """The shipped coke rate must be predicted, never the live tag read back.
 
-    A reported coke rate that is seeded from the live coke tag is a restatement
-    of what the furnace was running an hour ago, not a forecast of the blend. The
-    physics correction is a delta on top of the prediction; it is not itself the
-    prediction. See setting_bmo.yml for the full note.
+    A reported coke rate seeded from the live coke tag is a restatement of what
+    the furnace was running an hour ago, not a forecast. The physics correction
+    is a delta on top of the prediction; it is not itself the prediction.
+
+    The shipped ``data_driven`` basis satisfies that and ``observed`` does not:
+
+        data_driven     predict coke directly from the validated current-state
+                        model, independently of fuel prices
+
+    The page blocks a Data-Driven run when no fresh eligible prediction exists;
+    it does not silently replace the configured default with the observed tag.
     """
 
     import yaml
@@ -614,7 +621,7 @@ def test_shipped_anchor_basis_keeps_the_coke_rate_a_prediction():
     path = Path(__file__).resolve().parents[1] / "src" / "config" / "setting_bmo.yml"
     cfg = yaml.safe_load(path.read_text(encoding="utf-8"))["bmo"]
 
-    assert cfg["fuel_rate_anchor_basis"] == "model_cost"
+    assert cfg["fuel_rate_anchor_basis"] == "data_driven"
 
 
 def test_model_cost_anchor_back_solves_coke_and_ignores_the_editor_coke_rate():

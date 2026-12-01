@@ -1,0 +1,342 @@
+# Coke Energy Model page (BF-02 mass + energy balance, fixed-eta CO and two-zone Rist models).
+#
+# The model code in src/utils/coke_energy/ is the Claude-web model (BF02_model_code.zip, 15 Oct 2026) kept almost
+# unchanged. These settings only drive WHERE the data comes from and the rolling-window choices the web scripts
+# hard-coded; the defaults are the web values, so the page reproduces the validated figures.
+# Decision record of the page (15 Oct 2026): docs/coke_energy_model_plan.md; the twin and optimiser that grew out of
+# it: CLAUDE.md sections 11-12.
+
+coke_energy:
+  # First shift date the shift table is built from, and the first date predictions are shown for. Before Dec 2025 the
+  # coke / nut coke / PCI ash analyses are not in the dataset (the web model fills them with medians).
+  history_start: "2025-08-01"
+  predict_from: "2025-12-01"
+
+  # Out-of-sample calibration window: the stable shifts of the previous N days. The 14-day median (dates strictly before
+  # the shift's date, at least rolling_min_shifts) is the web model's rule; it stays for the heat-loss allowance U of
+  # the oxygen-balance model.
+  rolling_window_days: 14
+  rolling_min_shifts: 10
+  # Calibration of omega / Q_LZ / Q_UZ / r_H (energy model, FORGE) and of the burnt-coke offset (charged - burnt,
+  # TRACE). exponential (user decision 12 Nov 2026): mean over the stable shifts that ended before the shift began and
+  # are at most rolling_window_days old, weight 0.5 ** (age / half_life_days), age midpoint to midpoint, at least
+  # min_shifts of them. Tested on the stable shifts of 2026 (claude/model_check_oct_nov_2026.md 6.2,
+  # claude/forge_error_drivers_and_omega_prediction.md): FORGE - TRACE SD 6.9 -> 6.4 kg/tHM per shift, TRACE against
+  # 3-day charged coke SD 4.7 -> 3.7; half-lives 2-5 d give the same. median restores the web model's 14-day median.
+  calibration_tracker:
+    method: exponential
+    half_life_days: 3.0
+    min_shifts: 4
+
+  # Blast moisture (DATA-04, DATA-11). The cold blast is ambient air (no steam injection on BF-02). Default
+  # open_meteo (STRATA 1.5, 25 Oct 2026): daily mean RH at Wardha from Open-Meteo mapped linearly onto 7-21 g/Nm3,
+  # no smoothing; validated on the top-gas H2 response (+0.041 pt H2 per g/Nm3 in 2026, +0.038 in 2023-24). Days after
+  # the shipped file come from the Open-Meteo forecast endpoint (cached under src/storage/coke_energy/); missing days
+  # use the Open-Meteo day-of-year mean, then the monthly table (bf_thermo.HUMIDITY_G_NM3).
+  blast_moisture:
+    # open_meteo (default) | rh_scaled: centred 31-day mean of the 2025-26 weather record's RH mapped onto 7-21 g/Nm3
+    # (STRATA 1.4 basis) | psychrometric (alias weather_file): Magnus from the record's T and RH, keeps its seasonal
+    # steps | table: monthly table.
+    source: open_meteo
+    open_meteo:
+      path: src/assets/coke_energy/open_meteo_rh_wardha_daily.csv     # 1 Jan 2023 - 15 Oct 2026, mean of 24 h
+      cache_path: src/storage/coke_energy/open_meteo_rh_wardha_daily.csv
+      latitude: 20.745
+      longitude: 78.602
+      live: true                      # environment COKE_ENERGY_WEATHER_LIVE=0 disables the fetch
+      past_days: 92
+      timeout_s: 8
+      refresh_hours: 6
+      retry_minutes: 60
+      smoothing_days: 1
+      rh_range: [26.06, 86.19]        # 1st / 99th percentile of the 31-day centred Open-Meteo RH, 2023 - Oct 2026
+    # rh_scaled / psychrometric settings (weather record)
+    path: src/assets/coke_energy/wardha_daily_weather_2025_2026.csv
+    smoothing_days: 31
+    g_range: [7.0, 21.0]
+    rh_range: [26.7, 79.7]          # 1st / 99th percentile of the smoothed RH, 1 Jan 2025 - 21 Oct 2026
+    station_pressure_hpa: 985.0
+
+  # Shifts excluded from predictions. The web model excluded 2026-10-07_C (ORE_TM% = 129.7 %, a data error); the
+  # moisture rule catches the same error class generally.
+  bad_shifts: ["2026-10-07_C"]
+  max_ore_moisture_pct: 15.0
+
+  # Charge-record check (20 Nov 2026; dry basis 25 Nov 2026): a shift (or twin window) whose charge record disagrees with
+  # the plant's own fuel rate is a data error and is not balanced. The plant's fuel-rate tag (ACT. FUEL RATE of the
+  # hourly dataset, mean over the shift) is its coke rate + nut-coke rate + PCI rate with the coke and nut coke DRY, so
+  # the record is put on that basis: dry coke + dry nut coke (wet tonnes less the laboratory's total moisture) + PCI as
+  # injected, per tonne of hot metal. On normal shifts the record then runs 0.5 % above the tag (robust SD 2.4 %,
+  # Sep 2025 - Nov 2026; as charged, wet, it ran 2.9 % above); the band is +-9 % (3.7 SD), as wide as before.
+  # It catches coke counted at half in Nov 2025 (-21 to -33 %), PCI read 40-70 kg/tHM high on 6-16 Dec 2025 (+10 to
+  # +18 %) and PCI read about 420 kg/tHM on 16-21 Oct 2026 (+43 %; TRACE 30-60 kg/tHM). None of those shifts was
+  # stable, so no calibration changes (docs/burnt_vs_charged_coke.md, updates of 20 and 25 Nov 2026). A shift without
+  # the tag is not checked; null turns it off.
+  charge_record_check:
+    fuel_rate_band_pct: [-9.0, 9.0]
+
+  # DPR carry-forward (21 Nov 2026): the plant enters the DPR a day or more late (on 21 Nov the last one was 17 Nov), and
+  # a shift or twin window needs its day's dust-catcher and GCP dust. Days after the last DPR, up to this many, use the
+  # median dust per tonne of the week before; their shifts and windows are flagged provisional, and the hourly twin
+  # job evaluates such a window again once its day's DPR has arrived (services.twin.due_windows). Was 3 (code
+  # default): every window of 21 Nov failed "no DPR dust for the date" until the DPR was entered.
+  dpr_carry_forward_days: 7
+
+  # Slag temperature above hot metal (plant practice, 15 Oct 2026): about 30 degC for a low-Al2O3 slag (~16 %), rising
+  # with Al2O3 to about 60 degC. Linear between the two points, flat outside them; each shift uses its measured slag
+  # Al2O3. The high point is at 21 % (the 95th percentile of tap analyses since Aug 2025 is 20.6 %). The web model used
+  # a constant 40 degC: set slag_superheat: null to go back to it.
+  slag_superheat:
+    low: {al2o3_pct: 16.0, superheat_c: 30.0}
+    high: {al2o3_pct: 21.0, superheat_c: 60.0}
+
+  # Freshness: when a value rests on a data point older than this - measured to the end of the shift shown, or to
+  # now for the status line - the page says so and names the last valid data point. Plant limits (15 Oct 2026):
+  # HM/slag 3 h; raw-material chemistry, size analysis, strength and DPR 1 day; ash 15 days; burden distribution
+  # 1 month. The rest are this page's choice.
+  freshness_limits:
+    hm_slag: 3h
+    rm_chemistry: 1D
+    fines: 1D
+    rm_strength: 1D
+    dpr: 1D
+    ash_chemistry: 15D
+    burden_distribution: 30D
+    dust_basic: 1D
+    dust_chemistry: 15D
+    online_10min: 30min
+    hourly_dataset: 3h
+    charge_data: 2h
+
+  data_sources:
+    # Hourly charge + raw-material composition (same file the web model used, furnace_dataset_*.csv).
+    static_dataset_path: src/assets/data/furnace_dataset.csv
+    static_dataset_url: http://125.23.100.62:8081/furnace_dataset.csv
+    static_refresh_max_age_minutes: 60
+    # 10-min online data from InfluxDB, cached per calendar month. Completed months are fetched once; the running
+    # month is re-fetched when its cache is older than this.
+    influx_cache_dir: src/storage/coke_energy/influx_10min
+    influx_current_month_refresh_minutes: 30
+    # Neon (HM/slag taps, DPR dust) is re-read at most this often.
+    neon_cache_minutes: 30
+
+  # 10-min fields the shift builder reads (versioned contract: adding telemetry to a measurement must not change
+  # what the model sees). Names are the canonical InfluxDB field names from setting_ds_dv.yml.
+  influx_fields:
+    process_params:
+      - hot_blast_vol_nm3h
+      - hot_blast_temp
+      - hot_blast_press
+      - top_press_avg
+      - top_temp_avg
+      - co_pct
+      - co2_pct
+      - h2_pct
+      - oxygen_flow
+      - body_dp_total
+      - body_perm
+      - body_raft
+      - tuyere_velocity
+    heatload_delta_t:
+      - heat_load_row_6
+      - heat_load_row_7
+      - heat_load_row_8
+      - heat_load_row_9
+      - heat_load_row_10
+    delta_t:
+      - delta_t_avg_row6
+      - delta_t_avg_row7
+      - delta_t_avg_row8
+      - delta_t_avg_row9
+      - delta_t_avg_row10
+    cooling_water:
+      - cw_bosh_belly_flow_m3h
+      - cw_bottom_flow_m3h
+      - cw_hearth_flow_m3h
+      - cw_lower_stack_flow_m3h
+      - cw_upper_shaft_flow_m3h
+      - cw_hp_mains_press_bar
+      - cw_pressure_pump_flow_m3h
+      - cw_tuyere_nose_flow_m3h
+      - cw_bosh_belly_press_bar
+      - cw_bottom_press_bar
+      - cw_hearth_press_bar
+      - cw_lower_stack_press_bar
+      - cw_upper_shaft_press_bar
+      - cw_mains_press_bar
+      - cw_tuyere_nose_press_bar
+      - cw_hp_mains_temp_c
+      - cw_tuyere_nose_temp_c
+      - cw_mains_temp_c
+
+  ui:
+    # Rist animation: default look-back for the slider (stable shifts only).
+    rist_default_days: 14
+    # Prediction vs burnt coke: default look-back.
+    timeline_default_days: 30
+
+  # Live twin (programme #262). drift: implied-omega drift alarm (SV-1.2, services.drift / utils.coke_energy.drift) on
+  # r = omega_imp - omega_STRATA of the hourly windows. Innovations of an AR(1) between non-overlapping windows (lag
+  # 8 h: eight interleaved chains; the hourly series itself overlaps by 7 h and its AR(1) innovations stay correlated),
+  # two-sided CUSUM, rho and sigma_e re-estimated on the history at every evaluation (set rho and sigma_e to fix them).
+  twin:
+    drift:
+      lag_hours: 8
+      k: 0.5
+      h: 5.0
+      mu: 0.0                 # in-control mean of r: STRATA unbiased against the implied omega
+      clear_after_hours: 24   # an alarm clears 24 h after its last signal
+      max_gap_lags: 3         # a chain bridges up to 3 missing windows, then restarts
+      min_pairs: 72           # pairs 8 h apart needed for the estimate (3 days of hourly windows)
+      history_days: 56        # snapshot history read at each evaluation
+      rho: null
+      sigma_e: null
+    # Burden column (SV-1.3, services.transit / utils.coke_energy.burden_column): descent times, charges and coke by
+    # zone, the ledger of the charges in the column, the implied lag. Reference: layered gas-flow model v0.4 on the
+    # drawn BF-02 profile (momentum model notes 6.5; burnt-vs-charged study 1.9).
+    transit:
+      reference:
+        charges_per_hour: 5.9
+        hours: {above_cz: 2.2, in_cz: 0.9, below_cz: 3.1}       # cohesive-zone top 2.2 h, raceways 6.2 h
+        coke_t: {above_cz: 61.0, in_cz: 14.0, below_cz: 59.0}    # 133 t of coke in transit
+        coke_t_per_charge: 4.55        # model reference charge: 305.7 kg/tHM x 94.6 t/h / 6.35 charges/h
+        volume_per_charge_m3: 23.5     # at the stockline
+        coke_bulk_t_m3: 0.50
+        noncoke_t_per_charge: 26.46    # ferrous + nut coke + flux of the reference charge
+      implied_lag:
+        days: 14                       # coke content of the charges against K_TRACE of the stored windows
+        lags_h: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        window_h: 8
+        detrend_days: 7                # deviations from a centred 7-day mean
+        block_h: 24                    # moving-block bootstrap, 95 % interval
+        n_boot: 500
+        basis: ferrous                 # coke per tonne of ferrous charged (charge: coke per charge on the counter)
+      blend_change:                    # Live Twin (SV-1.9): latest change of the ferrous blend in the charge record
+        threshold_pt: 5.0              # sinter, pellet or lump-ore share of the ferrous charge, percentage points
+        span_h: 2                      # hours compared on each side of an hour boundary
+    # HMT one descent time ahead (SV-1.4, utils.coke_energy.hmt_forecast; gate run: scripts/hmt_gate.py). Every
+    # window carries the forecast quantities; the Live Twin shows the forecast only with gate status "passed".
+    hmt_forecast:
+      gate:
+        status: pending              # pending | passed | failed (set from the gate runs, register COKE-18 / COKE-19)
+        rmse_ratio_max: 0.90         # model RMSE at most 90 % of persistence at the tau_RW horizon
+        bias_max_c: 5.0
+    # Live model tab of the Blend & Fuel Optimiser (services.live_model, user decisions 12 Nov 2026).
+    live_model:
+      # A window whose PCI lies outside this range (PCI tag stuck, injection off) shows no coke rates.
+      pci_valid_kg_thm: [80, 320]
+      # HMT from the taps (utils.coke_energy.hmt_filter): level (random walk) + deviation (time constant tau_h) +
+      # scatter of a single tap. Parameters: maximum likelihood on the taps of Jan-Jun 2026; test Jul-19 Oct 2026
+      # with the taps as published, 2 h ahead RMSE 14.6 against 18.7 degC for the last tap held (6 h: 15.6 / 22.3);
+      # 20 Oct-12 Nov 2026 11.9 / 18.1 (6 h: 12.2 / 18.8). Re-fit when the tapping practice changes.
+      hmt:
+        filter:
+          tau_h: 4.06                # time constant of the deviation, h
+          s_d_c: 14.65               # stationary SD of the deviation, degC
+          q_l_c2_per_h: 0.0116       # variance rate of the level, degC^2/h (0.53 degC per sqrt(day))
+          r_c: 6.53                  # scatter of a single tap, degC
+          min_taps: 8                # taps before an estimate is given
+        horizon_h: 6                 # the forecast band reaches this far
+        band_step_min: 30
+        cold_tap_c: null             # a tap below it is cold. null: the lower edge of BAND-02 in the fact register
+                                     # (1,440 degC, 1 % of the taps; user decision 12 Nov 2026); a number overrides it
+        score_horizons_h: [2, 6]     # leads scored against the last tap held, over the last 14 days
+        score_min_taps: 10
+        burn_in_days: 10             # taps read before the scored days
+        default_tap_delay_h: 1.0     # a tap without publication time counts as published this much later
+        z_single: 2.0                # watch: the newest tap beyond 2 sigma of its expectation ...
+        z_pair: 1.0                  # ... or the last two taps beyond 1 sigma on the same side
+        stale_after_h: 12            # no tap for this long: the estimate is the level alone
+        # Fuel delivered by the charges as an input of the forecast (utils.coke_energy.fuel_input, user decision
+        # 30 Nov 2026): dry kg/tHM of coke + nut coke of the charges dumped lo_h to hi_h before a tap, against the
+        # ref_h before that band; the tap expected shifts by gain x deviation. Test on Sep 2025-Nov 2026 with each
+        # period scored on the other's fit: RMSE with / without the input 0.993-1.000 at 2-6 h, intervals include 1
+        # (13-30 Nov 2026 with these values: 0.994 at 2 h, 0.992 at 4 h). gain 0 switches the input off.
+        fuel_input:
+          gain: 0.125                # degC per kg/tHM
+          lo_h: 4
+          hi_h: 8
+          ref_h: 24
+          fill_h: 2                  # newest published charges standing for the part of the band not charged yet
+          rho_per_h: 0.85            # persistence of that deviation per hour of lead
+          min_ref_charges: 60
+          clip_kg_thm: 60
+      # Hot-metal Si from the taps: the same filter with its own parameters (maximum likelihood on the 4,690 analyses
+      # of 5 Sep 2025-12 Nov 2026; the fit to 30 Nov gives 3.45 / 0.172 / 0.116) and the fuel delivered as an input.
+      # Test as above: forecast against the last analysis held 0.178 against 0.240 % at 2 h (Jun-Nov 2026); RMSE
+      # with / without the input 0.94 / 0.93 at 2 h / 4 h on Jun-Nov 2026 and 0.98 on Sep 2025-May 2026 (gain 0.0035 /
+      # 0.00475 % per kg/tHM on the two periods); 13-30 Nov 2026 with these values: 0.963 at 2 h, 0.958 at 4 h.
+      si:
+        enabled: true
+        filter:
+          tau_h: 3.45                # time constant of the deviation, h
+          s_d_c: 0.174               # stationary SD of the deviation, % Si
+          q_l_c2_per_h: 0.000076     # variance rate of the level, (% Si)^2/h
+          r_c: 0.117                 # scatter of a single analysis, % Si
+          level_var0_c2: 0.04        # variance of the level before the first analysis, (% Si)^2
+        horizon_h: 4
+        score_horizons_h: [2, 4]
+        low_pct: null                # an analysis below it is low. null: the lower edge of BAND-03 (0.20 %)
+        valid_pct: [0.05, 1.5]       # analyses outside it are left out
+        fuel_input:
+          gain: 0.0040               # % Si per kg/tHM
+          lo_h: 4
+          hi_h: 8
+          ref_h: 168
+          fill_h: 2
+          rho_per_h: 0.85
+          min_ref_charges: 60
+          clip_kg_thm: 60
+      # Charged coke of the last charges (utils.coke_energy.charge_record): coke / ferrous of the charges times the
+      # factor K_charged / (coke / ferrous) of the stored 8-hour windows (median of the newest max_windows).
+      charged_now:
+        charges: 6                   # about one hour of charging
+        offset_h: 1                  # the pipeline counts the charges of [end - 9 h, end - 1 h) in a window
+        min_window_charges: 40
+        max_windows: 72
+        min_windows: 12              # fewer stored windows: default_factor
+        default_factor: 1.66         # 16 Oct-12 Nov 2026 on the dry basis (25 Nov 2026): 1.657; 1.697 with the inherent moisture
+        read_days: 4                 # per-charge record read per request (memoised 5 min); with a fuel input the
+                                     # read covers the scored days, the settling days and the longest reference
+    # Data age on the Live Twin (SV-1.9, services.twin_views.source_freshness): the evaluation records the newest
+    # time of each source (snapshot flags.sources); a source is stale from this age, h. InfluxDB on the page follows
+    # live.status (10 s) when the worker publishes it.
+    freshness:
+      stale_after_h:
+        influxdb: 0.5                # 10-min process data (furnace_status.yml: a reading is stale after 15 min)
+        hourly: 2.5                  # the window ending HH:00 needs the row HH-1 (published about HH:06)
+        hm_slag: 6.0                 # casts every 1-3 h
+        dpr: 48.0                    # daily report of the previous day
+        open_meteo: 36.0             # daily RH; the forecast endpoint holds today
+    # Live Twin alarms raised by twin.evaluate besides the drift alarm (SV-1.9, services.twin_alarms).
+    alarms:
+      strata_trace_gap:
+        rmse_days: 7                 # RMSE of STRATA - TRACE over the hourly windows of the last 7 days
+        ratio: 2.0                   # |STRATA - TRACE| above 2 x that RMSE ...
+        min_hours: 3                 # ... in at least 3 consecutive hourly windows
+        min_windows: 24              # windows needed for the RMSE
+      implied_lag:
+        low_h: 5.0                   # implied transit time outside 5-8 h (reference 6.2 h)
+        high_h: 8.0
+    # Burnt against charged coke, admin view (SV-4.4, services.burnt_vs_charged; docs/burnt_vs_charged_coke.md). Leak-
+    # water check (utils.coke_energy.leak_check, model utils.strata_flow.plant_effects): the shifts of the last
+    # recent_days plant days against the baseline_days before; a leak shows as a rise of charged - raw burnt coke and of
+    # top-gas H2 with RAFT unchanged (1 m3/h of water: about +5.5 kg/tHM and +0.5 pt H2 at the reference point).
+    # Initial thresholds, to be tuned on the 2023-24 stave-leak log.
+    burnt_vs_charged:
+      leak_check:
+        recent_days: 3
+        baseline_days: 14            # the 14-day correction absorbs a steady leak: a new one is a step against these
+        min_recent_shifts: 6
+        min_baseline_shifts: 21
+        z_min: 3.0                   # step / its standard error (Welch); shifts of a day are correlated
+        gap_min_kg_thm: 3.0          # rise of charged - raw burnt coke
+        h2_min_pt: 0.15              # rise of top-gas H2, percentage points of the dry gas
+        h2_share_min: 0.5            # H2 rise at least half of what the model gives for the coke step
+        raft_max_c: 15.0             # |RAFT step| up to this counts as unchanged; a fall beyond it points to moisture
+    # FORGE page (SV-1.11, services.forge): the twin.forge job (HH:20) stores every balanced shift and the Rist
+    # geometry of the stable shifts dated in the rist_days before the latest balanced shift; the page's statistics
+    # cover stats_days (page 10's default period of the prediction section).
+    forge:
+      stats_days: 30
+      rist_days: 30

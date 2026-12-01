@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
@@ -24,18 +23,22 @@ log = logging.getLogger(__name__)
 
 from config.config_loader import load_config
 from data.bmo import EvonithBmoContextProvider
-from data.bmo.basicity_defaults import derive_basicity_bounds_from_static_dataset
-from data.bmo.ore_editor_preferences import (
-    apply_dust_preferences,
-    apply_fuel_ash_preferences,
-    apply_flux_preferences,
-    apply_hm_chemistry_preferences,
-    apply_model_input_preferences,
-    apply_ore_editor_preferences,
-    load_ore_editor_preferences,
+from data.bmo.si_forecast_context import LiveSiliconForecastSource
+from services import bmo as bmo_service
+from services import bmo_case as case_service
+from services import forecasts as forecast_service
+from data.bmo.dust_inputs import dust_caption, dust_cfg_with_live
+from data.bmo.ore_editor_preferences import saved_dust_ids
+
+# Operator inputs: versioned in the twin store (Neon), the YAML file as seed and fallback (SV-3.1). The savers keep
+# the YAML savers' names, which the Sandbox refuses.
+from ui.bmo.operator_inputs import (
+    clear_dust_preferences,
+    inputs_token as _operator_inputs_token,
+    page_inputs as _operator_inputs_for_page,
     save_dust_preferences,
     save_fuel_ash_preferences,
-    save_flux_preferences,
+    save_fuel_price_preferences,
     save_hm_chemistry_preferences,
     save_model_input_preferences,
     save_ore_editor_preferences,
@@ -46,9 +49,6 @@ from ui.streamlit_fragments import fragment, rerun_fragment
 from ui.bmo import (
     apply_bmo_styles,
     build_dust_editor_df,
-    build_flux_editor_df,
-    build_fuel_ash_editor_df,
-    build_ore_editor_df,
     render_blend_metrics,
     render_blend_table,
     render_coke_correction_breakdown,
@@ -56,55 +56,58 @@ from ui.bmo import (
     render_dust_editor,
     render_flux_editor,
     render_fuel_ash_editor,
+    render_fuel_price_inputs,
+    render_furnace_commentary,
     render_header,
     render_hot_metal_chemistry,
+    render_model_accuracy_tab,
     render_ore_editor,
     render_slag_balance_details,
     render_slag_balance_settings,
 )
 from utils.bmo import (
-    CokeCorrectionDrivers,
-    CokeCorrectionReference,
-    CokeCorrectionSettings,
-    DustInput,
-    FluxInput,
-    FuelAshInput,
     FuelUnitCostModelService,
     OreInput,
-    SlagBalanceSettings,
-    build_reference,
-    compute_burden_oxygen_kg_per_thm,
-    compute_charging_requirements,
-    compute_flux_co2_kg_per_thm,
-    load_coke_correction_settings,
-    run_lp_baseline,
-    run_nonlinear_optimizer,
     validate_selected_pellet_inputs,
 )
 from ui.bmo.editor_inputs import (
     dust_inputs_from_editor,
-    float_from_row,
     flux_inputs_from_editor,
     fuel_ash_inputs_from_editor,
     slag_balance_settings_from_editor,
 )
 from utils.bmo.constraints import (
-    CHARGING_HOURS_PER_DAY,
     DEFAULT_NUT_COKE_RATE_KG_PER_THM,
-    calculate_wet_nut_coke_mt,
-    max_ibrm_flux_capacity_mt,
-    check_blend_constraints,
 )
-from utils.bmo.fuel_prediction import evaluate_blend_with_fuel_prediction
-from utils.bmo.calculations import scale_ore_quantities_to_hot_metal
-from utils.bmo.types import oxide_pct_from_basis
-from utils.bmo.si_prediction import SiPredictionService
-from utils.bmo.fuel_rates import get_recent_fuel_input_rates
-from utils.session import is_logged_in
+from utils.bmo.charged_coke.bmo import (
+    ChargedCokePrediction,
+)
+from utils.bmo.charged_coke.deployments import active_bundle as active_charged_bundle
+from utils.bmo.charged_coke.service import ChargedCokeEngine
+from ui.bmo.charged_coke import render_panel as render_charged_panel
+from ui.bmo.si_forecast import render_forecast as render_si_furnace_forecast
+from utils.bmo.si_forecast.deployments import active_bundle as active_si_bundle
+from utils.bmo.si_forecast.service import (
+    SiliconForecastService,
+)
+from utils.bmo.coke_calibration import load_calibration as load_coke_calibration
+from utils.bmo.pci_anchoring import (
+    ANCHOR_HIGH_PCI,
+    MODEL_PCI_MAX,
+    MODEL_PCI_MIN,
+)
+from utils.session import is_admin, is_logged_in, is_supervisor
 
 if not is_logged_in():
     st.warning("Please log in to access this page.")
     st.stop()
+
+# Live / Sandbox switch. In Sandbox mode this replays a saved snapshot, with the
+# plant data its run used, in a separate copy of this page and stops here.
+from ui.bmo.snapshot_panel import DE_SEARCH_ANCHOR, render_mode_gate  # noqa: E402
+from utils.bmo.replay import record_provider  # noqa: E402
+
+render_mode_gate(prefix="bmo_")
 
 
 _resource_cache = st.cache_resource
@@ -183,7 +186,11 @@ def _get_context_provider() -> EvonithBmoContextProvider:
 
 
 _STATIC_DATASET_LINK_KEY = "bmo_static_dataset_use_link"
-_STATIC_DATASET_SOURCE_CHANGED_KEY = "_bmo_static_dataset_source_changed"
+_STATIC_DATASET_FORCE_REFRESH_KEY = "_bmo_static_dataset_force_refresh"
+_COKE_ANCHOR_LABELS = {
+    "Physics-Driven": "energy_balance",
+    "Data-Driven": "data_driven",
+}
 
 
 def _configured_static_dataset_url(bmo_cfg: dict[str, Any]) -> str:
@@ -200,11 +207,6 @@ def _use_static_dataset_link(bmo_cfg: dict[str, Any]) -> bool:
     return bool(source_url) and bool(
         st.session_state.get(_STATIC_DATASET_LINK_KEY, True)
     )
-
-
-def _mark_static_dataset_source_changed() -> None:
-    """Request a full-page rerun after the fragment-scoped toggle rerun."""
-    st.session_state[_STATIC_DATASET_SOURCE_CHANGED_KEY] = True
 
 
 def _static_dataset_manager(bmo_cfg: dict[str, Any]) -> StaticDatasetManager:
@@ -277,78 +279,106 @@ def _static_dataset_cache_token(bmo_cfg: dict[str, Any]) -> tuple[str, int]:
 
 
 @_data_cache(show_spinner=False, ttl=600)
+def _dust_analysis_from_static_csv(
+    static_path: str, mtime_ns: int, window_days: int
+) -> dict[str, dict[str, Any]]:
+    """Dust-catcher and GCP dust analyses (DUST_1 / DUST_2) from the hourly dataset
+    (``services.bmo_case.read_dust_analysis``)."""
+    if mtime_ns <= 0:
+        return {}
+    return case_service.read_dust_analysis(static_path, window_days)
+
+
+@_data_cache(show_spinner=False, ttl=600)
 def _recent_fuel_rates_from_static_csv(
     static_path: str, mtime_ns: int
 ) -> dict[str, float | str]:
-    path = Path(static_path)
-    if not path.exists() or mtime_ns <= 0:
+    """Latest coke / nut coke / PCI rates of the hourly dataset
+    (``services.bmo_case.read_recent_fuel_rates_static``)."""
+    if mtime_ns <= 0:
         return {}
-    header = pd.read_csv(path, nrows=0)
-    wanted = [
-        "PCI_KG/THM",
-        "ACTUALKG/THM.",
-        "ACTUALKG/THM",
-        "NUTCOKE_CALC_THM",
-        "NUTCOKE_CALC_KG_THM",
-        "NUTCOKE_CALC_MT",
-        "nutcoke_prime_mt",
-        "COKE RATE KG/THM",
-        "coke_rate_kg_per_thm",
-        "coke_rate_kg_thm",
-        "coke_rate",
-        "PRODUCTIONTONNESPERHR",
-        "PRODUCTIONTONNESPERHR.",
-        "production_tonnes_per_hr",
-    ]
-    columns = [column for column in wanted if column in set(header.columns)]
-    if not columns:
-        return {}
-    df = pd.read_csv(path, usecols=columns)
-    return get_recent_fuel_input_rates(process_context=None, history_df=df)
+    return case_service.read_recent_fuel_rates_static(static_path)
+
+
+@_data_cache(show_spinner=False, ttl=600)
+def _live_process_snapshot() -> dict[str, float]:
+    """Blast, top-gas and shell-cooling tags for the Layer 2 energy balance, 1-h
+    averages (``services.bmo_case.read_live_process_snapshot``); {} when InfluxDB
+    is unavailable, and the caller then says the layer is unavailable."""
+
+    return case_service.read_live_process_snapshot()
 
 
 @_data_cache(show_spinner=False, ttl=600)
 def _recent_fuel_rates_live() -> dict[str, float | str]:
-    """Live coke / nut coke / PCI rates from InfluxDB, averaged over the last hour.
+    """Live coke / nut coke / PCI rates from InfluxDB, 1-h averages
+    (``services.bmo_case.read_recent_fuel_rates_live``); {} on a fetch failure, so
+    the static-CSV rates are used."""
 
-    The plant's ``process_params`` tags are the authoritative current rates
-    (the static dataset lags and has to derive nut coke from charged MT, which
-    was measured ~22 kg/THM above the live ``nut_coke_rate`` tag). PCI swings
-    widely between 15-minute windows, so a 1-hour average is used for all three.
-    Returns an empty dict on any fetch failure so callers fall back to the
-    static-CSV rates.
+    return case_service.read_recent_fuel_rates_live()
+
+
+@_data_cache(show_spinner=False, ttl=600)
+def _last_shift_production(static_path: str, static_mtime_ns: int) -> dict[str, Any]:
+    """Daily production of the last complete plant shift, as a plain dict.
+
+    Live ``process_params`` tags first (15-minute averages, so the window lines
+    up with the shift boundaries); the furnace dataset is the fallback when
+    InfluxDB is unreachable. The baseline every "change vs last shift" figure on
+    this page is measured against. Empty dict when neither source has a usable
+    shift.
     """
 
-    field_to_rate_key = {
-        "coke_rate": "coke_rate_kg_thm",
-        "nut_coke_rate": "nut_coke_rate_kg_thm",
-        "coal_rate_actual_value": "pci_rate_kg_thm",
-    }
+    from utils.bmo.shift_production import shift_production
+
+    now = datetime.now(timezone.utc)
     try:
         from furnace_data.influx.online import fetch_online_df
 
-        df = fetch_online_df(
+        live = fetch_online_df(
             selected_measurements=["process_params"],
-            time_range="last 1 hour",
+            time_range="last 1 week",
+            request_type="windowed-average",
             window_by="15 minutes",
+            start_time_override=now - timedelta(hours=34),
+            end_time_override=now,
             column_naming="field",
         )
-    except Exception as exc:  # noqa: BLE001 - network/auth issues fall back to static
-        log.warning("BMO live fuel-rate fetch failed; using static CSV: %s", exc)
-        return {}
+        result = shift_production(
+            live, now=now, timestamps="stop", source="live plant tags"
+        )
+        if result.usable:
+            return result.to_dict()
+    except Exception as exc:  # noqa: BLE001 - fall back to the furnace dataset
+        log.warning("Live shift production unavailable; trying the dataset: %s", exc)
 
-    rates: dict[str, float | str] = {}
-    for field, rate_key in field_to_rate_key.items():
-        if field not in df.columns:
-            continue
-        values = pd.to_numeric(df[field], errors="coerce").dropna()
-        values = values[values > 0]
-        if values.empty:
-            continue
-        rates[rate_key] = float(values.mean())
-        prefix = rate_key.removesuffix("_rate_kg_thm")
-        rates[f"{prefix}_source"] = f"influx_1h_avg.{field}"
-    return rates
+    path = Path(static_path)
+    if static_mtime_ns <= 0 or not path.exists():
+        return {}
+    try:
+        frame = pd.read_csv(
+            path, usecols=["time", "PRODUCTIONTONNESPERHR", "CHARGES/HRS."]
+        )
+    except (ValueError, OSError) as exc:
+        log.warning("Furnace dataset has no charging columns: %s", exc)
+        return {}
+    stamps = pd.to_datetime(frame["time"], errors="coerce", format="mixed", dayfirst=True)
+    frame = frame.assign(time=stamps).dropna(subset=["time"]).set_index("time")
+    # Dataset rows are IST hour starts; the dataset lags, so its own newest hour
+    # decides which shift is the last complete one.
+    frame.index = frame.index.tz_localize("Asia/Kolkata")
+    production = pd.to_numeric(frame["PRODUCTIONTONNESPERHR"], errors="coerce")
+    charges = pd.to_numeric(frame["CHARGES/HRS."], errors="coerce")
+    frame["hm_per_charge"] = production / charges.where(charges > 0)
+    result = shift_production(
+        frame,
+        now=frame.index.max() + pd.Timedelta(hours=1),
+        charges_col="CHARGES/HRS.",
+        hm_col="hm_per_charge",
+        timestamps="start",
+        source="furnace dataset",
+    )
+    return result.to_dict() if result.usable else {}
 
 
 @_data_cache(show_spinner=False, ttl=600)
@@ -357,7 +387,7 @@ def _model_input_defaults_from_static_csv(
 ) -> dict[str, float]:
     if mtime_ns <= 0:
         return {}
-    return derive_basicity_bounds_from_static_dataset(static_path, window_days=30)
+    return case_service.read_model_input_defaults(static_path)
 
 
 # --- Cached offline-source reads -------------------------------------------
@@ -425,6 +455,21 @@ def _cached_hm_slag_snapshot(
     )
 
 
+def _cached_dpr_dust_rates(
+    provider: EvonithBmoContextProvider,
+    window_days: int,
+    min_charges_per_day: int,
+    cache_version: int,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    return _session_cached_source(
+        cache_version,
+        ("dpr_dust", window_days, min_charges_per_day),
+        lambda: provider.get_dpr_dust_rates(
+            window_days=window_days, min_charges_per_day=min_charges_per_day
+        ),
+    )
+
+
 def _cached_fuel_analysis_snapshot(
     provider: EvonithBmoContextProvider,
     mode: str,
@@ -434,9 +479,7 @@ def _cached_fuel_analysis_snapshot(
     return _session_cached_source(
         cache_version,
         ("fuel_analysis", mode, window_days),
-        lambda: provider.get_fuel_analysis_snapshot(
-            mode=mode, window_days=window_days
-        ),
+        lambda: provider.get_fuel_analysis_snapshot(mode=mode, window_days=window_days),
     )
 
 
@@ -451,9 +494,10 @@ def _cached_recent_active_pellet_ids(
     )
 
 
-@_data_cache(show_spinner=False)
-def _cached_operator_preferences(path: str, mtime_ns: int) -> dict[str, Any]:
-    return load_ore_editor_preferences(path)
+def _cached_operator_preferences(path: str, token: str) -> dict[str, Any]:
+    # Cached per version of the operator inputs (ui.bmo.operator_inputs), with a warning while the YAML file stands
+    # in for a twin store that failed; a frozen Sandbox replay substitutes it.
+    return _operator_inputs_for_page(path, token)
 
 
 def _refresh_static_dataset_if_needed(
@@ -482,17 +526,91 @@ def _refresh_static_dataset_if_needed(
         }
 
 
-@fragment
 def _render_static_dataset_bar(
     bmo_cfg: dict[str, Any], refresh_result: dict[str, Any] | None = None
 ) -> None:
-    if st.session_state.pop(_STATIC_DATASET_SOURCE_CHANGED_KEY, False):
-        st.rerun()
-
     status = _static_dataset_status(bmo_cfg)
     state = status["state"] if status["exists"] else "missing"
     source_url = _configured_static_dataset_url(bmo_cfg)
-    with st.expander("Data sources", expanded=False):
+    with st.expander("Data and model sources", expanded=False):
+        configured_anchor = str(bmo_cfg.get("fuel_rate_anchor_basis", "data_driven"))
+        default_anchor_label = (
+            "Data-Driven" if configured_anchor == "data_driven" else "Physics-Driven"
+        )
+        model_widget_key = "bmo_coke_rate_model"
+        if str(st.session_state.get(model_widget_key, default_anchor_label)) not in (
+            _COKE_ANCHOR_LABELS
+        ):
+            st.session_state.pop(model_widget_key, None)
+        direct_cfg = dict(bmo_cfg.get("data_driven_coke", {}) or {})
+        charged_cfg = dict(direct_cfg.get("charged_4h", {}) or {})
+        setting_cols = st.columns([1.25, 1.0, 1.0, 0.9], gap="medium")
+        with setting_cols[0]:
+            selected_model = st.segmented_control(
+                "Coke model",
+                options=list(_COKE_ANCHOR_LABELS),
+                default=default_anchor_label,
+                key=model_widget_key,
+                on_change=_clear_bmo_results,
+                help=(
+                    "Data-Driven uses the charged-coke forecast for the next five "
+                    "hours. Physics-Driven uses the furnace heat balance."
+                ),
+            )
+        with setting_cols[1]:
+            st.number_input(
+                "Blend response",
+                min_value=0.0,
+                max_value=1.0,
+                value=float(
+                    charged_cfg.get(
+                        "blend_response_kg_coke_per_kg_slag", 0.10
+                    )
+                ),
+                step=0.01,
+                format="%.2f",
+                key="bmo_blend_response_kg_coke_per_kg_slag",
+                disabled=not is_admin(),
+                on_change=_clear_bmo_results,
+                help=(
+                    "Extra kg coke/THM for each 1 kg/THM increase in candidate "
+                    "slag versus the current burden. The forecast already sees "
+                    "raw-material composition. Default 0.10 while plant testing "
+                    "continues; only an admin can change it."
+                ),
+            )
+        with setting_cols[2]:
+            st.number_input(
+                "Blend history (h)",
+                min_value=1,
+                max_value=72,
+                value=int(direct_cfg.get("manual_blend_lookback_hours", 6)),
+                step=1,
+                key="bmo_manual_blend_lookback_hours",
+                on_change=_clear_bmo_results,
+                help=(
+                    "Hours of recent charging used to build the manual-blend "
+                    "comparison and transition path."
+                ),
+            )
+        with setting_cols[3]:
+            st.radio(
+                "Force-predict",
+                options=[False, True],
+                index=0,
+                format_func=lambda enabled: "On" if enabled else "Off",
+                horizontal=True,
+                key="bmo_force_predict",
+                disabled=selected_model != "Data-Driven",
+                on_change=_clear_bmo_results,
+                help=(
+                    "Data-Driven only. Shows the model's raw prediction even "
+                    "when an operating parameter is outside its validated "
+                    "range. The exact violations remain visible and no "
+                    "validated error range is claimed."
+                ),
+            )
+        st.divider()
         use_link = st.toggle(
             "Fetch dataset through DATA_URL",
             value=_use_static_dataset_link(bmo_cfg),
@@ -502,7 +620,7 @@ def _render_static_dataset_bar(
                 "On: download the published furnace CSV. "
                 "Off: rebuild it through the normal database/code pipeline."
             ),
-            on_change=_mark_static_dataset_source_changed,
+            on_change=_clear_bmo_results,
         )
         st.caption(
             "Selected dataset source: "
@@ -545,6 +663,10 @@ def _render_static_dataset_bar(
             st.session_state["bmo_source_cache_version"] = (
                 int(st.session_state.get("bmo_source_cache_version", 0)) + 1
             )
+            # Do not merely invalidate this browser session's derived values.
+            # Ask the full rerun below to fetch the published CSV even when its
+            # one-hour metadata TTL still says the local copy is fresh.
+            st.session_state[_STATIC_DATASET_FORCE_REFRESH_KEY] = True
             # Full app rerun (not fragment-only) so the top-level chemistry,
             # stock, HM/slag, flux and pellet calls re-read with the new version.
             st.rerun()
@@ -611,139 +733,134 @@ def _clear_bmo_results() -> None:
         st.session_state.pop(key, None)
 
 
-def _fuel_ash_cfg_with_recent_rates(
-    fuel_ash_cfg: list[dict[str, Any]],
-    fuel_rates: dict[str, float | str],
-    fuel_analysis: Mapping[str, Mapping[str, float]] | None = None,
-) -> list[dict[str, Any]]:
-    rate_keys = {
-        "coke": "coke_rate_kg_thm",
-        "nut_coke": "nut_coke_rate_kg_thm",
-        "pci": "pci_rate_kg_thm",
+def _render_pinned_fuel_rates(
+    fuel_ash_df: pd.DataFrame, fuel_rates: Mapping[str, Any]
+) -> None:
+    """State the effective read-only rates and their source."""
+
+    if "fuel_id" not in fuel_ash_df.columns:
+        return
+    rates = {
+        str(row["fuel_id"])
+        .strip()
+        .lower(): float(row.get("rate_kg_per_thm", 0.0) or 0.0)
+        for _, row in fuel_ash_df.iterrows()
     }
-    rows: list[dict[str, Any]] = []
-    for item in fuel_ash_cfg or []:
-        row = dict(item)
-        fuel_id = str(row.get("fuel_id", "")).strip()
-        rate_key = rate_keys.get(fuel_id)
-        rate = fuel_rates.get(rate_key or "")
-        if rate is not None:
-            row["rate_kg_per_thm"] = float(rate)
-            if fuel_id == "nut_coke":
-                # The live/default nut-coke tag is the base 70 kg/THM quantity;
-                # its TM is added later to produce the wet charge quantity.
-                row["add_moisture_to_rate"] = True
-        analysis = (fuel_analysis or {}).get(fuel_id, {})
-        for field in ("moisture_pct", "vm_pct"):
-            value = analysis.get(field)
-            if value is not None:
-                row[field] = float(value)
-        rows.append(row)
-    return rows
+    pci_source = str(fuel_rates.get("pci_source") or "fallback - LIVE TAG UNAVAILABLE")
+    nut_source = str(fuel_rates.get("nut_coke_source") or "fixed plant set point")
+    st.caption(
+        f"**Fuel rates in force** - PCI **{rates.get('pci', 0.0):,.1f}** kg/THM "
+        f"({pci_source}), nut coke **{rates.get('nut_coke', 0.0):,.1f}** kg/THM "
+        f"({nut_source}). Coke comes from the selected coke-rate model, not here. "
+        "The ash chemistry below feeds the slag balance."
+    )
+
+
+def _pci_override_kg_thm() -> float | None:
+    """The operator's PCI override (kg/THM) when it is switched on, else None."""
+
+    if st.session_state.get("bmo_pci_override_on"):
+        override = st.session_state.get("bmo_pci_override_kg")
+        if override is not None:
+            return float(override)
+    return None
+
+
+def _nut_coke_override_kg_thm() -> float | None:
+    """The operator's nut-coke override (kg/THM) when it is switched on, else None."""
+
+    if st.session_state.get("bmo_nut_coke_override_on"):
+        override = st.session_state.get("bmo_nut_coke_override_kg")
+        if override is not None:
+            return float(override)
+    return None
+
+
+def _effective_pci_kg_thm(snapshot: Mapping[str, Any]) -> float:
+    """The PCI the WHOLE page must use: the operator's override, else the tag
+    (``services.bmo.effective_pci_kg_thm``)."""
+
+    return bmo_service.effective_pci_kg_thm(snapshot, _pci_override_kg_thm())
 
 
 def _render_share_pie(blend: Any, selected_ores: list[OreInput], title: str) -> None:
-    rows = [
-        {
-            "ore_name": ore.display_name,
-            "share_pct": float(blend.shares_pct.get(ore.ore_id, 0.0)),
-        }
-        for ore in selected_ores
-        if float(blend.shares_pct.get(ore.ore_id, 0.0)) > 0
-    ]
+    """Blend shares as a donut, largest first, tonnage in the middle.
+
+    Ordered by share rather than by ore id so the eye lands on the material
+    that dominates the blend; small slivers keep their label outside the ring
+    instead of overprinting each other inside it.
+    """
+
+    rows = sorted(
+        (
+            {
+                "ore_name": ore.display_name,
+                "share_pct": float(blend.shares_pct.get(ore.ore_id, 0.0)),
+                "qty_mt": float(blend.quantities_mt.get(ore.ore_id, 0.0) or 0.0),
+            }
+            for ore in selected_ores
+            if float(blend.shares_pct.get(ore.ore_id, 0.0)) > 0
+        ),
+        key=lambda row: row["share_pct"],
+        reverse=True,
+    )
     if not rows:
         return
-    fig = px.pie(
-        pd.DataFrame(rows),
-        names="ore_name",
-        values="share_pct",
-        title=title,
-        hole=0.35,
+
+    frame = pd.DataFrame(rows)
+    total_mt = float(frame["qty_mt"].sum())
+    fig = go.Figure(
+        go.Pie(
+            labels=frame["ore_name"],
+            values=frame["share_pct"],
+            hole=0.62,
+            sort=False,
+            direction="clockwise",
+            textposition="auto",
+            texttemplate="%{percent:.1%}",
+            insidetextorientation="horizontal",
+            customdata=frame[["qty_mt"]],
+            hovertemplate=(
+                "<b>%{label}</b><br>%{percent:.1%} of blend"
+                "<br>%{customdata[0]:,.1f} MT<extra></extra>"
+            ),
+            marker=dict(
+                colors=px.colors.qualitative.Safe,
+                line=dict(color="rgba(128,128,128,0.35)", width=1),
+            ),
+        )
     )
-    fig.update_traces(textposition="inside", textinfo="percent+label")
+    fig.add_annotation(
+        text=(
+            f"<span style='font-size:19px'><b>{total_mt:,.0f}</b></span>"
+            f"<br><span style='font-size:11px'>MT burden</span>"
+        ),
+        showarrow=False,
+        font=dict(size=13),
+    )
+    fig.update_layout(
+        title=dict(text=title, font=dict(size=14)),
+        margin=dict(l=8, r=8, t=36, b=8),
+        height=330,
+        showlegend=True,
+        legend=dict(
+            orientation="v",
+            x=1.0,
+            xanchor="left",
+            y=0.5,
+            yanchor="middle",
+            font=dict(size=11),
+        ),
+    )
     st.plotly_chart(fig, width="stretch")
-
-
-def _target_quantities_from_shares(
-    shares_pct: dict[str, float],
-    ores: list[OreInput],
-    target_fe_mt: float,
-    *,
-    target_hot_metal_mt: float | None = None,
-    fuel_ash_inputs: list[FuelAshInput] | None = None,
-    flux_inputs: list[FluxInput] | None = None,
-    dust_inputs: list[DustInput] | None = None,
-    slag_balance_settings: SlagBalanceSettings | None = None,
-    charge_mass_mt: float = 26.4,
-) -> tuple[dict[str, float], float, list[str]]:
-    """
-    Scale operator-edited burden shares into wet quantities for the target HM.
-
-    The manual-vs-optimizer comparison lets the operator type any share split.
-    Shares are normalized to 100%, the blend Fe per wet MT is derived from each
-    ore's dry Fe, and the total wet quantity is sized so dry Fe equals the same
-    target Fe used by the optimizer. This keeps the manual blend on the same Fe
-    basis as the LP/DE result so the cost and slag comparison is apples-to-apples.
-
-    Args:
-         - shares_pct: dict[str, float] - Operator share percentages keyed by ore id.
-         - ores: list[OreInput] - Candidate ores (chemistry supplies Fe and moisture).
-         - target_fe_mt: float - Required dry Fe production in MT.
-
-    Returns:
-         - return tuple[dict[str, float], float, list[str]] - Quantities by ore id,
-           the normalized share total before scaling, and any warnings.
-    """
-
-    total_share = sum(max(0.0, float(v)) for v in shares_pct.values())
-    if total_share <= 0:
-        return (
-            {},
-            0.0,
-            ["Manual shares sum to zero; enter at least one positive share."],
-        )
-    shares = {oid: max(0.0, float(v)) / total_share for oid, v in shares_pct.items()}
-    fe_per_blend_mt = 0.0
-    for ore in ores:
-        dry_fraction = max(0.0, 1.0 - float(ore.chemistry.moisture_pct) / 100.0)
-        fe_fraction = max(0.0, float(ore.chemistry.fe_t_pct) / 100.0)
-        fe_per_blend_mt += shares.get(ore.ore_id, 0.0) * dry_fraction * fe_fraction
-    if fe_per_blend_mt <= 0:
-        return (
-            {},
-            total_share,
-            ["Manual blend Fe% is unavailable; cannot scale to target HM."],
-        )
-    total_qty = float(target_fe_mt) / fe_per_blend_mt
-    quantities = {oid: sh * total_qty for oid, sh in shares.items()}
-    if target_hot_metal_mt and slag_balance_settings and slag_balance_settings.enabled:
-        quantities = scale_ore_quantities_to_hot_metal(
-            ores=ores,
-            reference_quantities_mt=quantities,
-            target_hot_metal_mt=target_hot_metal_mt,
-            fuel_ash_inputs=fuel_ash_inputs,
-            flux_inputs=flux_inputs,
-            dust_inputs=dust_inputs,
-            slag_balance_settings=slag_balance_settings,
-            charge_mass_mt=charge_mass_mt,
-        )
-    return quantities, total_share, []
 
 
 def _render_blend_comparison(
     provider: EvonithBmoContextProvider,
     *,
+    case: bmo_service.BlendCase,
     optimizer_candidates: list[tuple[str, Any, float | None]],
-    selected_ores: list[OreInput],
-    target_fe_mt: float,
-    target_production_mt: float,
-    feo_in_slag_pct: float,
-    fuel_ash_inputs: list[FuelAshInput],
-    flux_inputs: list[FluxInput],
-    dust_inputs: list[DustInput],
-    slag_balance_settings: SlagBalanceSettings,
-    charge_mass_mt: float,
-    manual_ores: list[OreInput] | None = None,
+    shift_baseline: dict[str, Any] | None = None,
 ) -> None:
     """Operator-focused comparison of the manual blend vs the optimizer blends.
 
@@ -753,20 +870,19 @@ def _render_blend_comparison(
       * **Inputs** - the suggested blend mix (ore share %) for each option, so the
         LP and DE mixes are read side by side against the editable manual blend.
       * **Outputs** - the outcomes that drive the decision: total / ore / fuel
-        cost, fuel rate, hot-metal Si, slag basicity / T-basicity, and slag rate.
+        cost, fuel rate, slag basicity / T-basicity, and slag rate.
+
+    The seed, the manual blend and the tables come from ``services.bmo``
+    (``manual_seed``, ``evaluate_manual_blend``, ``comparison_view``); this
+    function renders them and keeps the editor's state.
 
     Args:
          - provider: EvonithBmoContextProvider - Source for the last-shift manual blend + fuel context.
+         - case: BlendCase - The run's inputs (ores, targets, slag-balance inputs, Si).
          - optimizer_candidates: list[tuple[str, BlendEvaluation, float | None]] -
-           (label, blend, predicted Si) per optimizer result (LP, DE), in display order.
-         - selected_ores: list[OreInput] - Ores the optimizer chose between.
-         - target_fe_mt: float - Initial Fe-only scale used to seed the full closure.
-         - target_production_mt: float - HM basis for cost / slag / model fields.
-         - feo_in_slag_pct: float - FeO assumed to report into slag.
-         - fuel_ash_inputs / flux_inputs / dust_inputs / slag_balance_settings - Slag-balance inputs.
-         - charge_mass_mt: float - Tonnes carried by one furnace charge. Charging
-           runs 24 h, so that is a constant rather than an argument.
-         - manual_ores: list[OreInput] | None - Materials available for the manual blend.
+           Optimizer results in display order. The third value is the common
+           furnace-state Si input retained by the fuel-evaluation contract.
+         - shift_baseline: dict | None - The last complete shift's production.
 
     Returns:
          - return None - Renders the comparison tables to Streamlit.
@@ -776,149 +892,100 @@ def _render_blend_comparison(
         return
     # Prefer the last candidate (DE over LP) to seed the manual editor.
     primary_blend = optimizer_candidates[-1][1]
+    compare_ores = case.ores
+    lookback_hours = case.lookback_hours
 
-    manual_ores_by_id = {ore.ore_id: ore for ore in (manual_ores or selected_ores)}
-    manual_ores_by_id.update({ore.ore_id: ore for ore in selected_ores})
     snapshot = provider.get_recent_manual_blend_snapshot(
-        list(manual_ores_by_id.values())
+        compare_ores, lookback_hours=lookback_hours
     )
-    rows_by_ore = {str(row.get("ore_id")): row for row in snapshot.get("rows", [])}
-    compare_ores = selected_ores
 
     st.markdown("##### Manual blend vs optimizer")
     st.caption(
-        "Edit the manual Share (%) to try any burden split. Shares are normalised to "
-        "100% and scaled through the same all-source Fe/material closure as the "
-        "optimizer, so every option is compared on the same basis."
+        "Edit a share to try any burden split. Shares are normalised to 100% and go "
+        "through the same all-source Fe/material closure as the optimizer, so every "
+        "option is compared on the same basis. Manual, Balanced Optimizer and "
+        "Intensive Optimizer all use the currently applied ore prices from Ore Selection; "
+        "fuel is shown at the currently applied fuel prices."
     )
-    start_time, end_time = snapshot.get("start_time"), snapshot.get("end_time")
-    if rows_by_ore and start_time and end_time:
-        st.caption(f"Manual blend seeded from last shift ({start_time} to {end_time}).")
-    elif not rows_by_ore:
-        st.caption(
-            "No last-shift manual blend found; seeded from the optimizer shares."
-        )
-
-    seed_rows = []
-    for ore in compare_ores:
-        seed_share = float(rows_by_ore.get(ore.ore_id, {}).get("share_pct", 0.0) or 0.0)
-        if seed_share <= 0:
-            seed_share = float(primary_blend.shares_pct.get(ore.ore_id, 0.0))
-        seed_rows.append(
-            {
-                "ore_id": ore.ore_id,
-                "ore_name": ore.display_name,
-                "manual_share_pct": seed_share,
-            }
-        )
-    # Seed the editor with shares already normalised to 100%. The blend is
-    # normalised before evaluation, so the "Suggested blend mix" table shows
-    # normalised shares; seeding raw last-shift shares (which sum to <100% when
-    # some materials aren't selected) would show a different % for the same ore
-    # in the editor vs the mix table.
-    _seed_total = sum(row["manual_share_pct"] for row in seed_rows)
-    if _seed_total > 0:
-        for row in seed_rows:
-            row["manual_share_pct"] = round(
-                row["manual_share_pct"] / _seed_total * 100.0, 1
-            )
-    edited_share_df = st.data_editor(
-        pd.DataFrame(seed_rows),
-        hide_index=True,
-        width="stretch",
-        key="bmo_manual_share_editor",
-        column_order=("ore_name", "manual_share_pct"),
-        column_config={
-            "ore_id": None,
-            "ore_name": st.column_config.TextColumn("Ore", disabled=True),
-            "manual_share_pct": st.column_config.NumberColumn(
-                "Manual Share (%)", min_value=0.0, max_value=100.0, step=0.5
-            ),
-        },
+    seed = bmo_service.manual_seed(
+        snapshot, compare_ores, primary_blend, lookback_hours=lookback_hours
     )
+    # Editor on the left, the cost verdict beside it; both are filled below.
+    editor_col, result_col = st.columns([2, 3], gap="large")
+    with editor_col:
+        st.markdown("**Manual burden**")
+        edited_share_df = st.data_editor(
+            pd.DataFrame(seed.rows),
+            hide_index=True,
+            width="stretch",
+            key="bmo_manual_share_editor",
+            column_order=("ore_name", "manual_share_pct"),
+            column_config={
+                "ore_id": None,
+                "ore_name": st.column_config.TextColumn(
+                    "Ore", disabled=True, width="medium"
+                ),
+                "manual_share_pct": st.column_config.NumberColumn(
+                    "Share (%)",
+                    min_value=0.0,
+                    max_value=100.0,
+                    step=0.5,
+                    format="%.1f %%",
+                    width="small",
+                    help="Edit to try another split. Shares are normalised to 100%.",
+                ),
+            },
+        )
     manual_shares_pct = {
         str(row["ore_id"]): float(row["manual_share_pct"] or 0.0)
         for _, row in edited_share_df.iterrows()
     }
     manual_quantities, normalized_total, scale_warnings = (
-        _target_quantities_from_shares(
+        bmo_service.target_quantities_from_shares(
             manual_shares_pct,
             compare_ores,
-            target_fe_mt,
-            target_hot_metal_mt=target_production_mt,
-            fuel_ash_inputs=fuel_ash_inputs,
-            flux_inputs=flux_inputs,
-            dust_inputs=dust_inputs,
-            slag_balance_settings=slag_balance_settings,
-            charge_mass_mt=charge_mass_mt,
+            case.target_fe_mt,
+            target_hot_metal_mt=case.target_production_mt,
+            fuel_ash_inputs=case.fuel_ash_inputs,
+            flux_inputs=case.flux_inputs,
+            dust_inputs=case.dust_inputs,
+            slag_balance_settings=case.slag_balance_settings,
+            charge_mass_mt=case.charge_mass_mt,
         )
     )
-    if normalized_total > 0:
-        st.caption(
-            f"Entered manual shares sum to {normalized_total:,.1f}% (normalised to 100%)."
-        )
-    for warning in scale_warnings:
-        st.warning(warning)
+    with editor_col:
+        if normalized_total > 0:
+            st.caption(
+                f"Shares entered total {normalized_total:,.1f}%, normalised to 100%. "
+                + seed.note
+            )
+        else:
+            st.caption(seed.note)
+        for warning in scale_warnings:
+            st.warning(warning)
 
     manual_blend = None
-    manual_si: float | None = None
+    manual_si = case.live_si_pct
     if manual_quantities:
         try:
-            (
-                model_service,
-                process_context,
-                history_df,
-                _bundle_status,
-                fuel_warnings,
-            ) = _load_fuel_prediction_context(provider)
-            manual_si = _predict_blend_si(
-                ores=compare_ores,
-                quantities_mt=manual_quantities,
-                process_context=process_context,
-                history_df=history_df,
-                hot_metal_target_mt=target_production_mt,
-            )
-            # The manual blend describes current operation, so it is also the
-            # best available "current burden" for the correction's reference.
-            # Persisting it lets the next optimizer run anchor the oxygen and Si
-            # terms to a real burden instead of switching them off.
+            fuel_context = _load_fuel_prediction_context(provider)
+            fuel_warnings = fuel_context[4]
+            # The live furnace forecast is independent of candidate burden. If
+            # the optional Si correction is ever enabled, using the same causal
+            # furnace value on both sides gives the honest zero blend response.
             st.session_state["bmo_manual_quantities_mt"] = dict(manual_quantities)
-            st.session_state["bmo_manual_si"] = manual_si
-            manual_blend = evaluate_blend_with_fuel_prediction(
-                ores=compare_ores,
+            manual_blend = bmo_service.evaluate_manual_blend(
+                case,
+                compare_ores=compare_ores,
                 quantities_mt=manual_quantities,
-                feo_in_slag_pct=feo_in_slag_pct,
-                model_service=model_service,
-                process_context=process_context,
-                history_df=history_df,
-                fuel_ash_inputs=fuel_ash_inputs,
-                flux_inputs=flux_inputs,
-                dust_inputs=dust_inputs,
-                slag_balance_settings=slag_balance_settings,
-                hot_metal_target_mt=target_production_mt,
-                # Manual blend = current operation: show the realised fuel cost
-                # from the actual current rates (Fuel Ash table, seeded from the
-                # latest static-dataset row) at current prices. Optimized blends
-                # instead convert the ML-predicted cost (default "model_cost").
-                fuel_rate_basis="inputs",
-                # Computed and shown but not applied (apply_to_manual_blend is
-                # false): the manual blend is the realised-cost reference, and a
-                # large correction here is the clearest signal that the reference
-                # operating point itself is mis-set.
-                coke_correction_settings=coke_correction_settings,
-                coke_correction_reference=_build_coke_correction_reference(
-                    settings=coke_correction_settings,
-                    observed_slag_rate_kg_per_thm=observed_slag_rate,
-                    flux_inputs=flux_inputs,
-                    hot_metal_target_mt=target_production_mt,
-                    process_context=process_context,
-                    current_quantities_mt=manual_quantities,
-                    ores=compare_ores,
-                    current_si_pct=manual_si,
-                ),
-                hot_metal_si_pct=manual_si,
-                charge_mass_mt=charge_mass_mt,
+                fuel_context=fuel_context,
+                manual_si=manual_si,
             )
+            # Persisted so the furnace commentary below can state the optimizer's
+            # proposal as a DELTA against what the plant is actually running.
+            # Without it the model can only describe levels, which an operator
+            # already knows.
+            st.session_state["bmo_manual_blend"] = manual_blend
             for warning in fuel_warnings:
                 st.warning(str(warning))
         except Exception as exc:  # noqa: BLE001
@@ -931,235 +998,156 @@ def _render_blend_comparison(
     options.extend(optimizer_candidates)
     if len(options) < 2:
         return
-    labels = [label for label, _, _ in options]
-    charging_by_blend_id = {
-        id(blend): compute_charging_requirements(
-            blend,
-            charge_mass_mt=charge_mass_mt,
-        )
-        for _, blend, _ in options
-    }
-
-    def _charging_value(blend: Any, key: str) -> float | None:
-        value = charging_by_blend_id[id(blend)].get(key)
-        return float(value) if value is not None else None
-
-    # ---- Inputs: suggested blend mix (Share %), LP and DE side by side ----
-    st.markdown("###### Suggested blend mix (Share %)")
-    mix_rows = []
-    for ore in compare_ores:
-        row: dict[str, Any] = {"Ore": ore.display_name}
-        for label, blend, _ in options:
-            row[label] = float(blend.shares_pct.get(ore.ore_id, 0.0))
-        mix_rows.append(row)
-    st.dataframe(
-        pd.DataFrame(mix_rows),
-        hide_index=True,
-        width="stretch",
-        column_config={
-            label: st.column_config.NumberColumn(label, format="%.1f")
-            for label in labels
-        },
+    view = bmo_service.comparison_view(
+        options=options,
+        optimizer_candidates=optimizer_candidates,
+        manual_blend=manual_blend,
+        compare_ores=compare_ores,
+        charge_mass_mt=case.charge_mass_mt,
+        shift_baseline=shift_baseline,
+        rows_by_ore=seed.rows_by_ore,
+        use_last_shift=seed.use_last_shift,
     )
+    baseline = view.baseline
+    baseline_mt = baseline.get("daily_production_mt")
 
-    # ---- Outputs: the KPIs an operator decides on ----
-    def _basicity(blend: Any, denom_key: str, attr: str) -> float | None:
-        if float(blend.diagnostics.get(denom_key, 0.0) or 0.0) <= 0:
-            return None
-        return float(getattr(blend, attr, 0.0) or 0.0)
-
-    def _rate_field(blend: Any, estimate_key: str, field: str) -> float | None:
-        value = (blend.diagnostics.get(estimate_key) or {}).get(field)
-        try:
-            return float(value) if value is not None else None
-        except (TypeError, ValueError):
-            return None
-
-    def _fuel_rate_total(blend: Any) -> float | None:
-        return _rate_field(blend, "fuel_rate_estimate", "total_fuel_rate_kg_thm")
-
-    # Fuel + total costs are shown re-priced at the operator's current fuel
-    # prices when available (display-only; the optimizer used baseline prices).
-    def _display_fuel(blend: Any) -> float:
-        adjusted = blend.diagnostics.get("adjusted_fuel_cost_per_thm_rs")
-        return (
-            float(adjusted)
-            if adjusted is not None
-            else float(blend.fuel_cost_per_thm_rs)
-        )
-
-    def _flux_cost(blend: Any) -> float:
-        return float(blend.diagnostics.get("flux_cost_per_thm_rs", 0.0) or 0.0)
-
-    def _display_total(blend: Any) -> float:
-        # Total = ore + (re-priced) fuel + optimizer-added flux, so the cheapest
-        # option and the saving vs manual account for the flux spend too.
-        adjusted = blend.diagnostics.get("adjusted_objective_rs_per_thm")
-        base = (
-            float(adjusted)
-            if adjusted is not None
-            else float(blend.objective_rs_per_thm)
-        )
-        return base + _flux_cost(blend)
-
-    # (row label, accessor(blend, si) -> value | None, format string)
-    metric_specs = [
-        (
-            "Production",
-            lambda b, si: float(b.diagnostics.get("hot_metal_target_mt", 0.0) or 0.0),
-            "{:,.1f} MT",
-        ),
-        ("Total Cost (Rs/THM)", lambda b, si: _display_total(b), "{:,.0f}"),
-        ("Ore Cost (Rs/THM)", lambda b, si: b.ore_cost_per_thm_rs, "{:,.0f}"),
-        (
-            "Flux Rate (kg/THM)",
-            lambda b, si: _charging_value(b, "flux_rate_kg_per_thm"),
-            "{:,.1f}",
-        ),
-        (
-            "Coke in Charges (MT)",
-            lambda b, si: _charging_value(b, "coke_total_mt"),
-            "{:,.1f}",
-        ),
-        (
-            "Nut Coke in Charges (MT)",
-            lambda b, si: _charging_value(b, "nut_coke_total_mt"),
-            "{:,.1f}",
-        ),
-        (
-            "PCI in Charges (MT)",
-            lambda b, si: _charging_value(b, "pci_total_mt"),
-            "{:,.1f}",
-        ),
-        (
-            "Required Charges (/hr)",
-            lambda b, si: _charging_value(b, "required_charges_per_hour"),
-            "{:,.2f}",
-        ),
-        (
-            "Chemical Hotmetal per Charge (MT)",
-            lambda b, si: _charging_value(b, "chemical_hot_metal_per_charge_mt"),
-            "{:,.2f}",
-        ),
-        # 1-decimal so small but real blend-to-blend differences aren't hidden by
-        # rounding (the fuel model is only weakly blend-sensitive -- see the help
-        # note on the outcomes table).
-        ("Fuel Cost (Rs/THM)", lambda b, si: _display_fuel(b), "{:,.1f}"),
-        ("Flux Cost (Rs/THM)", lambda b, si: _flux_cost(b), "{:,.1f}"),
-        ("Fuel Rate (kg/THM)", lambda b, si: _fuel_rate_total(b), "{:,.1f}"),
-        # Uncorrected and corrected side by side: a correction is only worth
-        # trusting if the number it replaced is still visible next to it.
-        (
-            "Coke Rate, uncorrected (kg/THM)",
-            lambda b, si: _rate_field(
-                b, "fuel_rate_estimate_anchor", "coke_rate_kg_thm"
-            ),
-            "{:,.1f}",
-        ),
-        (
-            "Coke Rate, corrected (kg/THM)",
-            lambda b, si: _rate_field(b, "fuel_rate_estimate", "coke_rate_kg_thm"),
-            "{:,.1f}",
-        ),
-        (
-            "Coke Correction (kg/THM)",
-            lambda b, si: (
-                float(b.diagnostics["coke_correction_delta_kg_thm"])
-                if "coke_correction_delta_kg_thm" in b.diagnostics
-                else None
-            ),
-            "{:+,.1f}",
-        ),
-        ("Hot-Metal Si (%)", lambda b, si: si, "{:,.3f}"),
-        (
-            "Slag Basicity (CaO/SiO2)",
-            lambda b, si: _basicity(b, "slag_basicity_denominator_mt", "slag_basicity"),
-            "{:,.3f}",
-        ),
-        (
-            # Constrained. Plant runs ~1.31.
-            "Slag T-Basicity (CaO+MgO)/SiO2",
-            lambda b, si: _basicity(
-                b, "slag_t_basicity_denominator_mt", "slag_t_basicity"
-            ),
-            "{:,.3f}",
-        ),
-        (
-            # Display only. Reads ~0.84 at the plant, not ~1.31, because Al2O3
-            # joins the denominator - the two are easily mistaken for each other.
-            "IB4 (CaO+MgO)/(SiO2+Al2O3)",
-            lambda b, si: _basicity(b, "slag_ib4_denominator_mt", "slag_ib4"),
-            "{:,.3f}",
-        ),
-        ("Slag Rate (kg/THM)", lambda b, si: b.slag_rate_kg_per_thm, "{:,.0f}"),
-        (
-            "Slag Al2O3 (%)",
-            lambda b, si: _basicity(
-                b, "slag_chemistry_denominator_mt", "slag_al2o3_pct"
-            ),
-            "{:,.2f}",
-        ),
-        (
-            "Slag MgO (%)",
-            lambda b, si: _basicity(b, "slag_chemistry_denominator_mt", "slag_mgo_pct"),
-            "{:,.2f}",
-        ),
-        (
-            "Slag MgO/Al2O3",
-            lambda b, si: _basicity(
-                b, "slag_mgo_al2o3_denominator_mt", "slag_mgo_al2o3_ratio"
-            ),
-            "{:,.3f}",
-        ),
-    ]
-    out_rows = []
-    for row_label, accessor, fmt in metric_specs:
-        row = {"Outcome": row_label}
-        for label, blend, si in options:
-            value = accessor(blend, si)
-            row[label] = fmt.format(value) if isinstance(value, (int, float)) else "n/a"
-        out_rows.append(row)
-    st.markdown("###### Key outcomes")
-    st.dataframe(
-        pd.DataFrame(out_rows),
-        hide_index=True,
-        width="stretch",
-        column_config={
-            "Outcome": st.column_config.Column(
-                "Outcome",
-                help=(
-                    "Manual Fuel Cost is the realised cost: actual current "
-                    "coke/nut-coke/PCI rates at current prices. LP/DE Fuel Cost "
-                    "converts the ML-predicted fuel cost for that blend to "
-                    "current prices; the optimizer itself still minimises the "
-                    "model's baseline-price objective. Fuel Rate is the physical "
-                    "rate basis behind each display."
-                ),
-            ),
-        },
-    )
-
-    # Headline: cheapest option by total cost + optimizer saving vs the manual
-    # blend, both at the operator's current fuel prices (display-only).
-    cheapest_label = min(options, key=lambda option: _display_total(option[1]))[0]
-    cols = st.columns(len(options))
-    for col, (label, blend, _) in zip(cols, options):
-        col.metric(
-            f"{label} (Rs/THM)",
-            f"{_display_total(blend):,.0f}",
-            delta="cheapest" if label == cheapest_label else None,
-            delta_color="normal" if label == cheapest_label else "off",
-        )
-    if manual_blend is not None:
-        best_optimizer = min(
-            (blend for _, blend, _ in optimizer_candidates),
-            key=_display_total,
-        )
-        saving = _display_total(manual_blend) - _display_total(best_optimizer)
+    # Headline FIRST. The cheapest option and the saving are the decision; the
+    # detail below is the justification, and reading order should match.
+    with result_col:
+        st.markdown("**Total cost per tonne of hot metal, and production**")
+        with st.container(border=True):
+            cols = st.columns(len(view.headlines))
+            for col, headline in zip(cols, view.headlines):
+                col.metric(
+                    f"{headline.label} (Rs/THM)",
+                    f"{headline.total_rs_per_thm:,.0f}",
+                    help="Ore + fuel at the currently applied prices + any flux "
+                    "the optimizer added.",
+                )
+                change = headline.production_change_pct
+                if headline.is_manual and baseline_mt is not None:
+                    col.caption(f"{headline.production_mt:,.0f} MT/day · last shift")
+                elif change is not None:
+                    col.caption(
+                        f"{headline.production_mt:,.0f} MT/day · Δ Production "
+                        f"{headline.production_delta_mt:+,.0f} MT/day ({change:+.1f}%)"
+                    )
+                else:
+                    col.caption(f"{headline.production_mt:,.0f} MT/day")
+            for headline in view.headlines:
+                change = headline.production_change_pct
+                if headline.is_manual or change is None:
+                    continue
+                st.badge(
+                    f"{headline.label}: Δ Production {headline.production_delta_mt:+,.0f} MT/day "
+                    f"({change:+.1f}%) vs last shift, {float(baseline_mt):,.0f} to "
+                    f"{headline.production_mt:,.0f} MT/day",
+                    icon=(
+                        ":material/trending_up:"
+                        if change >= 0
+                        else ":material/trending_down:"
+                    ),
+                    color="green" if change >= 0 else "orange",
+                    help=(
+                        f"Last shift is {baseline.get('description', '')}: "
+                        f"{float(baseline.get('charges_per_hour') or 0):,.2f} charges/hr "
+                        f"x {float(baseline.get('hm_per_charge_mt') or 0):,.2f} t hot "
+                        f"metal per charge x 24 ({baseline.get('source', '')})."
+                    ),
+                )
+            if view.saving is not None:
+                best_label, saving = view.saving
+                if saving > 0:
+                    st.badge(
+                        f"{best_label} saves {saving:,.0f} Rs/THM against the manual blend",
+                        icon=":material/savings:",
+                        color="green",
+                    )
+                elif saving < 0:
+                    st.badge(
+                        f"Manual blend is {-saving:,.0f} Rs/THM cheaper than the "
+                        f"best optimizer blend ({best_label})",
+                        icon=":material/check_circle:",
+                        color="blue",
+                    )
+                else:
+                    st.badge(
+                        "Manual blend matches the best optimizer cost",
+                        icon=":material/drag_handle:",
+                        color="gray",
+                    )
         st.caption(
-            f"Best optimizer blend is {saving:+,.0f} Rs/THM vs the manual blend "
-            "(positive = optimizer is cheaper)."
+            "Details by topic below; the lowest cost in each cost row is highlighted."
         )
+
+    st.markdown("###### Key outcomes")
+    outcome_tabs = st.tabs([*view.groups, "🧱 Mix"])
+    with outcome_tabs[-1]:
+        mix_frame = view.mix
+        st.dataframe(
+            mix_frame,
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "Ore": st.column_config.TextColumn("Ore", width="medium"),
+                **{
+                    column: st.column_config.NumberColumn(
+                        column,
+                        format="%.1f %%" if column.endswith("(%)") else "localized",
+                    )
+                    for column in mix_frame.columns
+                    if column != "Ore"
+                },
+            },
+        )
+        st.caption(
+            "Share of the burden and wet tonnes per day for each option. "
+            + (
+                "Manual tonnage is what was actually charged over the last "
+                f"{lookback_hours:g} hours, as a daily rate; "
+                if view.manual_actual_tonnage
+                else ""
+            )
+            + "optimizer tonnage is each solution's charge per day at its target "
+            "production."
+        )
+    for tab, (group_name, outcome) in zip(outcome_tabs, view.groups.items()):
+        with tab:
+            if group_name == "🚚 Charging" and baseline_mt is not None:
+                st.caption(
+                    f"Manual production is the last complete shift's rate "
+                    f"({baseline.get('description', '')}, charges/hr x hot metal "
+                    "per charge x 24). The other Manual rows are evaluated at the "
+                    "target production, like the optimizer columns."
+                )
+            frame = outcome.frame()
+            if len(frame.index) == 0:
+                st.caption("Nothing to show for this group.")
+                continue
+
+            def _highlight_best(
+                row: pd.Series, outcome: bmo_service.OutcomeRows = outcome
+            ) -> list[str]:
+                best = outcome.best(row.name)
+                return [
+                    "background-color: rgba(18,184,134,0.16); font-weight: 600"
+                    if column in best
+                    else ""
+                    for column in row.index
+                ]
+
+            st.dataframe(
+                frame.style.apply(_highlight_best, axis=1),
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "Outcome": st.column_config.TextColumn("Outcome", width="medium"),
+                    **{
+                        label: st.column_config.TextColumn(label, alignment="right")
+                        for label in view.labels
+                    },
+                },
+            )
 
 
 @fragment
@@ -1169,9 +1157,8 @@ def _render_data_diagnostics(
     ore_diagnostics: dict[str, Any],
     hm_snapshot: dict[str, Any],
     edited_ore_df: pd.DataFrame,
-    expanded: bool,
 ) -> None:
-    with st.expander("Data Diagnostics", expanded=expanded):
+    with st.expander("Data Diagnostics", expanded=False):
         if st.button("Load diagnostics", key="bmo_load_diagnostics"):
             st.session_state["bmo_diagnostics_loaded"] = True
         if st.button("Refresh diagnostics", key="bmo_refresh_diagnostics"):
@@ -1212,6 +1199,7 @@ def _render_data_diagnostics(
         fuel_analysis = diagnostics.get("fuel_analysis", {})
         hm = diagnostics.get("hm_slag", {})
         dpr = diagnostics.get("dpr", {})
+        dust = diagnostics.get("dust", {})
         history = diagnostics.get("history", {})
         process = diagnostics.get("process", {})
         flux = diagnostics.get("flux", {})
@@ -1259,6 +1247,18 @@ def _render_data_diagnostics(
                     "timestamp/window": f"{dpr.get('start_time', '')} -> {dpr.get('end_time', '')}",
                     "rows": dpr.get("row_count", 0),
                     "note": f"slag={dpr.get('slag_generation_mt', 0.0):.1f} MT, HM={dpr.get('total_hot_metal_mt', 0.0):.1f} MT",
+                },
+                {
+                    "area": "dpr_top_gas_dust",
+                    "source": dust.get("source", "offline_feed.dpr_data"),
+                    "timestamp/window": f"{dust.get('start_time', '')} -> {dust.get('end_time', '')}",
+                    "rows": dust.get("dpr_rows", 0),
+                    "note": ", ".join(
+                        f"{r.get('dust_id')} {float(r.get('kg_per_charge', 0.0)):.0f} kg/charge "
+                        f"over {r.get('days', 0)} d"
+                        for r in dust.get("rows", [])
+                    )
+                    or dust.get("error", "no DPR dust; configured rows"),
                 },
                 {
                     "area": "static_ml_dataset",
@@ -1339,7 +1339,7 @@ def _get_model_service() -> FuelUnitCostModelService:
     """
     Create or return the cached BMO fuel-cost model service.
 
-    Loading the XGBoost model, scaler, and selected feature list is relatively
+    Loading the non-linear model, scaler, and selected feature list is relatively
     expensive. Caching the service keeps model artifacts warm while allowing
     each candidate blend to request fresh predictions.
 
@@ -1350,48 +1350,666 @@ def _get_model_service() -> FuelUnitCostModelService:
          - return FuelUnitCostModelService - Cached fuel-cost prediction service.
     """
 
-    bmo_cfg = _get_bmo_config()
-    runtime_cfg = build_runtime_config(bmo_cfg)
-    bundle_cfg = dict(runtime_cfg.get("model_bundle", {}))
-    bundle_cfg.setdefault(
-        "missing_feature_policy",
-        runtime_cfg.get("feature_policy", {}).get(
-            "missing_feature_policy", "default_warn"
-        ),
+    return case_service.fuel_model_service(_get_bmo_config())
+
+
+def _data_driven_coke_config() -> dict[str, Any]:
+    return dict(_get_bmo_config().get("data_driven_coke", {}) or {})
+
+
+def _charged_dataset_path() -> Path:
+    return _repo_path(
+        str(
+            _data_driven_coke_config().get(
+                "dataset_path", "src/assets/data/furnace_dataset.csv"
+            )
+        )
     )
-    return FuelUnitCostModelService(
-        bundle_cfg=bundle_cfg,
-        fallback_cfg=bmo_cfg.get("fallback_fuel_model", {}),
-    )
+
+
+def _charged_cfg() -> dict[str, Any]:
+    return dict(_data_driven_coke_config().get("charged_4h", {}) or {})
+
+
+def _charged_storage() -> Path:
+    return _repo_path(str(_charged_cfg().get("storage_dir", "src/storage/bmo_charged_coke")))
+
+
+def _charged_default_bundle() -> Path:
+    return _repo_path(str(_charged_cfg().get("bundle_dir", "src/assets/models/bmo_charged_coke/20261007_0400")))
 
 
 @_resource_cache(show_spinner=False)
-def _get_si_service() -> SiPredictionService:
-    """
-    Create or return the cached hot-metal Si prediction service.
+def _load_charged_engine(bundle_path: str) -> ChargedCokeEngine:
+    """One model, policy and physics per bundle directory, loaded once."""
 
-    Si is predicted for the baseline and DE blends as a display-only signal and
-    is never used as an optimization objective or constraint. Caching keeps the
-    Si model artifacts warm across reruns.
-
-    Returns:
-         - return SiPredictionService - Cached Si prediction service.
-    """
-
-    bmo_cfg = _get_bmo_config()
-    return SiPredictionService(bundle_cfg=bmo_cfg.get("si_model_bundle", {}))
+    return ChargedCokeEngine.load(bundle_path)
 
 
-def _render_si_metric(si_value: float | None) -> None:
-    """Render the display-only predicted hot-metal Si for a blend."""
+def _get_charged_engine() -> ChargedCokeEngine:
+    """The accepted charged-coke model, or the one shipped with the app."""
 
-    if si_value is None:
-        return
-    st.metric("Predicted Hot-Metal Si", f"{si_value:.3f} %")
-    st.caption(
-        "Advisory only - standalone Si model; not an optimization objective or "
-        "constraint and does not affect the blend decision."
+    return _load_charged_engine(str(active_charged_bundle(_charged_storage(), _charged_default_bundle())))
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _charged_recent(dataset_path: str, dataset_mtime_ns: int, bundle_path: str, end_row: str) -> pd.DataFrame:
+    """The active model's last 7 days, replayed hour by hour (cached per data/model version)."""
+
+    from utils.bmo.charged_coke.service import recent_forecasts
+
+    source = _charged_source_frame(dataset_path, dataset_mtime_ns)
+    return recent_forecasts(source, _load_charged_engine(bundle_path), end=pd.Timestamp(end_row), days=7)
+
+
+@_resource_cache(show_spinner=False)
+def _charged_source_frame(dataset_path: str, dataset_mtime_ns: int) -> pd.DataFrame:
+    """The published hourly dataset, read once per file version."""
+
+    del dataset_mtime_ns
+    return pd.read_csv(dataset_path, parse_dates=["time"]).set_index("time")
+
+
+def _charged_prediction_for_page(
+    *,
+    pci_override: float | None,
+    nut_override: float | None,
+    slag_response_coefficient: float,
+    force_predict: bool,
+) -> tuple[ChargedCokePrediction, dict[str, Any]]:
+    """The charged forecast for the BMO level (``services.bmo.charged_prediction``): read
+    from the ledger while the worker issues it (SV-1.5), else issued here once per
+    completed hour (``bmo.forecast_issuer``)."""
+
+    from utils.bmo.charged_coke.bmo import _built_at
+
+    dataset_path = _charged_dataset_path()
+    mtime = int(dataset_path.stat().st_mtime_ns) if dataset_path.is_file() else 0
+    return bmo_service.charged_prediction(
+        cfg=_get_bmo_config(),
+        source=_charged_source_frame(str(dataset_path), mtime),
+        engine=_get_charged_engine(),
+        storage=_charged_storage(),
+        built_at=_built_at(dataset_path.parent / "cache_meta.json"),
+        now=pd.Timestamp.now(tz="Asia/Kolkata").tz_localize(None),
+        pci_override=pci_override,
+        nut_override=nut_override,
+        slag_response_coefficient=slag_response_coefficient,
+        force_predict=force_predict,
     )
+
+
+def _si_furnace_paths(
+    bmo_cfg: Mapping[str, Any],
+) -> tuple[str, Path, Path, Path]:
+    """Independent production-forecast mode and paths (never legacy Si paths)."""
+
+    paths = forecast_service.si_paths(bmo_cfg)
+    return paths.mode, paths.default_bundle, paths.storage_dir, paths.static_dataset
+
+
+@_resource_cache(show_spinner=False)
+def _get_si_furnace_service(
+    bundle_path: str,
+    storage_path: str,
+    forest_mtime_ns: int,
+) -> SiliconForecastService:
+    del forest_mtime_ns
+    return SiliconForecastService(
+        bundle_dir=bundle_path,
+        storage_dir=storage_path,
+        furnace_id="BF2",
+    )
+
+
+@_data_cache(ttl=300, show_spinner=False)
+def _issue_si_furnace_forecast(
+    *,
+    mode: str,
+    bundle_path: str,
+    storage_path: str,
+    static_dataset_path: str,
+    origin_at: str,
+    source_cache_version: int,
+    forest_mtime_ns: int,
+) -> dict[str, Any]:
+    """Fetch/issue once per origin, active version and explicit refresh token (when
+    page 9 issues: ``bmo.forecast_issuer`` page, or auto without a worker)."""
+
+    del source_cache_version, mode, bundle_path, storage_path, static_dataset_path, forest_mtime_ns
+    return bmo_service.issue_si_for_page(origin_at, _get_bmo_config())
+
+
+@_data_cache(ttl=600, show_spinner=False)
+def _replay_si_furnace_history(
+    *,
+    bundle_path: str,
+    storage_path: str,
+    static_dataset_path: str,
+    history_end_at: str,
+    source_cache_version: int,
+    forest_mtime_ns: int,
+) -> dict[str, Any]:
+    """Causally replay the active model for the trend; never write live issues."""
+
+    del source_cache_version
+    return bmo_service.replay_si_history(
+        service=_get_si_furnace_service(bundle_path, storage_path, forest_mtime_ns),
+        make_source=lambda: LiveSiliconForecastSource(
+            bundle_dir=bundle_path,
+            static_dataset_path=static_dataset_path,
+        ),
+        history_end_at=history_end_at,
+    )
+
+
+def _si_furnace_forecast_for_page(
+    bmo_cfg: Mapping[str, Any], *, source_cache_version: int
+) -> tuple[str, dict[str, Any] | None, str | None]:
+    """Return the global production forecast without touching blend Si state.
+
+    Read from the ledger while the worker issues it (SV-1.5), else issued here
+    (``bmo.forecast_issuer``; ``services.bmo.si_forecast_for_page``). The third
+    value is a note on the record shown when it is not the current origin's.
+    """
+
+    # TestBMO rewrites this key to testbmo_ui_frozen. A loaded sandbox must show
+    # the archived result and must never query today's production feeds.
+    frozen = st.session_state.get("bmo_ui_frozen") is not None
+    view = bmo_service.si_forecast_for_page(
+        bmo_cfg,
+        frozen=frozen,
+        frozen_record=st.session_state.get("bmo_si_furnace_forecast"),
+        now=pd.Timestamp.now(tz="Asia/Kolkata"),
+        source_cache_version=int(source_cache_version),
+    )
+    if view.mode == "legacy" or frozen:
+        return view.mode, view.record, view.note
+    record = (
+        _issue_si_furnace_forecast(**view.issue)
+        if view.issue is not None
+        else view.record
+    )
+    st.session_state["bmo_si_furnace_forecast"] = record
+    return view.mode, record, view.note
+
+
+@st.fragment(run_every=300)
+def _render_live_si_furnace_panel(
+    bmo_cfg: Mapping[str, Any], *, source_cache_version: int
+) -> None:
+    """Refresh only the advisory Si panel every five minutes."""
+
+    mode, record, note = _si_furnace_forecast_for_page(
+        bmo_cfg, source_cache_version=source_cache_version
+    )
+    if mode == "legacy" or record is None:
+        if note:
+            st.caption(note)
+        return
+    if note:
+        st.caption(note)
+    _mode, default_bundle, storage_dir, static_dataset = _si_furnace_paths(bmo_cfg)
+    history: dict[str, Any] = {
+        "forecasts": pd.DataFrame(),
+        "actuals": pd.DataFrame(),
+        "scored": pd.DataFrame(),
+        "error": None,
+    }
+    # A sandbox snapshot must never reach into today's production databases.
+    if st.session_state.get("bmo_ui_frozen") is None:
+        active = active_si_bundle(storage_dir, default_bundle)
+        try:
+            model_mtime = int((active / "manifest.json").stat().st_mtime_ns)
+        except OSError:
+            model_mtime = 0
+        history_end = pd.Timestamp.now(tz="Asia/Kolkata").floor("10min")
+        history = _replay_si_furnace_history(
+            bundle_path=str(active),
+            storage_path=str(storage_dir),
+            static_dataset_path=str(static_dataset),
+            history_end_at=history_end.isoformat(),
+            source_cache_version=int(source_cache_version),
+            forest_mtime_ns=model_mtime,
+        )
+    render_si_furnace_forecast(
+        record,
+        storage_dir=storage_dir,
+        default_bundle=default_bundle,
+        static_dataset_path=static_dataset,
+        can_manage=bool(is_admin() or is_supervisor()),
+        user=str(st.session_state.get("auth_user") or "unknown"),
+        on_change=_clear_bmo_results,
+        replay_forecasts=history["forecasts"],
+        raw_actuals=history["actuals"],
+        replay_scored=history["scored"],
+        history_error=history["error"],
+    )
+
+
+def _render_energy_assumptions() -> None:
+    """Every energy-balance number the plant has not measured, as an input table.
+
+    These are the figures currently carrying literature or assumed values. The
+    balance's structure is an accounting identity and needs no calibration, but
+    these scalars do, and each one silently scales a real term. Putting them in
+    front of the operator is the only way a guess ever gets replaced by a
+    measurement.
+
+    Physics is deliberately absent from this table - iron oxide reduction
+    enthalpy, calorific values, molar volume. Overriding those would be breaking
+    the balance rather than calibrating it.
+    """
+
+    from utils.energy_balance.assumptions import (
+        BY_KEY,
+        current_values,
+        load_overrides,
+        save_overrides,
+    )
+
+    with st.expander("Plant assumptions — operator input", expanded=False):
+        st.caption(
+            "Values the plant has not measured. Anything you enter here is used "
+            "by the Physics-Driven model and the process recommendation, and is "
+            "remembered between sessions. Leave a row alone to keep the shipped "
+            "default."
+        )
+
+        rows = current_values()
+        assumed = sum(1 for r in rows if r["Source"] == "assumed")
+        supplied = sum(1 for r in rows if r["Source"] == "operator")
+        cols = st.columns(3)
+        cols[0].metric("Parameters", len(rows))
+        cols[1].metric("Still assumed", assumed)
+        cols[2].metric("You have supplied", supplied)
+
+        frame = pd.DataFrame(rows)
+        edited = st.data_editor(
+            frame[
+                [
+                    "Parameter",
+                    "Value",
+                    "Unit",
+                    "Source",
+                    "Default",
+                    "Basis",
+                    "Why it matters",
+                ]
+            ],
+            hide_index=True,
+            use_container_width=True,
+            key="energy_assumptions_editor",
+            column_config={
+                "Value": st.column_config.NumberColumn(
+                    "Value",
+                    help="Your figure. Bounds are enforced on save.",
+                    format="%.3f",
+                ),
+                "Source": st.column_config.TextColumn("Source", disabled=True),
+                "Default": st.column_config.NumberColumn(
+                    "Shipped", disabled=True, format="%.3f"
+                ),
+                "Unit": st.column_config.TextColumn("Unit", disabled=True),
+                "Parameter": st.column_config.TextColumn("Parameter", disabled=True),
+                "Basis": st.column_config.TextColumn(
+                    "Where the default came from", disabled=True, width="large"
+                ),
+                "Why it matters": st.column_config.TextColumn(
+                    "Why it matters", disabled=True, width="large"
+                ),
+            },
+        )
+
+        left, right = st.columns([1, 1])
+        if left.button("Save assumptions", key="save_energy_assumptions"):
+            # Match rows by position: Parameter is disabled, so the editor
+            # cannot reorder or rename them.
+            updated = {
+                rows[i]["key"]: float(value)
+                for i, value in enumerate(edited["Value"].tolist())
+            }
+            out_of_range = [
+                BY_KEY[key].label
+                for key, value in updated.items()
+                if not (BY_KEY[key].minimum <= value <= BY_KEY[key].maximum)
+            ]
+            path = save_overrides(updated)
+            if out_of_range:
+                st.warning(
+                    "Clamped to their physical bounds: " + ", ".join(out_of_range)
+                )
+            st.success(f"Saved to {path.name}. Re-run the optimiser to apply.")
+        if right.button("Reset to shipped defaults", key="reset_energy_assumptions"):
+            save_overrides({})
+            st.success("Reset. Re-run the optimiser to apply.")
+
+        if load_overrides():
+            st.caption(
+                "⚠️ Operator values are in force. The worked example in "
+                "`docs/energy_balance_calculation_procedure.md` was generated "
+                "with the shipped defaults, so it will no longer match exactly."
+            )
+        st.caption(
+            "Highest-impact unknowns are listed first. The two dust-carbon rows "
+            "are the weakest numbers in the whole balance — one lab analysis of "
+            "each dust stream would settle them."
+        )
+
+
+def _render_process_recommendation(
+    blend: Any,
+    *,
+    label: str,
+    hot_metal_mt: float,
+    ores: list[Any],
+    hm_chem_values: dict[str, float],
+    hm_snapshot: dict[str, Any],
+    flux_inputs: list[Any],
+    fuel_ash_inputs: list[Any],
+) -> None:
+    """Layer 2: control settings for the blend Layer 1 has just chosen.
+
+    The blend is an input. This section never reconsiders it - it asks only
+    what blast settings supply the energy that blend demands, at least fuel
+    cost.
+    """
+
+    st.markdown("##### Recommended process parameters")
+    snapshot = _live_process_snapshot()
+    # The live tags, the blend's fuel rates and the PCI the balance uses
+    # (live tag or override, never the Fuel Ash box) come from services.bmo.
+    basis = bmo_service.control_basis(
+        blend, snapshot=snapshot, live_pci=_effective_pci_kg_thm(snapshot)
+    )
+    if basis.unavailable:
+        st.info(basis.unavailable)
+        return
+    fuel_rates = basis.fuel_rates
+    if basis.pci_note:
+        st.caption(basis.pci_note)
+    try:
+        energy_inputs, current = bmo_service.control_inputs(
+            blend,
+            basis,
+            hot_metal_mt=hot_metal_mt,
+            ores=ores,
+            hm_chem_values=hm_chem_values,
+            hm_snapshot=hm_snapshot,
+            flux_inputs=flux_inputs,
+            fuel_ash_inputs=fuel_ash_inputs,
+            snapshot=snapshot,
+        )
+        release_pci = st.checkbox(
+            "Allow PCI to move",
+            value=False,
+            key=f"bmo_pr_pci_{label}",
+            help="PCI is held by default. Release it only when you intend to change it.",
+        )
+        recommendation = bmo_service.recommend_process(
+            energy_inputs,
+            current,
+            fuel_ash_inputs=fuel_ash_inputs,
+            release_pci=release_pci,
+        )
+    except Exception as exc:  # noqa: BLE001 - never break the blend result pane
+        log.warning("Process recommendation failed: %s", exc)
+        st.warning(f"Could not compute process parameters: {exc}")
+        return
+
+    # The energy balance predicts coke with the right shape but the wrong level
+    # - +19.7 kg/tHM over 239 days. A rolling offset fitted on recent plant
+    # history takes MAPE from 7.2% to 3.4%. Applied AFTER the optimise, because
+    # a constant shift cannot change which controls win, only the reported
+    # level. See utils/bmo/coke_calibration.py.
+    from utils.bmo.coke_calibration import load_calibration
+
+    calib = load_calibration()
+    coke_shown = calib.apply(recommendation.coke_rate_kg_per_thm)
+    coke_now = calib.apply(recommendation.current_coke_rate_kg_per_thm)
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric(
+        "Coke Rate (kg/THM)",
+        f"{coke_shown:,.1f}",
+    )
+    c2.metric(
+        "Fuel Cost (Rs/THM)",
+        f"{recommendation.fuel_cost_rs_per_thm:,.0f}",
+    )
+    raft_delta = recommendation.raft_delta_c
+    c3.metric(
+        "RAFT (C)",
+        f"{recommendation.raft_c:,.0f}" if recommendation.raft_c else "n/a",
+    )
+    if raft_delta is not None and recommendation.current_raft_c:
+        direction = (
+            "hotter" if raft_delta > 0 else "colder" if raft_delta < 0 else "unchanged"
+        )
+        strength = (
+            "within measurement noise" if abs(raft_delta) < 17.0 else "significant"
+        )
+        st.caption(
+            f"RAFT moves from **{recommendation.current_raft_c:,.0f} °C** to "
+            f"**{recommendation.raft_c:,.0f} °C** — raceway runs **{direction}** "
+            f"by {abs(raft_delta):,.0f} °C ({strength}, formula is good to ±17 °C)."
+        )
+
+    # Three different coke rates exist in this app and they do not agree. Naming
+    # them side by side is the only way to stop the comparison being misread.
+    plant_coke = float(fuel_rates.get("coke_rate_kg_thm", 0.0) or 0.0)
+    with st.expander("Where does this coke rate come from?", expanded=False):
+        comparison = bmo_service.coke_source_rows(
+            recommendation,
+            calib,
+            plant_coke=plant_coke,
+            coke_now=coke_now,
+            coke_shown=coke_shown,
+        )
+        st.dataframe(
+            pd.DataFrame(comparison), hide_index=True, use_container_width=True
+        )
+        residual = coke_now - plant_coke if plant_coke else None
+        st.markdown(
+            "**Why an offset at all.** Backtested over 239 days, the raw energy "
+            "balance runs **+19.7 kg/THM high** with MAPE 7.2% and R² 0.07 — the "
+            "shape is right, the level is not. One rolling offset takes that to "
+            "MAPE 3.4%, R² 0.74 on a forward test. It is shown rather than "
+            "folded in, because its size measures how much the balance is still "
+            "missing: when the top-gas analyser and shell-loss questions are "
+            "settled, it should shrink on its own."
+            + (
+                f"\n\nAfter correction the balance sits **{residual:+,.1f} kg/THM** "
+                "from plant actual"
+                + (
+                    " — within the model's expected scatter."
+                    if abs(residual) < 15
+                    else ". That is wider than the ±10 kg/THM the offset usually "
+                    "leaves, so this blend or these controls are further from "
+                    "recent operation than the calibration window covers."
+                )
+                if residual is not None
+                else ""
+            )
+            + "\n\n**The delta is the more reliable half.** The offset cancels "
+            "between the two settings, so the recommended change is unaffected "
+            "by any of this."
+            + "\n\nThe **ML fuel-cost model** is a third, separate estimate. It "
+            "is trained on plant history and is blend-blind; the Physics-Driven "
+            "energy balance responds to the blend. They will not agree, and are "
+            "not meant to."
+        )
+        if calib.is_stale():
+            st.warning(
+                f"Calibration was fitted {calib.age_days()} days ago. The bias "
+                "drifts about 2 kg/THM per quarter — run "
+                "`scripts/refresh_coke_calibration.py`."
+            )
+        for note in calib.notes:
+            st.caption(f"⚠️ {note}")
+
+    st.dataframe(
+        pd.DataFrame(bmo_service.control_rows(recommendation)),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Current": st.column_config.NumberColumn("Current", format="%.2f"),
+            "Recommended": st.column_config.NumberColumn("Recommended", format="%.2f"),
+            "Change": st.column_config.NumberColumn("Change", format="%+.2f"),
+            "Role": st.column_config.Column(
+                "Role",
+                help=(
+                    "Hot blast pressure, top pressure and steam do not appear in "
+                    "an energy balance - they act through permeability and gas "
+                    "utilisation - so they are shown unchanged rather than given "
+                    "a fabricated value."
+                ),
+            ),
+        },
+    )
+    for warning in recommendation.warnings:
+        st.warning(warning)
+
+
+def _render_transition_ladder(
+    *,
+    provider: Any,
+    case: bmo_service.BlendCase,
+) -> None:
+    """The path from what the plant is charging today to the LP optimum.
+
+    The LP says where to go. It does not say how to get there, and a
+    20-percentage-point share change is not an instruction anyone can act on -
+    burden descent takes 6-7 hours and ore supply does not turn overnight. Each
+    rung here is a full LP solve under a per-ore move cap, so every step on the
+    path independently satisfies all six slag limits.
+    """
+
+    ores = case.ores
+    st.markdown("##### Path from the current blend")
+    move_col, _ = st.columns([1, 3])
+    move_pct = move_col.number_input(
+        "Max share change per step (%)",
+        min_value=1.0,
+        max_value=50.0,
+        value=2.0,
+        step=1.0,
+        key="bmo_transition_move_pct",
+        help=(
+            "Your step-change policy. Smaller steps mean more shifts to reach "
+            "the optimum but a gentler move for the furnace."
+        ),
+    )
+
+    snapshot = provider.get_recent_manual_blend_snapshot(
+        ores, lookback_hours=case.lookback_hours
+    )
+    manual_shares = bmo_service.manual_shares(snapshot)
+    if not any(manual_shares.values()):
+        st.info(
+            "No recent manual blend found, so there is nothing to transition "
+            "from. The optimal blend above still stands."
+        )
+        return
+
+    try:
+        ladder = bmo_service.transition_ladder(
+            case, shares_pct=manual_shares, max_share_move_pct=float(move_pct)
+        )
+    except Exception as exc:  # noqa: BLE001 - never break the result pane
+        log.warning("Transition ladder failed: %s", exc)
+        st.warning(f"Could not build the transition path: {exc}")
+        return
+
+    note = bmo_service.transition_note(ladder)
+    if note:
+        st.warning(note)
+
+    st.dataframe(
+        pd.DataFrame(bmo_service.transition_rows(ladder, ores)),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Binding": st.column_config.Column(
+                "Binding",
+                help=(
+                    "What stops this step going further - a slag limit, or an "
+                    "ore's own maximum share. Raising the named limit is what "
+                    "would unlock more saving."
+                ),
+            ),
+        },
+    )
+
+    saving = ladder.ore_cost_saving_rs_per_thm()
+    steps = len([r for r in ladder.rungs if r.feasible])
+    if saving:
+        st.success(
+            f"**{steps} step{'s' if steps != 1 else ''}** to reach the optimum, "
+            f"worth **Rs {saving:,.0f}/THM** in ore cost."
+        )
+    if not ladder.converged:
+        st.info(
+            "The path had not converged within the step limit - the optimum is "
+            "further away than the steps allowed. Raise the step size or accept "
+            "a longer transition."
+        )
+
+
+def _render_fuel_basis_note(blend: Any) -> None:
+    """Say which of the three coke rates this blend's fuel cost was built on.
+
+    The anchor is invisible in the numbers - a fuel cost of 15,406 Rs/THM looks
+    the same whether it came from the energy balance or from yesterday's Fuel
+    Ash row. When the physics anchor silently falls back, the operator has to be
+    able to see that it did, and why.
+    """
+
+    source = str(blend.diagnostics.get("fuel_rate_estimate_source", ""))
+    anchor = st.session_state.get("bmo_energy_anchor")
+
+    if source == "data_driven_coke_anchor":
+        return
+
+    if source == "energy_balance_anchor" and anchor is not None:
+        st.caption(
+            f"Coke level from the **Physics-Driven energy balance** - solved at "
+            "current controls "
+            f"({anchor.raw_coke_rate_kg_thm:,.1f} kg/THM), less the "
+            f"{anchor.offset_kg_per_thm:+,.1f} kg/THM bias offset fitted on "
+            f"{anchor.calibration.sample_days} recent days. Blend-to-blend "
+            "differences come from the physics correction above, not from this."
+        )
+        for note in anchor.notes:
+            st.caption(f"⚠️ {note}")
+        return
+
+    if anchor is not None and not anchor.usable:
+        # Configured for the physics anchor and did not get it. Say so plainly
+        # rather than letting the observed figure pass for the balance's answer.
+        st.warning(
+            "**Fuel cost is anchored on the observed coke rate, not the energy "
+            "balance.** " + " ".join(anchor.notes)
+        )
+        return
+
+    if source in ("observed_fuel_ash_inputs", "fuel_ash_inputs"):
+        st.caption(
+            "Coke level from the **Fuel Ash table** — what the plant is charging "
+            "now. It does not respond to a change in controls."
+        )
+    elif source == "model_cost_residual":
+        st.caption(
+            "Coke level back-solved from the **ML fuel-cost model**. That model's "
+            "output is near-constant across blends, so treat the level as "
+            "indicative and read the correction above for the blend effect."
+        )
+    elif anchor is None and str(fuel_rate_anchor_basis) == "energy_balance":
+        st.caption(
+            "The energy-balance anchor could not find a current burden to solve "
+            "against — no charge data for the last shift. The coke level falls "
+            "back to the observed rate."
+        )
 
 
 def _render_lp_flux_additions(blend: Any) -> None:
@@ -1436,19 +2054,10 @@ def _render_de_exploration(
          - return None - Renders directly to the Streamlit page.
     """
 
-    rows = [c for c in (candidates or []) if isinstance(c, dict)]
-    if not rows:
+    exploration = bmo_service.de_exploration(candidates, selected_ores)
+    if exploration is None:
         return
-
-    df = pd.DataFrame(rows)
-    required = ("total_cost_rs_per_thm", "slag_basicity", "slag_mt")
-    if any(col not in df.columns for col in required):
-        return
-    for col in required:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-    df = df.dropna(subset=list(required))
-    if df.empty:
-        return
+    df = exploration.cloud
 
     st.markdown("###### Optimizer search space")
     st.caption(
@@ -1511,60 +2120,9 @@ def _render_de_exploration(
     )
     st.plotly_chart(fig, use_container_width=True)
 
-    # Top 100 cheapest distinct candidates as alternative solutions.
-    ranked = (
-        df.assign(
-            _b=df["slag_basicity"].round(3),
-            _s=df["slag_mt"].round(1),
-            _c=df["total_cost_rs_per_thm"].round(0),
-        )
-        .drop_duplicates(subset=["_b", "_s", "_c"])
-        .sort_values("total_cost_rs_per_thm")
-        .head(100)
-        .reset_index(drop=True)
-    )
-    feasible_vals = (
-        ranked["feasible"].astype(bool).tolist()
-        if "feasible" in ranked.columns
-        else [True] * len(ranked)
-    )
-    table = pd.DataFrame(
-        {
-            "Rank": list(range(1, len(ranked) + 1)),
-            "Total Cost (Rs/THM)": ranked["total_cost_rs_per_thm"].round(0).tolist(),
-            "Slag Basicity": ranked["slag_basicity"].round(3).tolist(),
-            "Slag (MT)": ranked["slag_mt"].round(1).tolist(),
-        }
-    )
-
-    # Blend combination columns: one share column per ore, one MT column per
-    # flux the optimizer controls. Older session records may lack these dicts.
-    ore_names = {ore.ore_id: ore.display_name for ore in (selected_ores or [])}
-    if "shares_pct" in ranked.columns:
-        share_dicts = [d if isinstance(d, dict) else {} for d in ranked["shares_pct"]]
-        ore_ids: list[str] = []
-        for d in share_dicts:
-            for ore_id in d:
-                if ore_id not in ore_ids:
-                    ore_ids.append(ore_id)
-        for ore_id in ore_ids:
-            label = f"{ore_names.get(ore_id, ore_id.upper())} (%)"
-            table[label] = [round(float(d.get(ore_id, 0.0)), 1) for d in share_dicts]
-    if "flux_mt" in ranked.columns:
-        flux_dicts = [d if isinstance(d, dict) else {} for d in ranked["flux_mt"]]
-        flux_ids: list[str] = []
-        for d in flux_dicts:
-            for flux_id in d:
-                if flux_id not in flux_ids:
-                    flux_ids.append(flux_id)
-        for flux_id in flux_ids:
-            table[f"{flux_id.title()} (MT)"] = [
-                round(float(d.get(flux_id, 0.0)), 1) for d in flux_dicts
-            ]
-
-    table["Feasible"] = feasible_vals
+    table = exploration.table
     st.markdown("###### Top 100 alternative solutions (cheapest first)")
-    if "shares_pct" in ranked.columns:
+    if exploration.has_shares:
         st.caption(
             "Each row is a full blend: ore shares (%) and optimizer-added flux "
             "(MT) alongside its cost, basicity, and slag outcome."
@@ -1572,224 +2130,88 @@ def _render_de_exploration(
     else:
         st.info(
             "Blend-combination columns are unavailable for this run — re-run "
-            "the Total Cost optimizer to record ore shares and flux additions "
+            "the Intensive Optimizer to record ore shares and flux additions "
             "per candidate. (After a code update, restart the app so the "
             "optimizer module reloads.)"
         )
     st.dataframe(table, use_container_width=True, hide_index=True)
 
 
-def _latest_si_from_history(history_df: pd.DataFrame | None) -> float | None:
-    """Return the most recent measured hot-metal Si from the history frame, if any."""
-
-    if history_df is None or history_df.empty:
-        return None
-    for col in ("CHEM_PCT_SI", "chem_pct_si"):
-        if col in history_df.columns:
-            series = pd.to_numeric(history_df[col], errors="coerce").dropna()
-            if not series.empty:
-                return float(series.iloc[-1])
-    return None
-
-
-def _predict_blend_si(
-    *,
-    ores: list[OreInput],
-    quantities_mt: Mapping[str, float],
-    process_context: Mapping[str, Any] | None,
-    history_df: pd.DataFrame | None,
-    hot_metal_target_mt: float | None,
-) -> float | None:
-    """
-    Predict display-only hot-metal Si for one solved blend.
-
-    Failures never interrupt the optimizer flow; a None result simply hides the
-    Si metric for that blend.
-    """
-
-    try:
-        si_service = _get_si_service()
-        return si_service.predict_blend_si(
-            ores=ores,
-            quantities_mt=quantities_mt,
-            process_context=process_context,
-            prev_si=_latest_si_from_history(history_df),
-            hot_metal_target_mt=hot_metal_target_mt,
-        )
-    except Exception as exc:  # noqa: BLE001 - Si is advisory; never break the run
-        log.warning("Si prediction failed: %s", exc)
-        return None
-
-
 def _load_fuel_prediction_context(
     provider: EvonithBmoContextProvider,
-) -> tuple[
-    FuelUnitCostModelService,
-    dict[str, float],
-    pd.DataFrame,
-    dict[str, Any],
-    list[str],
-]:
-    """
-    Load process, history, and model inputs required for fuel inference.
+) -> bmo_service.FuelContext:
+    """Process, history, and model inputs required for fuel inference
+    (``services.bmo.load_fuel_prediction_context`` on the cached model service)."""
 
-    Fuel prediction needs the latest process context, recent history for lagged
-    features, and the cached model service. Keeping this as a small helper lets
-    LP post-solve inference and DE candidate optimization share the same loaded
-    inputs during one Streamlit run.
+    return bmo_service.load_fuel_prediction_context(provider, _get_model_service())
 
-    Args:
-         - provider: EvonithBmoContextProvider - Source for process context and history.
 
-    Returns:
-         - return tuple[FuelUnitCostModelService, dict[str, float], pd.DataFrame, dict[str, Any], list[str]] - Model service, process context, history, bundle status, and warnings.
-    """
+def _resolve_energy_anchor(**kwargs: Any) -> Any | None:
+    """Solve the energy-balance coke anchor for the current operating point
+    (``services.bmo.resolve_energy_anchor``) at the live process tags and the
+    operator's PCI override."""
 
-    model_service = _get_model_service()
-    max_lag_hours = model_service.get_max_lag_steps()
-    history_df, history_warnings = provider.get_history_frame(
-        online_lag_hours=max_lag_hours
+    return bmo_service.resolve_energy_anchor(
+        **kwargs,
+        process_snapshot=_live_process_snapshot,
+        pci_override_kg_thm=_pci_override_kg_thm(),
     )
-    process_context, process_warnings = provider.get_process_context(
-        history_df=history_df
-    )
-    bundle_status = model_service.get_bundle_status()
-    warnings = [*process_warnings, *history_warnings]
-    return model_service, process_context, history_df, bundle_status, warnings
 
 
-def _build_coke_correction_reference(
-    *,
-    settings: CokeCorrectionSettings,
-    observed_slag_rate_kg_per_thm: float | None,
-    flux_inputs: list[FluxInput] | None,
-    hot_metal_target_mt: float,
-    process_context: Mapping[str, Any] | None = None,
-    current_quantities_mt: Mapping[str, float] | None = None,
-    ores: list[OreInput] | None = None,
-    current_si_pct: float | None = None,
-) -> CokeCorrectionReference:
-    """
-    Resolve the operating point the coke correction is anchored to.
+def _render_physics_coke_prediction(anchor: Any | None) -> None:
+    """Compact current coke-rate prediction from the energy balance."""
 
-    Built once per run and passed unchanged to the LP, to DE, and to every DE
-    candidate, so the corrected objective is one fixed function rather than one
-    that shifts as reference data appears and disappears.
-
-    The two terms enabled by default need no solved blend: slag comes from the
-    observed DPR rate and flux CO2 from the flux rows as the operator has them
-    charged. That avoids a circular dependency where the reference would need
-    the LP result the LP needs the reference to produce.
-
-    Args:
-         - settings: CokeCorrectionSettings - Parsed correction settings.
-         - observed_slag_rate_kg_per_thm: float | None - Observed DPR slag rate.
-         - flux_inputs: list[FluxInput] | None - Flux rows as currently charged.
-         - hot_metal_target_mt: float - HM basis for the per-THM drivers.
-         - process_context: Mapping[str, Any] | None - Recent process values.
-         - current_quantities_mt: Mapping[str, float] | None - Current burden, when known.
-         - ores: list[OreInput] | None - Ores backing ``current_quantities_mt``.
-         - current_si_pct: float | None - Si model output for the current burden.
-
-    Returns:
-         - return CokeCorrectionReference - Reference operating point.
-    """
-
-    burden_oxygen = None
-    if ores and current_quantities_mt:
-        burden_oxygen = compute_burden_oxygen_kg_per_thm(
-            ores=ores,
-            quantities_mt=current_quantities_mt,
-            hot_metal_mt=hot_metal_target_mt,
+    st.markdown("### Coke-rate prediction")
+    st.markdown("**Physics-Driven energy balance**")
+    if anchor is None:
+        st.warning(
+            "The Physics-Driven coke rate could not be calculated because a "
+            "current burden was not available."
         )
+        return
+    if not anchor.usable:
+        notes = [str(note) for note in (anchor.notes or []) if note]
+        message = "The Physics-Driven coke rate is not available."
+        if notes:
+            message += "\n\n" + "\n".join(f"- {note}" for note in notes)
+        st.warning(message)
+        return
 
-    current_drivers = CokeCorrectionDrivers(
-        slag_rate_kg_per_thm=None,
-        flux_co2_kg_per_thm=compute_flux_co2_kg_per_thm(
-            flux_inputs=flux_inputs, hot_metal_mt=hot_metal_target_mt
-        ),
-        burden_oxygen_kg_per_thm=burden_oxygen,
-        hot_metal_si_pct=current_si_pct,
+    value_col, raw_col, adjustment_col = st.columns(3)
+    value_col.caption("Predicted coke rate")
+    value_col.markdown(f"**{anchor.coke_rate_kg_thm:,.1f} kg/THM**")
+    raw_col.caption("Raw energy balance")
+    raw_col.markdown(f"**{anchor.raw_coke_rate_kg_thm:,.1f} kg/THM**")
+    adjustment_col.caption("Calibration adjustment")
+    adjustment_col.markdown(
+        f"**{anchor.coke_rate_kg_thm - anchor.raw_coke_rate_kg_thm:+,.1f} kg/THM**"
     )
-    return build_reference(
-        settings=settings,
-        observed_slag_rate_kg_per_thm=observed_slag_rate_kg_per_thm,
-        current_drivers=current_drivers,
-        process_context=process_context,
+    st.caption(
+        "Calculated for the current burden, blast and fuel settings. This is "
+        "the coke-rate level used by the Physics-Driven optimiser."
     )
-
-
-def _selected_ores_from_editor(
-    editor_df: pd.DataFrame, base_ores: list[OreInput]
-) -> list[OreInput]:
-    """
-    Convert edited Streamlit ore rows into typed selected ore inputs.
-
-    The editor lets users change wet stock, price, share limits, and moisture.
-    Moisture is written back into the nested chemistry object so the optimizer
-    uses the same dry-weight Fe calculation that the result table displays.
-
-    Args:
-         - editor_df: pd.DataFrame - User-edited ore selection table.
-         - base_ores: list[OreInput] - Original ore inputs from the context provider.
-
-    Returns:
-         - return list[OreInput] - Selected ores with edited stock, price, and bounds.
-    """
-
-    by_id = {ore.ore_id: ore for ore in base_ores}
-    selected_ores: list[OreInput] = []
-
-    for _, row in editor_df.iterrows():
-        if not bool(row.get("selected", False)):
-            continue
-        ore_id = str(row["ore_id"])
-        if ore_id not in by_id:
-            continue
-        base = by_id[ore_id]
-        edited_chemistry = replace(
-            base.chemistry,
-            moisture_pct=float_from_row(
-                row, "moisture_pct", base.chemistry.moisture_pct
-            ),
-            fe_t_pct=float_from_row(row, "fe_t_pct", base.chemistry.fe_t_pct),
-            sio2_pct=float_from_row(row, "sio2_pct", base.chemistry.sio2_pct),
-            al2o3_pct=float_from_row(row, "al2o3_pct", base.chemistry.al2o3_pct),
-            cao_pct=float_from_row(row, "cao_pct", base.chemistry.cao_pct),
-            mgo_pct=float_from_row(row, "mgo_pct", base.chemistry.mgo_pct),
-            mno_pct=oxide_pct_from_basis(
-                float_from_row(row, "mno_pct", base.chemistry.mno_pct),
-                str(row.get("mn_basis", "mno")),
-                element="mn",
-            ),
-            tio2_pct=oxide_pct_from_basis(
-                float_from_row(row, "tio2_pct", base.chemistry.tio2_pct),
-                str(row.get("ti_basis", "tio2")),
-                element="ti",
-            ),
-        )
-        selected_ores.append(
-            replace(
-                base,
-                stock_mt=float(row["stock_mt"]),
-                price_rs_per_mt=float(row["price_rs_per_mt"]),
-                min_share_pct=float(row["min_share_pct"]),
-                max_share_pct=float(row["max_share_pct"]),
-                chemistry=edited_chemistry,
-            )
-        )
-    return selected_ores
+    if anchor.notes:
+        with st.popover("Prediction details"):
+            for note in anchor.notes:
+                st.caption(f"- {note}")
 
 
 apply_bmo_styles()
 bmo_cfg = _get_bmo_config()
-provider = _get_context_provider()
+# Recorded so a snapshot can freeze the plant data each run used; the wrapper
+# returns exactly what the provider returns.
+provider = record_provider(_get_context_provider(), prefix="bmo_")
 model_service = _get_model_service()
 bundle_status = model_service.get_bundle_status()
 st.session_state["bmo_bundle_status"] = bundle_status
 render_header(bundle_status)
+force_static_refresh = bool(
+    st.session_state.pop(_STATIC_DATASET_FORCE_REFRESH_KEY, False)
+)
 with st.spinner("Checking the hourly furnace dataset..."):
-    static_refresh_result = _refresh_static_dataset_if_needed(bmo_cfg)
+    static_refresh_result = _refresh_static_dataset_if_needed(
+        bmo_cfg, force=force_static_refresh
+    )
 if static_refresh_result.get("error") and not static_refresh_result.get("usable"):
     st.error(
         "The hourly furnace CSV could not be fetched and no local fallback exists. "
@@ -1797,10 +2219,48 @@ if static_refresh_result.get("error") and not static_refresh_result.get("usable"
     )
     st.stop()
 _render_static_dataset_bar(bmo_cfg, static_refresh_result)
+
+_configured_anchor = str(bmo_cfg.get("fuel_rate_anchor_basis", "data_driven"))
+_default_anchor_label = (
+    "Data-Driven" if _configured_anchor == "data_driven" else "Physics-Driven"
+)
+fuel_rate_anchor_basis = _COKE_ANCHOR_LABELS.get(
+    str(st.session_state.get("bmo_coke_rate_model", _default_anchor_label)),
+    "data_driven",
+)
+_direct_cfg_top = dict(bmo_cfg.get("data_driven_coke", {}) or {})
+_charged_cfg_top = dict(_direct_cfg_top.get("charged_4h", {}) or {})
+blend_response_kg_coke_per_kg_slag = float(
+    st.session_state.get(
+        "bmo_blend_response_kg_coke_per_kg_slag",
+        _charged_cfg_top.get("blend_response_kg_coke_per_kg_slag", 0.10),
+    )
+)
+use_charged_engine = fuel_rate_anchor_basis == "data_driven"
+force_data_driven_prediction = bool(
+    use_charged_engine and st.session_state.get("bmo_force_predict", False)
+)
+manual_blend_lookback_hours = int(
+    st.session_state.get(
+        "bmo_manual_blend_lookback_hours",
+        (bmo_cfg.get("data_driven_coke", {}) or {}).get(
+            "manual_blend_lookback_hours", 6
+        ),
+    )
+)
 # Bumped by the "Refresh source data" button; keys the cached offline-source
 # reads so they are fetched once per session and reused until the operator asks
 # for fresh data.
 source_cache_version = int(st.session_state.get("bmo_source_cache_version", 0))
+_si_forecast_mode, si_furnace_forecast, _si_furnace_note = _si_furnace_forecast_for_page(
+    bmo_cfg, source_cache_version=source_cache_version
+)
+live_si_result_tile = bmo_service.live_si_result_tile(si_furnace_forecast)
+live_si_pct = (
+    float(live_si_result_tile["si_pct"])
+    if live_si_result_tile is not None
+    else None
+)
 
 ui_cfg = bmo_cfg.get("ui", {})
 target_cfg = bmo_cfg.get("target", {})
@@ -1809,109 +2269,37 @@ runtime_cfg = build_runtime_config(
 )
 opt_cfg = runtime_cfg.get("optimizer", {})
 operator_preferences_path = _ore_preferences_path(bmo_cfg)
-try:
-    _pref_mtime_ns = Path(operator_preferences_path).stat().st_mtime_ns
-except OSError:
-    _pref_mtime_ns = 0
 operator_preferences = _cached_operator_preferences(
-    str(operator_preferences_path), int(_pref_mtime_ns)
+    str(operator_preferences_path), _operator_inputs_token(operator_preferences_path)
 )
 static_path, static_mtime_ns = _static_dataset_cache_token(bmo_cfg)
 # Live 1-hour-average plant tags win over static-CSV values (which lag and
 # derive nut coke from charged MT); static remains the offline fallback.
-recent_fuel_rates = {
-    **_recent_fuel_rates_from_static_csv(static_path, static_mtime_ns),
-    **_recent_fuel_rates_live(),
-}
-
-
-def _optional_target(key: str, fallback: float | None) -> float | None:
-    """Read a slag-window limit from config, treating an absent/null key as off."""
-
-    if key not in target_cfg:
-        return fallback
-    raw = target_cfg.get(key)
-    if raw is None:
-        return None
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return fallback
-
-
-model_input_defaults = {
-    "target_slag_basicity_min": float(target_cfg.get("target_slag_basicity_min", 0.0)),
-    "target_slag_basicity_max": float(target_cfg.get("target_slag_basicity_max", 10.0)),
-    "target_slag_t_basicity_min": float(
-        _optional_target("target_slag_t_basicity_min", 0.0) or 0.0
-    ),
-    "target_slag_t_basicity_max": float(
-        _optional_target("target_slag_t_basicity_max", 10.0) or 10.0
-    ),
-    "target_slag_rate_kg_per_thm": float(
-        target_cfg.get("target_slag_rate_kg_per_thm", 290.0)
-    ),
-    "target_slag_al2o3_max_pct": float(
-        _optional_target("target_slag_al2o3_max_pct", 20.0) or 0.0
-    ),
-    "target_slag_mgo_min_pct": float(
-        _optional_target("target_slag_mgo_min_pct", 7.0) or 0.0
-    ),
-    "target_slag_mgo_al2o3_ratio_min": float(
-        _optional_target("target_slag_mgo_al2o3_ratio_min", 0.36) or 0.0
-    ),
-}
-# plant_slag = model_slag * factor, so a plant-basis target divides by it to get
-# the model-basis cap the solvers actually enforce. See setting_bmo.yml.
-model_to_plant_slag_factor = float(
-    target_cfg.get("model_to_plant_slag_factor", 1.0) or 1.0
+# THE OVERRIDES ARE APPLIED HERE, AT SOURCE (services.bmo_case.effective_fuel_rates):
+# live 1-hour tags win over the static CSV (which lags and derives nut coke from
+# charged MT), then the operator's PCI / nut-coke overrides. Everything downstream -
+# the fuel rows, the slag balance's fuel ash, the re-priced fuel cost - reads
+# recent_fuel_rates. The controls render further down, immediately above the run
+# buttons; Streamlit restores widget state before the script runs, so their values
+# are already available at this point.
+recent_fuel_rates = case_service.effective_fuel_rates(
+    _recent_fuel_rates_from_static_csv(static_path, static_mtime_ns),
+    _recent_fuel_rates_live(),
+    pci_override_kg_thm=_pci_override_kg_thm(),
+    nut_coke_override_kg_thm=_nut_coke_override_kg_thm(),
 )
-if model_to_plant_slag_factor <= 0.0:
-    model_to_plant_slag_factor = 1.0
-model_input_defaults.update(
-    _model_input_defaults_from_static_csv(static_path, static_mtime_ns)
+
+# Config, the hourly dataset's slag window, the charging plant, then saved values
+# (services.bmo_case.model_input_defaults). plant_slag = model_slag * factor, so a
+# plant-basis target divides by it to get the model-basis cap the solvers enforce.
+model_input_defaults = case_service.model_input_defaults(
+    bmo_cfg,
+    _model_input_defaults_from_static_csv(static_path, static_mtime_ns),
+    operator_preferences,
 )
-# Charging plant is operator-configurable too. Charges per hour and tonnes per
-# charge are the only two numbers that set the throughput ceiling, and both move
-# with skip-car condition and burden bulk density, so pinning them in yml made
-# the ceiling stale. Charging hours are always 24 and nut coke follows from its
-# rate, so neither is an input. Defaults still come from config.
+model_to_plant_slag_factor = case_service.model_to_plant_slag_factor(bmo_cfg)
 burden_capacity_cfg = bmo_cfg.get("burden_capacity", {}) or {}
-model_input_defaults.update(
-    {
-        "max_charges_per_hour": float(
-            burden_capacity_cfg.get("max_charges_per_hour", 7.5) or 7.5
-        ),
-        "charge_mass_mt": float(
-            burden_capacity_cfg.get("charge_mass_mt", 26.4) or 26.4
-        ),
-    }
-)
-model_input_defaults = apply_model_input_preferences(
-    model_input_defaults, operator_preferences
-)
 burden_capacity_enabled_default = bool(burden_capacity_cfg.get("enabled", True))
-# Nut coke is a held set point, not an optimizer variable. The live/default
-# rate is a base quantity and the Fuel Ash TM is added to obtain wet tonnes.
-# Take both from the same source that seeds the editor so the cap and result do
-# not disagree.
-nut_coke_cfg = next(
-    (
-        row
-        for row in bmo_cfg.get("fuel_ash_inputs", [])
-        if str(row.get("fuel_id", "")).strip() == "nut_coke"
-    ),
-    {},
-)
-recent_nut_coke_rate = recent_fuel_rates.get("nut_coke_rate_kg_thm")
-nut_coke_rate_kg_per_thm = float(
-    recent_nut_coke_rate
-    if recent_nut_coke_rate is not None
-    else nut_coke_cfg.get("rate_kg_per_thm", DEFAULT_NUT_COKE_RATE_KG_PER_THM)
-)
-nut_coke_add_moisture = recent_nut_coke_rate is not None or bool(
-    nut_coke_cfg.get("add_moisture_to_rate", False)
-)
 
 with st.form("bmo_model_input_form", clear_on_submit=False):
     st.markdown("### Model Inputs")
@@ -1940,8 +2328,8 @@ with st.form("bmo_model_input_form", clear_on_submit=False):
         )
         target_production_mt = layout_col3.number_input(
             "Target HM / Pig Iron (MT)",
-            min_value=float(target_cfg.get("min_target_production_mt", 2100.0)),
-            value=float(target_cfg.get("target_production_mt", 2350.0)),
+            min_value=float(target_cfg.get("min_production_mt", 2100.0)),
+            value=float(target_cfg.get("target_production_mt", 2270.0)),
             step=5.0,
             key="bmo_target_production_mt",
         )
@@ -1951,21 +2339,9 @@ with st.form("bmo_model_input_form", clear_on_submit=False):
             value=float(model_input_defaults["target_slag_rate_kg_per_thm"]),
             step=5.0,
             key="bmo_target_slag_rate_kg_per_thm",
-            help=(
-                "Plant basis: the slag rate the plant would measure. The model's own "
-                "calculated slag runs above that, so the cap is divided by "
-                f"{model_to_plant_slag_factor:.3f} before the optimizer sees it."
-            ),
         )
-
     with st.expander("Slag chemistry window", expanded=False):
-        st.caption(
-            "Set any limit to 0 to switch it off. Al2O3 and MgO are inert, so their "
-            "masses are fixed by what is charged and their percentages move "
-            "inversely with total slag: cutting the slag rate pushes Al2O3 up "
-            "towards its cap. MgO/Al2O3 is a mass ratio, so it does not move with "
-            "slag rate at all and constrains the burden alone."
-        )
+        st.caption("Set any limit to 0 to switch it off.")
         basicity_col1, basicity_col2, basicity_col3, basicity_col4 = st.columns(4)
         target_slag_basicity_min = basicity_col1.number_input(
             "Min Basicity CaO/SiO2",
@@ -2028,14 +2404,6 @@ with st.form("bmo_model_input_form", clear_on_submit=False):
         )
 
     with st.expander("Charging capacity", expanded=False):
-        st.caption(
-            "Charges per hour and tonnes per charge are the only two numbers that "
-            "set the throughput ceiling - charging runs 24 h, and nut coke is a "
-            "held set point so its tonnage follows from the HM target and is "
-            "deducted off the top. What is left is the daily room for IBRM plus "
-            "flux. Without this cap the optimizer can answer a low-Fe burden by "
-            "simply charging more of it, which the plant cannot do at capacity."
-        )
         # Same 4-column grid as the slag window above so every input in the form
         # sits on one consistent line width.
         charge_col1, charge_col2, charge_col3, _charge_spacer = st.columns(4)
@@ -2107,32 +2475,32 @@ if model_inputs_applied or model_inputs_saved:
         st.success("Model inputs applied.")
 elif chemistry_mode == "latest":
     st.caption("Latest chemistry uses the last charged instance for each material.")
-basicity_bounds_valid = (
-    target_slag_basicity_min <= target_slag_basicity_max
-    and target_slag_t_basicity_min <= target_slag_t_basicity_max
+# A limit of 0 means "not enforced"; the solvers take None for that. The
+# operator's slag rate is on the PLANT's basis; the solvers work in the model's,
+# which reads high (services.bmo_case.slag_window).
+slag_limits = case_service.slag_window(
+    basicity_min=target_slag_basicity_min,
+    basicity_max=target_slag_basicity_max,
+    t_basicity_min=target_slag_t_basicity_min,
+    t_basicity_max=target_slag_t_basicity_max,
+    al2o3_max_pct=target_slag_al2o3_max_pct,
+    mgo_min_pct=target_slag_mgo_min_pct,
+    mgo_al2o3_ratio_min=target_slag_mgo_al2o3_ratio_min,
+    slag_rate_kg_per_thm=target_slag_rate_kg_per_thm,
+    target_production_mt=target_production_mt,
+    model_to_plant_factor=model_to_plant_slag_factor,
 )
+basicity_bounds_valid = slag_limits.bounds_valid
 if target_slag_basicity_min > target_slag_basicity_max:
     st.error("Min Basicity CaO/SiO2 must be less than or equal to Max Basicity.")
 if target_slag_t_basicity_min > target_slag_t_basicity_max:
     st.error("Min T Basicity must be less than or equal to Max T Basicity.")
-
-# A limit of 0 means "not enforced"; the solvers take None for that.
-target_slag_t_basicity_min = target_slag_t_basicity_min or None
-target_slag_t_basicity_max = (
-    target_slag_t_basicity_max if target_slag_t_basicity_max > 0.0 else None
-)
-target_slag_al2o3_max_pct = target_slag_al2o3_max_pct or None
-target_slag_mgo_min_pct = target_slag_mgo_min_pct or None
-target_slag_mgo_al2o3_ratio_min = target_slag_mgo_al2o3_ratio_min or None
-
-# The operator's rate is on the PLANT's basis; the solvers work in the model's,
-# which reads high. Convert once here so every downstream call sees one number.
-target_slag_qty_mt = (
-    float(target_slag_rate_kg_per_thm)
-    * float(target_production_mt)
-    / 1000.0
-    / model_to_plant_slag_factor
-)
+target_slag_t_basicity_min = slag_limits.t_basicity_min
+target_slag_t_basicity_max = slag_limits.t_basicity_max
+target_slag_al2o3_max_pct = slag_limits.al2o3_max_pct
+target_slag_mgo_min_pct = slag_limits.mgo_min_pct
+target_slag_mgo_al2o3_ratio_min = slag_limits.mgo_al2o3_ratio_min
+target_slag_qty_mt = slag_limits.slag_qty_mt
 if model_to_plant_slag_factor != 1.0:
     st.caption(
         f"Slag cap: {target_slag_rate_kg_per_thm:,.0f} kg/THM plant basis "
@@ -2141,8 +2509,12 @@ if model_to_plant_slag_factor != 1.0:
         f"(model/plant factor {model_to_plant_slag_factor:.3f})."
     )
 feo_in_slag_pct = float(bmo_cfg.get("chemistry", {}).get("feo_in_slag_pct", 0.4))
-coke_correction_settings = load_coke_correction_settings(bmo_cfg)
-fuel_rate_anchor_basis = str(bmo_cfg.get("fuel_rate_anchor_basis", "model_cost"))
+# The charged engine's blend response replaces the physics correction on
+# Data-Driven: one linear slag term from the current burden, applied once.
+coke_correction_settings = case_service.coke_correction(
+    bmo_cfg, fuel_rate_anchor_basis, blend_response_kg_coke_per_kg_slag
+)
+# Resolved by the model switch directly below the page header.
 
 
 ores, ore_diagnostics = _cached_build_ore_inputs(
@@ -2154,34 +2526,58 @@ hm_snapshot = _cached_hm_slag_snapshot(
     provider, chemistry_mode, chemistry_window_days, source_cache_version
 )
 ore_diagnostics["warnings"].extend(hm_snapshot.get("warnings", []))
+# The Si model's strongest input is the previous cast, so it always gets the
+# single latest cast - even when the chemistry above is a window average.
+_latest_cast_snapshot = (
+    hm_snapshot
+    if chemistry_mode == "latest"
+    else _cached_hm_slag_snapshot(
+        provider, "latest", chemistry_window_days, source_cache_version
+    )
+)
+st.session_state["bmo_latest_cast"] = {
+    "chem_pct_si": _latest_cast_snapshot.get("chem_pct_si"),
+    "sample_timestamp": _latest_cast_snapshot.get("sample_timestamp"),
+}
 fuel_analysis, fuel_analysis_warnings = _cached_fuel_analysis_snapshot(
     provider, chemistry_mode, chemistry_window_days, source_cache_version
 )
 ore_diagnostics["warnings"].extend(fuel_analysis_warnings)
-nut_coke_moisture_raw = (fuel_analysis.get("nut_coke") or {}).get("moisture_pct")
-if nut_coke_moisture_raw is None:
-    nut_coke_moisture_raw = nut_coke_cfg.get("moisture_pct", 0.0)
-try:
-    nut_coke_moisture_pct = min(
-        100.0, max(0.0, float(nut_coke_moisture_raw or 0.0))
+# Top-gas dust for the slag balance: the configured kg per charge held constant (the plant's burden sheet, user
+# decision 11 Nov 2026), or the DPR quantity when data_sources.dust_quantity_source is "dpr".
+_ds_cfg = bmo_cfg.get("data_sources", {})
+_dust_from_dpr = str(_ds_cfg.get("dust_quantity_source", "configured")).lower() == "dpr"
+if _dust_from_dpr:
+    dpr_dust_rates, _dpr_dust_warnings = _cached_dpr_dust_rates(
+        provider,
+        int(_ds_cfg.get("dust_window_days", 30)),
+        int(_ds_cfg.get("dust_min_charges_per_day", 100)),
+        source_cache_version,
     )
-except (TypeError, ValueError):
-    nut_coke_moisture_pct = 0.0
-nut_coke_charge_moisture_pct = (
-    nut_coke_moisture_pct if nut_coke_add_moisture else 0.0
+    ore_diagnostics["warnings"].extend(_dpr_dust_warnings)
+else:
+    dpr_dust_rates = {}
+# Dust chemistry is the configured values unless the config opts in to the
+# dataset's DUST_1 / DUST_2 analyses (sparse: see setting_bmo.yml).
+dust_analysis = (
+    _dust_analysis_from_static_csv(
+        static_path, static_mtime_ns, int(_ds_cfg.get("dust_analysis_window_days", 60))
+    )
+    if str(_ds_cfg.get("dust_chemistry_source", "configured")).lower() == "dataset"
+    else {}
 )
+# Nut coke is a held set point, not an optimizer variable: the live/default rate
+# is a base quantity and the Fuel Ash TM is added to obtain wet tonnes
+# (services.bmo_case.nut_coke_charge).
+nut_coke = case_service.nut_coke_charge(bmo_cfg, recent_fuel_rates, fuel_analysis)
+nut_coke_rate_kg_per_thm = nut_coke.rate_kg_per_thm
+nut_coke_charge_moisture_pct = nut_coke.charge_moisture_pct
 observed_slag_rate = float(hm_snapshot.get("observed_slag_rate_kg_per_thm", 0.0) or 0.0)
-hm_fe_pct_for_target = float(
-    hm_snapshot.get("hm_fe_pct_for_target")
-    or target_cfg.get("hm_fe_pct_fallback", 94.5)
-    or 94.5
+target_fe_mt, hm_fe_pct_for_target, _fe_warning = case_service.target_fe(
+    target_production_mt, hm_snapshot, bmo_cfg
 )
-if hm_fe_pct_for_target <= 0:
-    hm_fe_pct_for_target = 94.5
-    ore_diagnostics["warnings"].append(
-        "HM Fe% unavailable; using 94.5% fallback to convert target HM into required Fe."
-    )
-target_fe_mt = float(target_production_mt) * hm_fe_pct_for_target / 100.0
+if _fe_warning:
+    ore_diagnostics["warnings"].append(_fe_warning)
 st.caption(
     f"Optimiser Fe requirement: {target_fe_mt:,.1f} MT "
     f"from {target_production_mt:,.1f} MT HM at {hm_fe_pct_for_target:.2f}% Fe."
@@ -2190,92 +2586,46 @@ st.caption(
 # Charging ceiling, rebuilt from the operator's own charge rate / charge mass
 # rather than the yml snapshot. This is an absolute daily tonnage - the skips run
 # 24 h whatever HM is targeted - so only the nut-coke deduction tracks the target.
-max_burden_qty_mt: float | None = None
-if burden_capacity_enabled:
-    max_burden_qty_mt = max_ibrm_flux_capacity_mt(
-        {
-            "max_charges_per_hour": max_charges_per_hour,
-            "charge_mass_mt": charge_mass_mt,
-        },
-        target_hot_metal_mt=target_production_mt,
-        nut_coke_rate_kg_per_thm=nut_coke_rate_kg_per_thm,
-        nut_coke_moisture_pct=nut_coke_charge_moisture_pct,
-    )
-    daily_charge_capacity_mt = (
-        charge_mass_mt * max_charges_per_hour * CHARGING_HOURS_PER_DAY
-    )
-    nut_coke_mt = calculate_wet_nut_coke_mt(
-        nut_coke_rate_kg_per_thm,
-        target_production_mt,
-        nut_coke_charge_moisture_pct,
-    )
-    nut_coke_wet_rate_kg_per_thm = nut_coke_rate_kg_per_thm * (
-        1.0 + nut_coke_charge_moisture_pct / 100.0
-    )
-    if max_burden_qty_mt > 0.0:
-        st.caption(
-            f"Charging capacity: {max_charges_per_hour:,.2f} charges/hr x "
-            f"{charge_mass_mt:,.2f} MT x 24 h = {daily_charge_capacity_mt:,.0f} MT/day, "
-            f"less {nut_coke_mt:,.1f} MT wet nut coke "
-            f"({nut_coke_rate_kg_per_thm:,.1f} kg/THM base + "
-            f"{nut_coke_charge_moisture_pct:,.2f}% moisture = "
-            f"{nut_coke_wet_rate_kg_per_thm:,.2f} kg/THM wet) "
-            f"= IBRM + flux limited to {max_burden_qty_mt:,.0f} MT. "
-            "Blends needing more tonnes than this are rejected."
-        )
-    else:
-        max_burden_qty_mt = None
-        st.warning(
-            "Charging capacity works out to zero or less - nut coke alone fills "
-            "every charge. Check charges per hour and tonnes per charge."
-        )
-else:
+max_burden_qty_mt, _capacity_warning = case_service.charging_ceiling(
+    enabled=burden_capacity_enabled,
+    max_charges_per_hour=max_charges_per_hour,
+    charge_mass_mt=charge_mass_mt,
+    target_production_mt=target_production_mt,
+    nut_coke=nut_coke,
+)
+if _capacity_warning:
+    st.warning(_capacity_warning)
+if not burden_capacity_enabled:
     st.caption(
         "Charging capacity is not being enforced: the optimizer may plan more "
         "burden tonnes than the charging system can deliver."
     )
 
-default_selected_names = set(ui_cfg.get("default_selected_ores", []))
-default_selected_ids = [
-    ore.ore_id for ore in ores if ore.display_name in default_selected_names
-]
+active_pellet_ids = None
 if bool(ui_cfg.get("auto_select_active_pellet", True)):
     active_pellet_ids, pellet_usage_warnings = _cached_recent_active_pellet_ids(
         provider, source_cache_version
     )
     ore_diagnostics["warnings"].extend(pellet_usage_warnings)
-    default_selected_ids = sorted(set(default_selected_ids).union(active_pellet_ids))
-editor_df = build_ore_editor_df(ores, default_selected_ids=default_selected_ids)
-editor_df = apply_ore_editor_preferences(editor_df, operator_preferences)
+editor_df = case_service.ore_editor_table(
+    ores,
+    case_service.default_ore_selection(ores, ui_cfg, active_pellet_ids),
+    operator_preferences,
+)
 
 st.markdown("### Ore Selection, Stock, Pricing, Chemistry, and Share Bounds")
-stored_ore_df = st.session_state.get("bmo_applied_ore_editor_df")
-if (
-    isinstance(stored_ore_df, pd.DataFrame)
-    and "ore_id" in stored_ore_df.columns
-    and set(stored_ore_df["ore_id"].astype(str)) == set(editor_df["ore_id"].astype(str))
-):
-    ore_editor_source_df = stored_ore_df
-else:
-    ore_editor_source_df = editor_df
+# The applied table wins while it holds the same ores (services.bmo_case.applied_or_base).
+ore_editor_source_df = case_service.applied_or_base(
+    "ore", st.session_state.get("bmo_applied_ore_editor_df"), editor_df
+)
 
 # Flux editor lives inside the ore-input form so its price/stock are applied and
 # saved together with the ore inputs. Seed from config + saved preferences, or
 # from the session-applied edits.
-flux_base_df = apply_flux_preferences(
-    build_flux_editor_df(bmo_cfg.get("flux_inputs", [])), operator_preferences
+flux_base_df = case_service.flux_editor_table(bmo_cfg, operator_preferences)
+flux_editor_source_df = case_service.applied_or_base(
+    "flux", st.session_state.get("bmo_applied_flux_editor_df"), flux_base_df
 )
-stored_flux_df = st.session_state.get("bmo_applied_flux_editor_df")
-if (
-    isinstance(stored_flux_df, pd.DataFrame)
-    and not flux_base_df.empty
-    and "flux_id" in stored_flux_df.columns
-    and set(stored_flux_df["flux_id"].astype(str))
-    == set(flux_base_df["flux_id"].astype(str))
-):
-    flux_editor_source_df = stored_flux_df
-else:
-    flux_editor_source_df = flux_base_df
 
 with st.form("bmo_ore_input_form", clear_on_submit=False):
     edited_ore_candidate_df = render_ore_editor(ore_editor_source_df)
@@ -2319,9 +2669,8 @@ if ore_inputs_applied or ore_inputs_saved:
     if ore_inputs_saved:
         try:
             saved_path = save_ore_editor_preferences(
-                operator_preferences_path, edited_df
+                operator_preferences_path, edited_df, flux_df=edited_flux_df
             )
-            save_flux_preferences(operator_preferences_path, edited_flux_df)
             st.success(f"Ore and flux inputs saved to {saved_path}.")
         except Exception as exc:  # noqa: BLE001
             st.error(f"Could not save ore inputs: {exc}")
@@ -2332,41 +2681,24 @@ else:
     edited_flux_df = flux_editor_source_df
 flux_inputs = flux_inputs_from_editor(edited_flux_df)
 
-with st.expander("Hot Metal Chemistry Assumptions", expanded=False):
-    with st.form("bmo_assumption_input_form", clear_on_submit=False):
-        hm_chem_values = render_hot_metal_chemistry(
-            hm_snapshot,
-            apply_hm_chemistry_preferences(
-                bmo_cfg.get("slag_balance", {}) or {}, operator_preferences
-            ),
-        )
-        hm_apply_col, hm_save_col = st.columns(2)
-        assumptions_applied = _form_submit_button(
-            hm_apply_col,
-            "Apply Assumptions",
-            type="primary",
-            width="stretch",
-        )
-        assumptions_saved = _form_submit_button(
-            hm_save_col,
-            "Save for Later",
-            type="secondary",
-            width="stretch",
-        )
-if assumptions_applied or assumptions_saved:
-    _clear_bmo_results()
-    if assumptions_saved:
-        try:
-            saved_path = save_hm_chemistry_preferences(
-                operator_preferences_path, hm_chem_values
-            )
-            st.success(f"Hot metal chemistry saved to {saved_path}.")
-        except Exception as exc:  # noqa: BLE001
-            st.error(f"Could not save hot metal chemistry: {exc}")
-    else:
-        st.success("Assumptions applied.")
+_hm_chem_defaults = case_service.hm_chem_defaults(bmo_cfg, operator_preferences)
+_hm_widget_keys = {
+    "carbon_pct": "bmo_hm_carbon_pct",
+    "silicon_pct": "bmo_hm_silicon_pct",
+    "sulphur_pct": "bmo_hm_sulphur_pct",
+    "other_pct": "bmo_hm_other_pct",
+}
+hm_chem_values = case_service.hm_chem_values(
+    bmo_cfg,
+    operator_preferences,
+    {
+        _hm_field: st.session_state[_hm_widget_key]
+        for _hm_field, _hm_widget_key in _hm_widget_keys.items()
+        if _hm_widget_key in st.session_state
+    },
+)
 
-selected_ores = _selected_ores_from_editor(edited_df, ores)
+selected_ores = case_service.selected_ores_from_editor(edited_df, ores)
 pellet_input_issues = validate_selected_pellet_inputs(
     selected_ores,
     max_chemistry_age_days=int(
@@ -2395,134 +2727,96 @@ if visible_data_warnings:
         + "\n- ".join(visible_data_warnings[:5])
     )
 
-_render_data_diagnostics(
-    provider,
-    ore_diagnostics=ore_diagnostics,
-    hm_snapshot=hm_snapshot,
-    edited_ore_df=edited_df,
-    expanded=bool(visible_data_warnings),
+
+fuel_ash_base_df = case_service.fuel_ash_editor_table(
+    bmo_cfg, recent_fuel_rates, fuel_analysis, operator_preferences
+)
+fuel_ash_editor_source_df = case_service.applied_or_base(
+    "fuel_ash", st.session_state.get("bmo_applied_fuel_ash_editor_df"), fuel_ash_base_df
 )
 
-fuel_ash_base_df = apply_fuel_ash_preferences(
-    build_fuel_ash_editor_df(
-        _fuel_ash_cfg_with_recent_rates(
-            bmo_cfg.get("fuel_ash_inputs", []),
-            recent_fuel_rates,
-            fuel_analysis,
-        )
-    ),
-    operator_preferences,
+# The editable ash chemistry is rendered in the collapsed assumptions area at
+# the end of the page. Calculations above it use the last applied/saved table.
+# PCI and nut-coke rates remain authoritative in their dedicated controls, so
+# they are pinned before this table reaches either slag or fuel-cost
+# calculations, and the operator's fuel prices applied
+# (services.bmo_case.fuel_ash_with_rates).
+edited_fuel_ash_df = case_service.fuel_ash_with_rates(
+    fuel_ash_editor_source_df,
+    recent_fuel_rates,
+    {
+        fuel_id: st.session_state[f"bmo_fuel_price_{fuel_id}_rs_per_mt"]
+        for fuel_id in ("coke", "nut_coke", "pci")
+        if f"bmo_fuel_price_{fuel_id}_rs_per_mt" in st.session_state
+    },
 )
-stored_fuel_ash_df = st.session_state.get("bmo_applied_fuel_ash_editor_df")
-if (
-    isinstance(stored_fuel_ash_df, pd.DataFrame)
-    and not fuel_ash_base_df.empty
-    and "fuel_id" in stored_fuel_ash_df.columns
-    and "vm_pct" in stored_fuel_ash_df.columns
-    and set(stored_fuel_ash_df["fuel_id"].astype(str))
-    == set(fuel_ash_base_df["fuel_id"].astype(str))
-):
-    fuel_ash_editor_source_df = stored_fuel_ash_df
-else:
-    fuel_ash_editor_source_df = fuel_ash_base_df
-
-with st.form("bmo_fuel_ash_input_form", clear_on_submit=False):
-    st.markdown("### Fuel Ash Inputs")
-    st.caption(
-        "**These rows exist to put fuel ash into the slag balance.** The rate and "
-        "ash chemistry of each fuel decide how much ash it charges, and that ash "
-        "is part of the slag the LP constrains. Set a fuel's rate to 0 to drop its "
-        "ash from the slag entirely - nothing else changes."
-    )
-    st.caption(
-        "Two columns are also read by the separate fuel-cost step, which runs "
-        "AFTER the LP and never feeds back into slag: the **prices**, and the "
-        "**nut coke and PCI rates**. Coke rate is not read there at all - it is "
-        "back-solved from the model's predicted cost."
-    )
-    if not fuel_ash_editor_source_df.empty:
-        edited_fuel_ash_candidate_df = render_fuel_ash_editor(fuel_ash_editor_source_df)
-    else:
-        edited_fuel_ash_candidate_df = fuel_ash_editor_source_df
-    st.caption(
-        "Fuel analysis uses Moisture from fuel_chemistry (TM for coke/nut coke; "
-        "IM for PCI). Ash analysis uses VM from fuel_chemistry. Moisture is "
-        "removed once from the wet fuel; VM is not deducted as moisture."
-    )
-    fuel_apply_col, fuel_save_col = st.columns(2)
-    fuel_ash_inputs_applied = _form_submit_button(
-        fuel_apply_col,
-        "Apply Fuel Ash Inputs",
-        type="primary",
-        width="stretch",
-    )
-    fuel_ash_inputs_saved = _form_submit_button(
-        fuel_save_col,
-        "Save Fuel Ash Inputs for Next Time",
-        type="secondary",
-        width="stretch",
-    )
-if fuel_ash_inputs_applied or fuel_ash_inputs_saved:
-    edited_fuel_ash_df = edited_fuel_ash_candidate_df.copy()
-    st.session_state["bmo_applied_fuel_ash_editor_df"] = edited_fuel_ash_df
-    _clear_bmo_results()
-    if fuel_ash_inputs_saved:
-        try:
-            saved_path = save_fuel_ash_preferences(
-                operator_preferences_path, edited_fuel_ash_df
-            )
-            st.success(f"Fuel Ash inputs saved to {saved_path}.")
-        except Exception as exc:  # noqa: BLE001
-            st.error(f"Could not save Fuel Ash inputs: {exc}")
-    else:
-        st.success("Fuel Ash inputs applied.")
-else:
-    edited_fuel_ash_df = fuel_ash_editor_source_df
-fuel_ash_inputs = fuel_ash_inputs_from_editor(edited_fuel_ash_df)
-
-dust_base_df = apply_dust_preferences(
-    build_dust_editor_df(bmo_cfg.get("dust_inputs", [])), operator_preferences
+# Top-gas dust: quantity from the DPR (kg per charge over the window), chemistry
+# from the plant's dust analyses in the hourly dataset, the configured rows as
+# fallback; saved operator values override both until "Use DPR values". An
+# applied (or snapshot-restored) table wins for the session, even when its rows
+# differ from today's configuration, so an older snapshot replays as run.
+dust_base_df = case_service.dust_editor_table(
+    bmo_cfg, dpr_dust_rates, dust_analysis, operator_preferences
 )
-stored_dust_df = st.session_state.get("bmo_applied_dust_editor_df")
-if (
-    isinstance(stored_dust_df, pd.DataFrame)
-    and not dust_base_df.empty
-    and "dust_id" in stored_dust_df.columns
-    and set(stored_dust_df["dust_id"].astype(str))
-    == set(dust_base_df["dust_id"].astype(str))
-):
-    dust_editor_source_df = stored_dust_df
-else:
-    dust_editor_source_df = dust_base_df
+dust_editor_source_df = case_service.applied_or_base(
+    "dust", st.session_state.get("bmo_applied_dust_editor_df"), dust_base_df
+)
 
 dust_inputs_applied = False
 dust_inputs_saved = False
+dust_inputs_reset = False
 with st.expander("Advanced Slag Balance Inputs", expanded=False):
     slag_settings_values = render_slag_balance_settings(bmo_cfg.get("slag_balance", {}))
     if not dust_editor_source_df.empty:
-        st.markdown("##### BF Gas Dust")
+        st.markdown("##### Top-gas dust (deducted from the slag)")
         with st.form("bmo_dust_input_form", clear_on_submit=False):
             edited_dust_candidate_df = render_dust_editor(dust_editor_source_df)
+            # Filled after the buttons are handled, so it reflects a save or reset
+            # made in this rerun.
+            dust_status_slot = st.empty()
             st.caption(
-                "Save keeps the BF Gas Dust quantity, moisture, enabled state, "
-                "and chemistry values for the next session."
+                "Quantities come from the DPR (dust over the charges counted on "
+                "the same days); chemistry is configured in setting_bmo.yml. "
+                "Edit and Apply for this session; Save keeps your values for "
+                "next time (they then override the DPR); Use DPR values drops "
+                "saved values."
             )
-            dust_apply_col, dust_save_col = st.columns(2)
+            dust_apply_col, dust_save_col, dust_reset_col = st.columns(3)
             dust_inputs_applied = _form_submit_button(
                 dust_apply_col,
-                "Apply BF Gas Dust Inputs",
+                "Apply dust inputs",
                 type="primary",
                 width="stretch",
             )
             dust_inputs_saved = _form_submit_button(
                 dust_save_col,
-                "Save BF Gas Dust Inputs for Next Time",
+                "Save dust inputs for next time",
+                type="secondary",
+                width="stretch",
+            )
+            dust_inputs_reset = _form_submit_button(
+                dust_reset_col,
+                "Use DPR values",
                 type="secondary",
                 width="stretch",
             )
     else:
         edited_dust_candidate_df = dust_editor_source_df
-if dust_inputs_applied or dust_inputs_saved:
+        dust_status_slot = None
+_dust_saved_ids = saved_dust_ids(operator_preferences)
+if dust_inputs_reset:
+    st.session_state.pop("bmo_applied_dust_editor_df", None)
+    _clear_bmo_results()
+    try:
+        clear_dust_preferences(operator_preferences_path)
+        _dust_saved_ids = []
+        st.success("Saved dust inputs removed: using the DPR and the dust analyses.")
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"Could not remove the saved dust inputs: {exc}")
+    edited_dust_df = build_dust_editor_df(
+        dust_cfg_with_live(bmo_cfg.get("dust_inputs", []), dpr_dust_rates, dust_analysis)
+    )
+elif dust_inputs_applied or dust_inputs_saved:
     edited_dust_df = edited_dust_candidate_df.copy()
     st.session_state["bmo_applied_dust_editor_df"] = edited_dust_df
     _clear_bmo_results()
@@ -2531,13 +2825,30 @@ if dust_inputs_applied or dust_inputs_saved:
             saved_path = save_dust_preferences(
                 operator_preferences_path, edited_dust_df
             )
-            st.success(f"BF Gas Dust inputs saved to {saved_path}.")
+            _dust_saved_ids = list(edited_dust_df["dust_id"].astype(str))
+            st.success(f"Dust inputs saved to {saved_path}.")
         except Exception as exc:  # noqa: BLE001
-            st.error(f"Could not save BF Gas Dust inputs: {exc}")
+            st.error(f"Could not save dust inputs: {exc}")
     else:
-        st.success("BF Gas Dust inputs applied.")
+        st.success("Dust inputs applied.")
 else:
     edited_dust_df = dust_editor_source_df
+if dust_status_slot is not None:
+    if _dust_from_dpr:
+        _dust_status = dust_caption(dpr_dust_rates, dust_analysis, _dust_saved_ids)
+    else:
+        _rows = [r for r in bmo_cfg.get("dust_inputs", []) if r.get("enabled", True)]
+        _dust_status = "Top-gas dust held constant as the plant's burden sheet: " + "; ".join(
+            f"{r.get('display_name', r.get('dust_id'))} {float(r.get('quantity_kg_per_charge', 0) or 0):.0f} kg/charge, "
+            f"CaO {float(r.get('cao_pct', 0) or 0):.2f} %, MgO {float(r.get('mgo_pct', 0) or 0):.2f} %" for r in _rows
+        ) + " (data_sources.dust_quantity_source: configured; the DPR is not read)."
+        if _dust_saved_ids:
+            _dust_status += " Saved values override the configured rows."
+    if not dust_inputs_reset and isinstance(
+        st.session_state.get("bmo_applied_dust_editor_df"), pd.DataFrame
+    ):
+        _dust_status += "  \n*The table holds values applied in this session.*"
+    dust_status_slot.caption(_dust_status)
 dust_inputs = dust_inputs_from_editor(edited_dust_df)
 slag_balance_settings = slag_balance_settings_from_editor(
     slag_settings_values, hm_chem_values, hm_snapshot
@@ -2556,24 +2867,286 @@ _dust_entered = any(
 )
 if _dust_entered and not slag_balance_settings.enabled:
     st.warning(
-        "BF gas dust is entered but "
+        "Top-gas dust is entered but "
         "'Use full slag balance' is unchecked - dust will NOT be deducted "
         "from the slag balance."
     )
 
 _DE_SEED_LABELS = {
-    "lp_else_random": "LP seed, random fallback (recommended)",
-    "lp": "LP seed only (skip DE if LP is infeasible)",
-    "random": "Random start (ignore the LP)",
+    "lp_else_random": "Balanced Optimizer seed, random fallback (recommended)",
+    "lp": "Balanced Optimizer seed only",
+    "random": "Random start",
 }
 
+# --- Fuel planning controls, immediately above the buttons that consume them --------
+_live_pci_tag = float(_live_process_snapshot().get("coal_rate_actual_value") or 0.0)
+if "bmo_nut_coke_override_kg" not in st.session_state:
+    st.session_state["bmo_nut_coke_override_kg"] = DEFAULT_NUT_COKE_RATE_KG_PER_THM
+
+fuel_prices_applied = False
+fuel_prices_saved = False
+with st.expander("Fuel rates and prices", expanded=False):
+    _fuel_rate_col, _fuel_price_col = st.columns(
+        [1.15, 0.85], gap="large", vertical_alignment="top"
+    )
+
+    with _fuel_rate_col:
+        st.markdown("**Fuel rate overrides**")
+        _pci_toggle_col, _pci_value_col = st.columns(
+            [0.85, 1.4], vertical_alignment="center"
+        )
+        _pci_on = _pci_toggle_col.toggle(
+            "PCI override",
+            key="bmo_pci_override_on",
+            help=(
+                "Off: use the live plant tag. On: use the entered rate for the "
+                "coke rate, slag balance and fuel cost."
+            ),
+        )
+        if _pci_on:
+            _pci_value_col.number_input(
+                "PCI (kg/THM)",
+                min_value=0.0,
+                max_value=float(ANCHOR_HIGH_PCI),
+                step=5.0,
+                key="bmo_pci_override_kg",
+                help=(
+                    f"Outside {MODEL_PCI_MIN:g}-{MODEL_PCI_MAX:g} kg/THM, "
+                    "the coke rate uses an operating-anchor interpolation."
+                ),
+            )
+            _pci_now = float(st.session_state.get("bmo_pci_override_kg") or 0.0)
+            if _live_pci_tag > 0.0:
+                st.caption(
+                    f"Live: {_live_pci_tag:,.1f}; delta: "
+                    f"{_pci_now - _live_pci_tag:+,.1f} kg/THM."
+                )
+            if not MODEL_PCI_MIN <= _pci_now <= MODEL_PCI_MAX:
+                st.warning(
+                    f"Outside the modelled {MODEL_PCI_MIN:g}-"
+                    f"{MODEL_PCI_MAX:g} kg/THM band."
+                )
+        else:
+            _pci_value_col.metric("Live PCI", f"{_live_pci_tag:,.1f} kg/THM")
+
+        st.divider()
+        _nut_toggle_col, _nut_value_col = st.columns(
+            [0.85, 1.4], vertical_alignment="center"
+        )
+        _nut_coke_on = _nut_toggle_col.toggle(
+            "Nut-coke override",
+            key="bmo_nut_coke_override_on",
+            help=(
+                "Off: use the fixed 70 kg/THM set point. On: use the entered "
+                "rate for charging, slag, the selected coke-rate model and fuel "
+                "cost."
+            ),
+        )
+        if _nut_coke_on:
+            _nut_value_col.number_input(
+                "Nut coke (kg/THM)",
+                min_value=0.0,
+                step=5.0,
+                key="bmo_nut_coke_override_kg",
+            )
+            _nut_coke_value = st.session_state.get("bmo_nut_coke_override_kg")
+            _nut_coke_now = float(
+                DEFAULT_NUT_COKE_RATE_KG_PER_THM
+                if _nut_coke_value is None
+                else _nut_coke_value
+            )
+            st.caption(
+                f"Fixed: {DEFAULT_NUT_COKE_RATE_KG_PER_THM:,.1f}; delta: "
+                f"{_nut_coke_now - DEFAULT_NUT_COKE_RATE_KG_PER_THM:+,.1f} "
+                "kg/THM."
+            )
+        else:
+            _nut_value_col.metric(
+                "Fixed nut coke",
+                f"{DEFAULT_NUT_COKE_RATE_KG_PER_THM:,.1f} kg/THM",
+            )
+
+    with _fuel_price_col:
+        st.markdown("**Fuel prices**")
+        with st.form("bmo_fuel_price_form", clear_on_submit=False):
+            edited_fuel_price_candidate_df = render_fuel_price_inputs(
+                edited_fuel_ash_df, key_prefix="bmo_"
+            )
+            _price_apply_col, _price_save_col = st.columns(2)
+            fuel_prices_applied = _form_submit_button(
+                _price_apply_col,
+                "Apply",
+                type="primary",
+                width="stretch",
+                key="bmo_ui_apply_fuel_prices",
+                on_click=_clear_bmo_results,
+            )
+            fuel_prices_saved = _form_submit_button(
+                _price_save_col,
+                "Save",
+                type="secondary",
+                width="stretch",
+                key="bmo_ui_save_fuel_prices",
+                on_click=_clear_bmo_results,
+                help="Save these prices as the defaults for future sessions.",
+            )
+
+edited_fuel_ash_df = edited_fuel_price_candidate_df.copy()
+if fuel_prices_applied or fuel_prices_saved:
+    if fuel_prices_saved:
+        try:
+            saved_path = save_fuel_price_preferences(
+                operator_preferences_path, edited_fuel_ash_df
+            )
+            st.success(f"Fuel prices saved to {saved_path}.")
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Could not save fuel prices: {exc}")
+    else:
+        st.success("Fuel prices applied.")
+
+_fuel_price_state = tuple(
+    (
+        str(row.get("fuel_id", "")).strip().lower(),
+        float(row.get("price_rs_per_mt", 0.0) or 0.0),
+    )
+    for _, row in edited_fuel_ash_df.iterrows()
+    if (str(row.get("fuel_id", "")).strip().lower() in {"coke", "nut_coke", "pci"})
+)
+if st.session_state.get("bmo_ui_fuel_price_state_last") != _fuel_price_state:
+    if st.session_state.get("bmo_ui_fuel_price_state_last") is not None:
+        _clear_bmo_results()
+    st.session_state["bmo_ui_fuel_price_state_last"] = _fuel_price_state
+
+# Results computed against different rates are stale, so clear them on a change.
+_fuel_rate_state = (
+    bool(_pci_on),
+    st.session_state.get("bmo_pci_override_kg"),
+    bool(_nut_coke_on),
+    st.session_state.get("bmo_nut_coke_override_kg"),
+)
+if st.session_state.get("bmo_pci_state_last") != _fuel_rate_state:
+    if st.session_state.get("bmo_pci_state_last") is not None:
+        _clear_bmo_results()
+    st.session_state["bmo_pci_state_last"] = _fuel_rate_state
+
+fuel_ash_inputs = fuel_ash_inputs_from_editor(edited_fuel_ash_df)
+# One run's inputs, as the service layer takes them (services.bmo.BlendCase):
+# the LP, DE, the comparison and the transition path all read this one object.
+bmo_case = bmo_service.BlendCase(
+    ores=selected_ores,
+    target_fe_mt=target_fe_mt,
+    target_production_mt=target_production_mt,
+    target_slag_qty_mt=target_slag_qty_mt,
+    feo_in_slag_pct=feo_in_slag_pct,
+    target_slag_basicity_min=target_slag_basicity_min,
+    target_slag_basicity_max=target_slag_basicity_max,
+    target_slag_t_basicity_min=target_slag_t_basicity_min,
+    target_slag_t_basicity_max=target_slag_t_basicity_max,
+    target_slag_al2o3_max_pct=target_slag_al2o3_max_pct,
+    target_slag_mgo_min_pct=target_slag_mgo_min_pct,
+    target_slag_mgo_al2o3_ratio_min=target_slag_mgo_al2o3_ratio_min,
+    max_burden_qty_mt=max_burden_qty_mt,
+    fuel_ash_inputs=fuel_ash_inputs,
+    flux_inputs=flux_inputs,
+    dust_inputs=dust_inputs,
+    slag_balance_settings=slag_balance_settings,
+    charge_mass_mt=charge_mass_mt,
+    coke_correction_settings=coke_correction_settings,
+    observed_slag_rate_kg_per_thm=observed_slag_rate,
+    live_si_pct=live_si_pct,
+    fuel_rate_anchor_basis=fuel_rate_anchor_basis,
+    lookback_hours=manual_blend_lookback_hours,
+)
+data_driven_prediction: ChargedCokePrediction | None = None
+_charged_panel_payload: dict[str, Any] | None = None
+physics_prediction: Any | None = None
+if not use_charged_engine:
+    try:
+        with st.spinner("Calculating the Physics-Driven coke rate..."):
+            physics_prediction = _resolve_energy_anchor(
+                basis=fuel_rate_anchor_basis,
+                provider=provider,
+                ores=selected_ores,
+                fuel_ash_inputs=fuel_ash_inputs,
+                flux_inputs=flux_inputs,
+                dust_inputs=dust_inputs,
+                slag_balance_settings=slag_balance_settings,
+                hm_chem_values=hm_chem_values,
+                hm_snapshot=hm_snapshot,
+                hot_metal_mt=target_production_mt,
+                target_fe_mt=target_fe_mt,
+                charge_mass_mt=charge_mass_mt,
+                observed_slag_rate_kg_per_thm=observed_slag_rate,
+                lookback_hours=manual_blend_lookback_hours,
+            )
+    except Exception as exc:  # noqa: BLE001 - keep the optimiser page available
+        log.exception("Physics-Driven coke prediction failed")
+        st.error(f"The Physics-Driven coke rate could not be calculated: {exc}")
+    st.session_state["bmo_energy_anchor"] = physics_prediction
+# Always obtain the charged-coke forecast as an advisory production signal (read
+# from the worker's ledger, or issued here when no worker issues it). The
+# switch above still decides which coke level the optimiser uses; Physics-Driven
+# therefore remains fully physics-anchored while operators can see and snapshot
+# the independent Data-Driven forecast and its accuracy.
+try:
+    with st.spinner("Charged-coke forecast for the latest complete hour..."):
+        data_driven_prediction, _charged_detail = _charged_prediction_for_page(
+            pci_override=(
+                float(recent_fuel_rates.get("pci_rate_kg_thm", 0.0) or 0.0)
+                if st.session_state.get("bmo_pci_override_on")
+                else None
+            ),
+            nut_override=(
+                float(recent_fuel_rates.get("nut_coke_rate_kg_thm", 0.0) or 0.0)
+                if st.session_state.get("bmo_nut_coke_override_on")
+                else None
+            ),
+            slag_response_coefficient=blend_response_kg_coke_per_kg_slag,
+            force_predict=force_data_driven_prediction,
+        )
+except Exception as exc:  # noqa: BLE001 - keep Physics-Driven available
+    log.exception("Charged-coke forecast failed")
+    st.error(f"The charged-coke forecast could not run: {exc}")
+else:
+    st.session_state["bmo_data_driven_coke_prediction"] = data_driven_prediction.to_dict()
+    st.session_state["bmo_charged_coke_record"] = _charged_detail.get("record")
+    _record = _charged_detail.get("record") or {}
+    _dataset_path = _charged_dataset_path()
+    _bundle = str(active_charged_bundle(_charged_storage(), _charged_default_bundle()))
+    _recent = None
+    if _record.get("data_row"):
+        try:
+            _recent = _charged_recent(
+                str(_dataset_path),
+                int(_dataset_path.stat().st_mtime_ns) if _dataset_path.is_file() else 0,
+                _bundle,
+                str(_record["data_row"]),
+            )
+        except Exception:  # noqa: BLE001 - the trust chart must not block the page
+            log.exception("Could not replay the last 7 days")
+    _charged_panel_payload = {
+        "prediction": data_driven_prediction,
+        "detail": _charged_detail,
+        "recent": _recent,
+        "retrain": {
+            "storage_dir": _charged_storage(),
+            "dataset_path": _dataset_path,
+            "base_bundle": _charged_default_bundle(),
+            "data_end": pd.Timestamp(_record["data_row"]) if _record.get("data_row") else None,
+            "can_manage": bool(is_admin() or is_supervisor()),
+            "user": str(st.session_state.get("auth_user") or "unknown"),
+            "on_change": _clear_bmo_results,
+        },
+    }
 run_lp_clicked = False
 run_total_clicked = False
+# The SPA's /bmo page links here for the Intensive Optimizer (DE search): /legacy/Blend_Optimizer#de-search.
+st.subheader("Balanced and Intensive Optimizer", anchor=DE_SEARCH_ANCHOR)
 with st.form("bmo_run_form", clear_on_submit=False):
     seed_options = list(_DE_SEED_LABELS)
     configured_seed = str(opt_cfg.get("initial_solution", "lp_else_random")).lower()
     de_seed_choice = st.selectbox(
-        "Total-cost optimizer start point",
+        "Intensive Optimizer start point",
         options=seed_options,
         index=(
             seed_options.index(configured_seed)
@@ -2581,25 +3154,17 @@ with st.form("bmo_run_form", clear_on_submit=False):
             else 0
         ),
         format_func=lambda key: _DE_SEED_LABELS[key],
-        help=(
-            "The optimizer normally starts from the LP baseline. When the LP is "
-            "infeasible that used to stop it running at all, even though an "
-            "infeasible LP only means the *linearised* slag and basicity model "
-            "found no solution. A random start searches the whole share range "
-            "instead and returns the best blend it can reach, with any "
-            "constraint violations listed on the result."
-        ),
     )
     run_col1, run_col2 = st.columns(2)
     run_lp_clicked = _form_submit_button(
         run_col1,
-        "Run LP Baseline",
+        "Run Balanced Optimizer",
         type="secondary",
         width="stretch",
     )
     run_total_clicked = _form_submit_button(
         run_col2,
-        "Run Total Cost Optimizer",
+        "Run Intensive Optimizer",
         type="primary",
         width="stretch",
     )
@@ -2608,140 +3173,51 @@ requested_lp = bool(run_lp_clicked)
 requested_total = bool(run_total_clicked)
 
 if requested_lp or requested_total:
-    if not basicity_bounds_valid:
-        st.error("Correct the slag basicity bounds before running BMO.")
-    elif pellet_input_issues and not pellet_input_confirmed:
-        st.error(
-            "Confirm the selected pellet stock and chemistry values before running BMO."
+    # Refusals, the coke anchor, the correction reference and the LP plan come
+    # from services.bmo; the page keeps the spinners and the session state.
+    # The LP step (refusal, correction reference, anchor, LP) is services.bmo_case.plan_lp,
+    # shared with the twin-api's runs; the page keeps the spinners and the session state.
+    # The reference and the anchor are resolved once and reused by DE, so both solvers
+    # optimise one identical objective. The anchor is the LEVEL the whole fuel cost sits
+    # on; blend sensitivity is the correction's job, not the anchor's.
+    with st.spinner("Running Balanced Optimizer..."):
+        lp_plan = case_service.plan_lp(
+            bmo_case,
+            provider=provider,
+            data_driven_prediction=data_driven_prediction,
+            energy_anchor=physics_prediction,
+            basicity_bounds_valid=basicity_bounds_valid,
+            pellet_blocked=bool(pellet_input_issues and not pellet_input_confirmed),
+            previous_manual_quantities_mt=st.session_state.get("bmo_manual_quantities_mt"),
+            load_fuel_context=lambda: _load_fuel_prediction_context(provider),
         )
-    elif len(selected_ores) < 2:
-        st.error("Select at least two ores before running optimization.")
+    if lp_plan.refusal:
+        st.error(lp_plan.refusal)
     else:
         fuel_context = None
-
-        # Resolved once for the whole run and reused by the LP, DE, and every DE
-        # candidate, so both solvers optimise one identical objective.
-        coke_correction_reference = _build_coke_correction_reference(
-            settings=coke_correction_settings,
-            observed_slag_rate_kg_per_thm=observed_slag_rate,
-            flux_inputs=flux_inputs,
-            hot_metal_target_mt=target_production_mt,
-            current_quantities_mt=st.session_state.get("bmo_manual_quantities_mt"),
-            ores=selected_ores,
-            current_si_pct=st.session_state.get("bmo_manual_si"),
-        )
-
-        with st.spinner("Running LP baseline..."):
-            lp_result, lp_errors = run_lp_baseline(
-                selected_ores,
-                target_production_mt=target_fe_mt,
-                target_slag_qty_mt=target_slag_qty_mt,
-                feo_in_slag_pct=feo_in_slag_pct,
-                target_slag_basicity_min=target_slag_basicity_min,
-                target_slag_basicity_max=target_slag_basicity_max,
-                target_slag_t_basicity_min=target_slag_t_basicity_min,
-                target_slag_t_basicity_max=target_slag_t_basicity_max,
-                target_slag_al2o3_max_pct=target_slag_al2o3_max_pct,
-                target_slag_mgo_min_pct=target_slag_mgo_min_pct,
-                target_slag_mgo_al2o3_ratio_min=target_slag_mgo_al2o3_ratio_min,
-                max_burden_qty_mt=max_burden_qty_mt,
-                fuel_ash_inputs=fuel_ash_inputs,
-                flux_inputs=flux_inputs,
-                dust_inputs=dust_inputs,
-                slag_balance_settings=slag_balance_settings,
-                hot_metal_target_mt=target_production_mt,
-                coke_correction_settings=coke_correction_settings,
-                coke_correction_reference=coke_correction_reference,
-                charge_mass_mt=charge_mass_mt,
-            )
-            if lp_result is not None:
-                lp_physical_result = lp_result
-                fuel_context = _load_fuel_prediction_context(provider)
-                (
-                    model_service,
-                    process_context,
-                    history_df,
-                    bundle_status,
-                    fuel_warnings,
-                ) = fuel_context
-                ore_diagnostics["warnings"] = [
-                    *ore_diagnostics.get("warnings", []),
-                    *fuel_warnings,
-                ]
-                st.session_state["bmo_bundle_status"] = bundle_status
-                # The LP may have added optimizable flux (e.g. dolomite) to hold
-                # slag basicity within bounds. Carry those solved quantities into
-                # this display re-evaluation -- otherwise it silently falls back
-                # to the raw editor flux rows (wet_qty_mt=0 for LP-auto fluxes),
-                # dropping the flux the LP actually added and understating the
-                # displayed basicity/slag versus what the LP solved for.
-                lp_solved_flux_mt = {
-                    str(flux_id): float(qty)
-                    for flux_id, qty in (
-                        lp_physical_result.diagnostics.get("lp_flux_quantities_mt", {})
-                        or {}
-                    ).items()
-                }
-                flux_inputs_for_display = [
-                    (
-                        replace(flux, wet_qty_mt=lp_solved_flux_mt[flux.flux_id])
-                        if flux.flux_id in lp_solved_flux_mt
-                        else flux
-                    )
-                    for flux in flux_inputs
-                ]
-                # Si is predicted before the fuel re-evaluation, not after, so the
-                # correction's Si term sees this blend's own Si instead of nothing.
-                lp_si = _predict_blend_si(
-                    ores=selected_ores,
-                    quantities_mt=lp_physical_result.quantities_mt,
-                    process_context=process_context,
-                    history_df=history_df,
-                    hot_metal_target_mt=target_production_mt,
-                )
-                lp_result = evaluate_blend_with_fuel_prediction(
-                    ores=selected_ores,
-                    quantities_mt=lp_physical_result.quantities_mt,
-                    feo_in_slag_pct=feo_in_slag_pct,
-                    model_service=model_service,
-                    process_context=process_context,
-                    history_df=history_df,
-                    fuel_ash_inputs=fuel_ash_inputs,
-                    flux_inputs=flux_inputs_for_display,
-                    dust_inputs=dust_inputs,
-                    slag_balance_settings=slag_balance_settings,
-                    hot_metal_target_mt=target_production_mt,
-                    coke_correction_settings=coke_correction_settings,
-                    coke_correction_reference=coke_correction_reference,
-                    hot_metal_si_pct=lp_si,
-                    fuel_rate_anchor_basis=fuel_rate_anchor_basis,
-                    charge_mass_mt=charge_mass_mt,
-                )
-                lp_result.diagnostics["lp_flux_quantities_mt"] = lp_solved_flux_mt
-                lp_result.diagnostics["flux_cost_per_thm_rs"] = float(
-                    lp_physical_result.diagnostics.get("flux_cost_per_thm_rs", 0.0)
-                    or 0.0
-                )
-                # Re-check feasibility against the blend actually being displayed,
-                # rather than copying the pre-recompute blend's flags -- so a
-                # re-pricing/re-evaluation drift can never silently show an
-                # out-of-bounds result as feasible with no warning.
-                lp_result.violations = check_blend_constraints(
-                    lp_result,
-                    selected_ores,
-                    target_production_mt=target_fe_mt,
-                    target_slag_qty_mt=target_slag_qty_mt,
-                    target_slag_basicity_min=target_slag_basicity_min,
-                    target_slag_basicity_max=target_slag_basicity_max,
-                    target_slag_t_basicity_min=target_slag_t_basicity_min,
-                    target_slag_t_basicity_max=target_slag_t_basicity_max,
-                    target_slag_al2o3_max_pct=target_slag_al2o3_max_pct,
-                    target_slag_mgo_min_pct=target_slag_mgo_min_pct,
-                    target_slag_mgo_al2o3_ratio_min=target_slag_mgo_al2o3_ratio_min,
-                    max_burden_qty_mt=max_burden_qty_mt,
-                )
-                lp_result.feasible = len(lp_result.violations) == 0
-                st.session_state["bmo_lp_si"] = lp_si
+        coke_correction_reference = lp_plan.reference
+        energy_anchor = physics_prediction
+        st.session_state["bmo_energy_anchor"] = energy_anchor
+        coke_anchor = lp_plan.anchor
+        anchor_coke_rate = coke_anchor.rate_kg_thm
+        st.session_state["bmo_coke_anchor_basis"] = fuel_rate_anchor_basis
+        st.session_state["bmo_coke_anchor_rate_kg_thm"] = anchor_coke_rate
+        balanced_run = lp_plan.balanced
+        lp_result, lp_errors = balanced_run.lp_result, balanced_run.lp_errors
+        if balanced_run.fuel_context is not None:
+            fuel_context = balanced_run.fuel_context
+            (
+                model_service,
+                process_context,
+                history_df,
+                bundle_status,
+                fuel_warnings,
+            ) = fuel_context
+            ore_diagnostics["warnings"] = [
+                *ore_diagnostics.get("warnings", []),
+                *fuel_warnings,
+            ]
+            st.session_state["bmo_bundle_status"] = bundle_status
         # LP always runs in this rerun and shares DE's fuel-prediction context, so
         # always persist it. This keeps the LP tab and the LP-vs-DE comparison on
         # the SAME live snapshot DE used, avoiding a stale LP (from an earlier,
@@ -2750,7 +3226,7 @@ if requested_lp or requested_total:
         st.session_state["bmo_lp_errors"] = lp_errors
 
         if requested_total:
-            de_status = st.status("Total Cost Optimizer (DE) running…", expanded=True)
+            de_status = st.status("Intensive Optimizer running...", expanded=True)
             # Live "thinking" line, refreshed every generation so the operator
             # watches the solver churn through thousands of candidate blends.
             de_thinking_ph = de_status.empty()
@@ -2837,39 +3313,14 @@ if requested_lp or requested_total:
                     bundle_status,
                     _fuel_warnings,
                 ) = fuel_context
-            de_result, de_errors = run_nonlinear_optimizer(
-                selected_ores,
-                target_production_mt=target_fe_mt,
-                target_slag_qty_mt=target_slag_qty_mt,
-                feo_in_slag_pct=feo_in_slag_pct,
-                target_slag_basicity_min=target_slag_basicity_min,
-                target_slag_basicity_max=target_slag_basicity_max,
-                target_slag_t_basicity_min=target_slag_t_basicity_min,
-                target_slag_t_basicity_max=target_slag_t_basicity_max,
-                target_slag_al2o3_max_pct=target_slag_al2o3_max_pct,
-                target_slag_mgo_min_pct=target_slag_mgo_min_pct,
-                target_slag_mgo_al2o3_ratio_min=target_slag_mgo_al2o3_ratio_min,
-                max_burden_qty_mt=max_burden_qty_mt,
-                model_service=model_service,
-                process_context=process_context,
-                history_df=history_df,
+            de_result, de_errors = bmo_service.run_intensive(
+                bmo_case,
+                fuel_context=fuel_context,
+                reference=coke_correction_reference,
+                anchor=coke_anchor,
                 # The selectbox overrides the configured default for this run.
                 de_cfg={**opt_cfg, "initial_solution": de_seed_choice},
-                fuel_ash_inputs=fuel_ash_inputs,
-                flux_inputs=flux_inputs,
-                dust_inputs=dust_inputs,
-                slag_balance_settings=slag_balance_settings,
-                hot_metal_target_mt=target_production_mt,
-                coke_correction_settings=coke_correction_settings,
-                coke_correction_reference=coke_correction_reference,
-                # Constant across candidates on purpose: the Si model is
-                # blend-flat, so calling it per candidate would buy thousands of
-                # inferences for a fraction of a kg/THM. A fixed offset applies
-                # equally to every candidate and cannot distort the search.
-                hot_metal_si_pct=st.session_state.get("bmo_lp_si"),
-                fuel_rate_anchor_basis=fuel_rate_anchor_basis,
                 progress_callback=_de_progress,
-                charge_mass_mt=charge_mass_mt,
             )
             # Persist the full candidate cloud now, before the guardrail below may
             # replace de_result with an LP deepcopy (which has no de_candidates).
@@ -2893,56 +3344,19 @@ if requested_lp or requested_total:
                 )
             de_status.update(
                 label=(
-                    f"DE finished — {final_iter} generations · "
+                    f"Intensive Optimizer finished - {final_iter} generations, "
                     f"{final_nfev:,} blend evaluations"
                     if final_iter
-                    else "DE finished"
+                    else "Intensive Optimizer finished"
                 ),
                 state="complete",
             )
 
-            # Guardrail: DE jointly minimises ore + fuel and is seeded from the LP
-            # baseline, so its total cost can never legitimately exceed LP's. If it
-            # does (DE hit its iteration/time budget, or returned infeasible), report
-            # the cheaper LP solution as the DE result so the operator never sees a
-            # "worse optimum" than the baseline. LP here is from the same rerun /
-            # context as DE, so the comparison is apples-to-apples.
-            # Compare ore + fuel + flux at baseline prices (the basis DE optimises
-            # on) so a DE blend that saved ore cost by over-dosing expensive flux
-            # cannot look cheaper than LP.
-            def _baseline_total_with_flux(blend: Any) -> float:
-                return float(blend.objective_rs_per_thm) + float(
-                    blend.diagnostics.get("flux_cost_per_thm_rs", 0.0) or 0.0
-                )
-
-            if (
-                lp_result is not None
-                and lp_result.feasible
-                and (
-                    de_result is None
-                    or not de_result.feasible
-                    or _baseline_total_with_flux(de_result)
-                    > _baseline_total_with_flux(lp_result) + 1e-6
-                )
-            ):
-                de_result = copy.deepcopy(lp_result)
-                de_result.diagnostics = dict(de_result.diagnostics)
-                de_result.diagnostics["de_fell_back_to_lp"] = True
-                de_si = st.session_state.get("bmo_lp_si")
-            elif de_result is not None:
-                # Display-only Si prediction for the DE blend (Si is not optimized).
-                de_si = _predict_blend_si(
-                    ores=selected_ores,
-                    quantities_mt=de_result.quantities_mt,
-                    process_context=process_context,
-                    history_df=history_df,
-                    hot_metal_target_mt=target_production_mt,
-                )
-            else:
-                de_si = None
+            # Guardrail: DE can never report a "worse optimum" than the LP
+            # baseline of the same rerun (services.bmo.fall_back_to_lp).
+            de_result = bmo_service.fall_back_to_lp(lp_result, de_result)
             st.session_state["bmo_de_result"] = de_result
             st.session_state["bmo_de_errors"] = de_errors
-            st.session_state["bmo_de_si"] = de_si
 
 
 lp_result = st.session_state.get("bmo_lp_result")
@@ -2950,41 +3364,134 @@ lp_errors = st.session_state.get("bmo_lp_errors", [])
 de_result = st.session_state.get("bmo_de_result")
 de_errors = st.session_state.get("bmo_de_errors", [])
 
+# THE RESULTS RENDER ON EVERY RERUN, THE OPTIMISER RUNS ON ALMOST NONE.
+#
+# history_df, process_context and bundle_status are bound inside the run block,
+# which only executes when a Run button was clicked. But the result tabs below
+# render from session state on ANY rerun - changing the transition step size,
+# toggling the PCI override, opening a tab. On those reruns the names simply did
+# not exist and the page died with "NameError: name 'history_df' is not
+# defined", which is exactly what an operator hit when they moved the step size
+# to 1%.
+#
+# Rebinding them here costs nothing: _load_fuel_prediction_context is cached, so
+# on a rerun it returns the same objects the run block already built.
+if lp_result is not None or de_result is not None:
+    try:
+        (
+            model_service,
+            process_context,
+            history_df,
+            bundle_status,
+            _rerun_warnings,
+        ) = _load_fuel_prediction_context(provider)
+    except Exception as exc:  # noqa: BLE001 - never let this take the page down
+        log.warning("Could not reload fuel context for result rendering: %s", exc)
+        history_df = locals().get("history_df")
+        process_context = locals().get("process_context")
+        bundle_status = locals().get("bundle_status") or {}
+
 if lp_errors:
-    st.error("LP baseline errors:\n- " + "\n- ".join(lp_errors))
+    st.error("Balanced Optimizer errors:\n- " + "\n- ".join(lp_errors))
 if de_errors:
-    st.error("Total cost optimizer errors:\n- " + "\n- ".join(de_errors))
+    st.error("Intensive Optimizer errors:\n- " + "\n- ".join(de_errors))
 
 if lp_result is not None or de_result is not None:
-    tab_lp, tab_de, tab_cmp = st.tabs(["LP Baseline", "Total Cost (DE)", "Comparison"])
+    # What the furnace produced over the last complete shift: the baseline for
+    # every "change vs last shift" figure in the result cards and Comparison.
+    try:
+        shift_baseline = _last_shift_production(static_path, static_mtime_ns)
+    except Exception:  # noqa: BLE001 - a missing baseline hides one tile, no more
+        log.exception("Could not compute last-shift production")
+        shift_baseline = {}
+    tab_lp, tab_de, tab_cmp, tab_acc = st.tabs(
+        [
+            "Balanced Optimizer",
+            "Intensive Optimizer",
+            "Comparison",
+            "Model accuracy",
+        ]
+    )
 
     with tab_lp:
         if lp_result is not None:
+            # The headline stays above the sub-tabs: cost, slag rate and
+            # feasibility are what the operator checks first, and burying them
+            # one click deep would mean every tab needs its own copy.
             render_blend_metrics(
-                "LP Baseline Result",
+                "Balanced Optimizer Result",
                 lp_result,
                 observed_slag_rate_kg_per_thm=observed_slag_rate,
                 is_lp_mode=True,
                 charge_mass_mt=charge_mass_mt,
+                shift_baseline=shift_baseline,
+                si_forecast=live_si_result_tile,
             )
-            _render_si_metric(st.session_state.get("bmo_lp_si"))
-            render_coke_correction_breakdown(lp_result)
-            _render_lp_flux_additions(lp_result)
-            render_blend_table(lp_result, selected_ores, charge_mass_mt=charge_mass_mt)
-            _render_share_pie(lp_result, selected_ores, "LP Share (%)")
-            render_slag_balance_details(
-                lp_result, selected_ores, fuel_ash_inputs, flux_inputs
+            # Controls and Path are ONE tab, not two.
+            #
+            # They were split apart in 1d0ac2b and that was a mistake: a blend
+            # recommendation is not actionable without the blast settings that
+            # supply what it demands, and an operator should not have to click
+            # between them to see both. The order below is the order the
+            # decision is made in - what settings does this blend need, then
+            # how do I get the burden there from where it is today.
+            lp_blend_tab, lp_fuel_tab, lp_slag_tab, lp_path_tab = st.tabs(
+                ["🧱 Blend", "🔥 Fuel & coke", "🌋 Slag", "🎛️ Path & controls"]
             )
+
+            with lp_blend_tab:
+                table_col, donut_col = st.columns([3, 2], gap="medium")
+                with table_col:
+                    render_blend_table(
+                        lp_result, selected_ores, charge_mass_mt=charge_mass_mt
+                    )
+                with donut_col:
+                    _render_share_pie(
+                        lp_result, selected_ores, "Balanced Optimizer share of burden"
+                    )
+                _render_lp_flux_additions(lp_result)
+
+            with lp_fuel_tab:
+                render_coke_correction_breakdown(lp_result)
+                _render_fuel_basis_note(lp_result)
+
+            with lp_slag_tab:
+                render_slag_balance_details(
+                    lp_result, selected_ores, fuel_ash_inputs, flux_inputs
+                )
+
+            with lp_path_tab:
+                # WHAT SETTINGS THIS BLEND NEEDS, first. recommend_controls
+                # solves the blast temperature, oxygen and volume that supply
+                # this blend's energy demand at least fuel cost - so this single
+                # panel answers both halves of the question: what the blend
+                # requires, and what the cheapest way of supplying it is.
+                _render_process_recommendation(
+                    lp_result,
+                    label="lp",
+                    hot_metal_mt=target_production_mt,
+                    ores=selected_ores,
+                    hm_chem_values=hm_chem_values,
+                    hm_snapshot=hm_snapshot,
+                    flux_inputs=flux_inputs,
+                    fuel_ash_inputs=fuel_ash_inputs,
+                )
+                _render_energy_assumptions()
+                st.divider()
+
+                # THEN how to get the burden there from where it is today.
+                st.markdown("##### Getting there from the current blend")
+                _render_transition_ladder(provider=provider, case=bmo_case)
         else:
-            st.info("Run LP baseline to see deterministic cost-minimized blend.")
+            st.info("Run the Balanced Optimizer to see its recommended blend.")
 
     with tab_de:
         if de_result is not None:
             if de_result.diagnostics.get("de_fell_back_to_lp"):
                 st.info(
-                    "The total-cost optimizer did not improve on the LP baseline "
-                    "(it can hit its iteration/time budget). Showing the LP "
-                    "baseline blend as the best available solution."
+                    "The Intensive Optimizer did not improve on the Balanced "
+                    "Optimizer within its iteration/time budget. Showing the "
+                    "Balanced Optimizer blend as the best available solution."
                 )
             _de_seed = de_result.diagnostics.get("de_seed") or {}
             if _de_seed.get("strategy_used") == "random":
@@ -2992,10 +3499,10 @@ if lp_result is not None or de_result is not None:
                 # LP-seeded one, and the LP's reasons for failing would be lost.
                 _lp_reasons = _de_seed.get("lp_seed_errors") or []
                 st.warning(
-                    "This result came from a **random start**, not the LP "
-                    "baseline"
+                    "This result came from a **random start**, not the Balanced "
+                    "Optimizer seed"
                     + (
-                        " — the LP was infeasible."
+                        " - the Balanced Optimizer was infeasible."
                         if not _de_seed.get("lp_seed_available")
                         else "."
                     )
@@ -3003,65 +3510,284 @@ if lp_result is not None or de_result is not None:
                     "constraint violations below before acting on it."
                 )
                 if _lp_reasons:
-                    with st.expander("Why the LP could not solve", expanded=False):
+                    with st.expander(
+                        "Why the Balanced Optimizer could not solve", expanded=False
+                    ):
                         for _reason in _lp_reasons:
                             st.markdown(f"- {_reason}")
             render_blend_metrics(
-                "DE Total-Cost Result",
+                "Intensive Optimizer Result",
                 de_result,
                 observed_slag_rate_kg_per_thm=observed_slag_rate,
                 charge_mass_mt=charge_mass_mt,
+                shift_baseline=shift_baseline,
+                si_forecast=live_si_result_tile,
             )
-            _render_si_metric(st.session_state.get("bmo_de_si"))
-            render_coke_correction_breakdown(de_result)
-            _render_lp_flux_additions(de_result)
-            render_blend_table(de_result, selected_ores, charge_mass_mt=charge_mass_mt)
-            _render_share_pie(de_result, selected_ores, "DE Share (%)")
-            _render_de_exploration(
-                st.session_state.get("bmo_de_candidates"), selected_ores
+            de_blend_tab, de_fuel_tab, de_slag_tab, de_search_tab = st.tabs(
+                ["🧱 Blend", "🔥 Fuel & coke", "🌋 Slag", "🔎 Search"]
             )
-            render_slag_balance_details(
-                de_result, selected_ores, fuel_ash_inputs, flux_inputs
-            )
-            if not bundle_status.get("model_loaded"):
-                st.info(
-                    "Model artifact is missing. Fuel term is currently coming from fallback "
-                    "formula until model/scaler bundle is provided."
+
+            with de_blend_tab:
+                table_col, donut_col = st.columns([3, 2], gap="medium")
+                with table_col:
+                    render_blend_table(
+                        de_result, selected_ores, charge_mass_mt=charge_mass_mt
+                    )
+                with donut_col:
+                    _render_share_pie(
+                        de_result,
+                        selected_ores,
+                        "Intensive Optimizer share of burden",
+                    )
+                _render_lp_flux_additions(de_result)
+
+            with de_fuel_tab:
+                render_coke_correction_breakdown(de_result)
+                _render_fuel_basis_note(de_result)
+                if not bundle_status.get("model_loaded"):
+                    st.info(
+                        "Model artifact is missing. Fuel term is currently coming "
+                        "from fallback formula until model/scaler bundle is provided."
+                    )
+
+            with de_slag_tab:
+                render_slag_balance_details(
+                    de_result, selected_ores, fuel_ash_inputs, flux_inputs
+                )
+
+            with de_search_tab:
+                _render_de_exploration(
+                    st.session_state.get("bmo_de_candidates"), selected_ores
                 )
         else:
-            st.info("Run total-cost optimizer to see ore + fuel optimized blend.")
+            st.info("Run the Intensive Optimizer to see its recommended blend.")
 
     with tab_cmp:
         # Operator-focused comparison: the manual blend against each optimizer
         # blend (LP + DE) shown side by side -- inputs (blend mix) and outputs
-        # (cost, fuel rate, Si, basicity, slag rate) on the same target-Fe basis.
+        # (cost, fuel rate, basicity, slag rate) on the same target-Fe basis.
         optimizer_candidates: list[tuple[str, Any, float | None]] = []
         if lp_result is not None:
             optimizer_candidates.append(
-                ("LP Baseline", lp_result, st.session_state.get("bmo_lp_si"))
+                ("Balanced Optimizer", lp_result, live_si_pct)
             )
         if de_result is not None:
             optimizer_candidates.append(
-                ("DE Total-Cost", de_result, st.session_state.get("bmo_de_si"))
+                ("Intensive Optimizer", de_result, live_si_pct)
             )
         if optimizer_candidates:
             _render_blend_comparison(
                 provider,
+                case=bmo_case,
                 optimizer_candidates=optimizer_candidates,
-                selected_ores=selected_ores,
-                target_fe_mt=target_fe_mt,
-                target_production_mt=target_production_mt,
-                feo_in_slag_pct=feo_in_slag_pct,
-                fuel_ash_inputs=fuel_ash_inputs,
-                flux_inputs=flux_inputs,
-                dust_inputs=dust_inputs,
-                slag_balance_settings=slag_balance_settings,
-                charge_mass_mt=charge_mass_mt,
-                manual_ores=ores,
+                shift_baseline=shift_baseline,
             )
         else:
             st.info(
-                "Run LP or DE to compare the suggested blend with the last manual shift."
+                "Run either optimizer to compare its suggested blend with the "
+                "current manual blend."
             )
 
+    with tab_acc:
+        render_model_accuracy_tab()
+
+    if si_furnace_forecast is not None:
+        st.divider()
+        _render_live_si_furnace_panel(
+            bmo_cfg, source_cache_version=source_cache_version
+        )
+
+    # The operating trend belongs after the recommendations it supports and
+    # immediately before the commentary that interprets those recommendations.
+    if not use_charged_engine:
+        st.divider()
+        _render_physics_coke_prediction(physics_prediction)
+    if _charged_panel_payload is not None:
+        st.divider()
+        render_charged_panel(**_charged_panel_payload)
+
+    st.divider()
+    render_furnace_commentary(
+        live_snapshot=_live_process_snapshot(),
+        ores=selected_ores,
+        lp_blend=lp_result,
+        de_blend=de_result,
+        manual_blend=st.session_state.get("bmo_manual_blend"),
+        calibration=load_coke_calibration(),
+        energy_anchor=st.session_state.get("bmo_energy_anchor"),
+        production_target_mt=target_production_mt,
+    )
+
+elif si_furnace_forecast is not None:
+    st.divider()
+    _render_live_si_furnace_panel(
+        bmo_cfg, source_cache_version=source_cache_version
+    )
+    if not use_charged_engine:
+        st.divider()
+        _render_physics_coke_prediction(physics_prediction)
+    if _charged_panel_payload is not None:
+        st.divider()
+        render_charged_panel(**_charged_panel_payload)
+elif _charged_panel_payload is not None or not use_charged_engine:
+    # Before the first optimiser run there are no results or commentary yet;
+    # keep both independent coke estimates available below the run controls.
+    if not use_charged_engine:
+        st.divider()
+        _render_physics_coke_prediction(physics_prediction)
+    if _charged_panel_payload is not None:
+        st.divider()
+        render_charged_panel(**_charged_panel_payload)
+
+st.markdown("### Diagnostics and assumptions")
+with st.expander("Hot Metal Chemistry Assumptions", expanded=False):
+    with st.form("bmo_assumption_input_form", clear_on_submit=False):
+        rendered_hm_chem_values = render_hot_metal_chemistry(
+            hm_snapshot, _hm_chem_defaults
+        )
+        hm_apply_col, hm_save_col = st.columns(2)
+        assumptions_applied = _form_submit_button(
+            hm_apply_col,
+            "Apply Assumptions",
+            type="primary",
+            width="stretch",
+            key="bmo_ui_apply_hm_assumptions",
+            on_click=_clear_bmo_results,
+        )
+        assumptions_saved = _form_submit_button(
+            hm_save_col,
+            "Save for Later",
+            type="secondary",
+            width="stretch",
+            key="bmo_ui_save_hm_assumptions",
+            on_click=_clear_bmo_results,
+        )
+if assumptions_applied or assumptions_saved:
+    hm_chem_values = rendered_hm_chem_values
+    if assumptions_saved:
+        try:
+            saved_path = save_hm_chemistry_preferences(
+                operator_preferences_path, hm_chem_values
+            )
+            st.success(f"Hot metal chemistry saved to {saved_path}.")
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Could not save hot metal chemistry: {exc}")
+    else:
+        st.success("Assumptions applied.")
+
+_fuel_ash_flash = st.session_state.pop("bmo_fuel_ash_flash", None)
+if isinstance(_fuel_ash_flash, tuple) and len(_fuel_ash_flash) == 2:
+    _flash_level, _flash_message = _fuel_ash_flash
+    if _flash_level == "error":
+        st.error(str(_flash_message))
+    else:
+        st.success(str(_flash_message))
+
+fuel_ash_inputs_applied = False
+fuel_ash_inputs_saved = False
+with st.expander("Fuel Ash Inputs", expanded=False):
+    st.caption(
+        "Edit fuel moisture and ash chemistry used by the slag balance. Fuel "
+        "prices remain in **Fuel rates and prices** above and are intentionally "
+        "not repeated here."
+    )
+    _render_pinned_fuel_rates(edited_fuel_ash_df, recent_fuel_rates)
+    st.caption(
+        "Rates are shown for calculation context but are controlled by the "
+        "dedicated PCI and nut-coke controls above."
+    )
+    with st.form("bmo_fuel_ash_input_form", clear_on_submit=False):
+        if not edited_fuel_ash_df.empty:
+            edited_fuel_ash_candidate_df = render_fuel_ash_editor(
+                edited_fuel_ash_df,
+                show_prices=False,
+                rate_editable=False,
+            )
+        else:
+            edited_fuel_ash_candidate_df = edited_fuel_ash_df
+        st.caption(
+            "Fuel analysis uses Moisture from fuel_chemistry (TM for coke/nut "
+            "coke; IM for PCI). Ash analysis uses VM from fuel_chemistry. "
+            "Moisture is removed once from wet fuel; VM is not moisture."
+        )
+        fuel_apply_col, fuel_save_col = st.columns(2)
+        fuel_ash_inputs_applied = _form_submit_button(
+            fuel_apply_col,
+            "Apply Fuel Ash Inputs",
+            type="primary",
+            width="stretch",
+        )
+        fuel_ash_inputs_saved = _form_submit_button(
+            fuel_save_col,
+            "Save Fuel Ash Inputs for Next Time",
+            type="secondary",
+            width="stretch",
+        )
+
+if fuel_ash_inputs_applied or fuel_ash_inputs_saved:
+    st.session_state["bmo_applied_fuel_ash_editor_df"] = (
+        edited_fuel_ash_candidate_df.copy()
+    )
+    _clear_bmo_results()
+    _flash_level = "success"
+    _flash_message = "Fuel Ash inputs applied."
+    if fuel_ash_inputs_saved:
+        try:
+            saved_path = save_fuel_ash_preferences(
+                operator_preferences_path, edited_fuel_ash_candidate_df
+            )
+            _flash_message = f"Fuel Ash inputs saved to {saved_path}."
+        except Exception as exc:  # noqa: BLE001
+            _flash_level = "error"
+            _flash_message = f"Could not save Fuel Ash inputs: {exc}"
+    st.session_state["bmo_fuel_ash_flash"] = (_flash_level, _flash_message)
+    # The panel sits after all calculations. Re-run immediately so Apply/Save
+    # recalculates the page from the new ash chemistry instead of leaving the
+    # already-rendered results above it stale for one interaction.
+    st.rerun()
+
+_render_data_diagnostics(
+    provider,
+    ore_diagnostics=ore_diagnostics,
+    hm_snapshot=hm_snapshot,
+    edited_ore_df=edited_df,
+)
 render_diagnostics(de_result or lp_result, ore_diagnostics)
+
+# Snapshots. Inside TestBMO this prefix arrives as "testbmo_" (utils/bmo/sandbox.py).
+from ui.bmo.snapshot_panel import render_snapshot_panel  # noqa: E402
+
+render_snapshot_panel(prefix="bmo_", page_vars=globals())
+
+# SBFE is intentionally a separate product surface after commentary,
+# diagnostics, and snapshots. Its controls and results do not mutate the main
+# BMO run state.
+from ui.bmo.production_frontier import render_production_frontier  # noqa: E402
+
+render_production_frontier(
+    # The whole yard, with the operator's edits to price, bounds and chemistry;
+    # the main selection only decides which materials start ticked.
+    ores=case_service.selected_ores_from_editor(edited_df.assign(selected=True), ores),
+    selected_ore_ids={ore.ore_id for ore in selected_ores},
+    slag_limits={
+        "max_slag_rate_kg_per_thm": target_slag_rate_kg_per_thm,
+        "basicity_min": target_slag_basicity_min,
+        "basicity_max": target_slag_basicity_max,
+        "t_basicity_min": target_slag_t_basicity_min,
+        "t_basicity_max": target_slag_t_basicity_max,
+        "al2o3_max_pct": target_slag_al2o3_max_pct,
+        "mgo_min_pct": target_slag_mgo_min_pct,
+        "mgo_al2o3_min": target_slag_mgo_al2o3_ratio_min,
+    },
+    fuel_ash_inputs=fuel_ash_inputs,
+    flux_inputs=flux_inputs,
+    dust_inputs=dust_inputs,
+    slag_balance_settings=slag_balance_settings,
+    hm_fe_pct=hm_fe_pct_for_target,
+    feo_in_slag_pct=feo_in_slag_pct,
+    model_to_plant_slag_factor=model_to_plant_slag_factor,
+    default_max_charges_per_hour=max_charges_per_hour,
+    default_charge_mass_mt=charge_mass_mt,
+    default_nut_coke_rate_kg_per_thm=nut_coke_rate_kg_per_thm,
+    default_nut_coke_moisture_pct=nut_coke_charge_moisture_pct,
+)

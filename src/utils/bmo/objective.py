@@ -8,6 +8,7 @@ rich objective diagnostics to the shared optimization runtime.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -90,6 +91,8 @@ class BmoObjectiveEvaluator:
         coke_correction_reference: CokeCorrectionReference | None = None,
         hot_metal_si_pct: float | None = None,
         fuel_rate_anchor_basis: str = "model_cost",
+        anchor_coke_rate_kg_thm: float | None = None,
+        anchor_prediction_details: Mapping[str, Any] | None = None,
         charge_mass_mt: float = 26.4,
     ) -> None:
         """
@@ -173,9 +176,7 @@ class BmoObjectiveEvaluator:
         # solver can add flux to satisfy basicity; the rest are fixed additions.
         _all_fluxes = list(flux_inputs or [])
         self.variable_fluxes = [
-            flux
-            for flux in _all_fluxes
-            if flux.optimizable and flux.enabled and float(flux.stock_mt) > 0.0
+            flux for flux in _all_fluxes if flux.optimizable and flux.enabled
         ]
         _variable_flux_ids = {flux.flux_id for flux in self.variable_fluxes}
         self.fixed_fluxes = [
@@ -191,14 +192,15 @@ class BmoObjectiveEvaluator:
         # the search never chases a moving cost surface.
         self.coke_correction_settings = coke_correction_settings
         self.coke_correction_reference = coke_correction_reference
-        # Constant across candidates by design. The Si model is blend-flat, and
-        # calling it per candidate would cost thousands of XGBoost inferences to
-        # move the objective by a fraction of a kg/THM; a constant offset does
-        # not distort the search at all.
+        # Constant across candidates by design. The production Si forecast
+        # describes furnace state; it is not a proposed-blend response and
+        # therefore cannot distort the candidate search.
         self.hot_metal_si_pct = hot_metal_si_pct
         # The chosen anchor is propagated into the final fuel-ash ledger, so the
         # objective and the displayed slag use the same physical fuel rates.
         self.fuel_rate_anchor_basis = fuel_rate_anchor_basis
+        self.anchor_coke_rate_kg_thm = anchor_coke_rate_kg_thm
+        self.anchor_prediction_details = dict(anchor_prediction_details or {})
         self.charge_mass_mt = float(charge_mass_mt)
         self.penalty_cfg = penalty_cfg
         self.prebuilt_context = prebuilt_context
@@ -272,6 +274,8 @@ class BmoObjectiveEvaluator:
             coke_correction_reference=self.coke_correction_reference,
             hot_metal_si_pct=self.hot_metal_si_pct,
             fuel_rate_anchor_basis=self.fuel_rate_anchor_basis,
+            anchor_coke_rate_kg_thm=self.anchor_coke_rate_kg_thm,
+            anchor_prediction_details=self.anchor_prediction_details,
             charge_mass_mt=self.charge_mass_mt,
         )
         # Flux cost per THM keeps DE from over-dosing flux (it costs money, like ore).

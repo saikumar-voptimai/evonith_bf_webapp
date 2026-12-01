@@ -14,8 +14,22 @@ import pandas as pd
 import streamlit as st
 
 from utils.bmo.calculations import compute_charging_requirements
+# The pure table builders live in utils.bmo.editor_tables (shared with services/bmo_case.py, SV-3.5); the page and
+# its tests import them from here.
+from utils.bmo.editor_tables import (  # noqa: F401 - re-exported
+    FUEL_PRICE_LABELS as _FUEL_PRICE_LABELS,
+    apply_fuel_prices,
+    build_dust_editor_df,
+    build_flux_editor_df,
+    build_fuel_ash_editor_df,
+    build_ore_editor_df,
+    fuel_prices_from_editor,
+    slag_balance_defaults,
+)
+from services.bmo import blend_table as build_blend_table_df  # the result table data (SV-3.4)
+from utils.slag_bands import PLANT_SLAG_BANDS, band_note
 from utils.bmo.constraints import CHARGING_HOURS_PER_DAY
-from utils.bmo.fuel_rates import ASSUMED_FUEL_PRICES_RS_PER_KG
+from utils.bmo.shift_production import production_change_pct
 from utils.bmo.types import (
     MN_IN_MNO_FRACTION,
     TI_IN_TIO2_FRACTION,
@@ -128,7 +142,7 @@ def render_header(bundle_status: dict[str, Any]) -> None:
         f"""
         <div class="bmo-header">
           <h2>Blend Mix Optimizer (BMO)</h2>
-          <p>LP baseline + nonlinear total-cost optimization for ore blend planning.</p>
+          <p>Balanced and intensive optimization for total-cost ore blend planning.</p>
         </div>
         <div class="bmo-subtle">
           Model: <span class="{status_class}">{model_status}</span>
@@ -141,47 +155,6 @@ def render_header(bundle_status: dict[str, Any]) -> None:
 
     if bundle_status.get("bundle_error"):
         st.warning(f"Model bundle warning: {bundle_status['bundle_error']}")
-
-
-def build_ore_editor_df(
-    ores: list[OreInput], default_selected_ids: list[str]
-) -> pd.DataFrame:
-    """
-    Build the editable ore selection table from typed ore inputs.
-
-    Args:
-         - ores: list[OreInput] - Available BMO ores.
-         - default_selected_ids: list[str] - Ore ids selected by default.
-
-    Returns:
-         - return pd.DataFrame - Editable table data for Streamlit.
-    """
-
-    default_set = set(default_selected_ids or [])
-    rows = []
-    for ore in ores:
-        rows.append(
-            {
-                "selected": ore.ore_id in default_set,
-                "ore_id": ore.ore_id,
-                "ore_name": ore.display_name,
-                "stock_mt": float(ore.stock_mt),
-                "price_rs_per_mt": float(ore.price_rs_per_mt),
-                "min_share_pct": float(ore.min_share_pct),
-                "max_share_pct": float(ore.max_share_pct),
-                "moisture_pct": float(ore.chemistry.moisture_pct),
-                "fe_t_pct": float(ore.chemistry.fe_t_pct),
-                "sio2_pct": float(ore.chemistry.sio2_pct),
-                "al2o3_pct": float(ore.chemistry.al2o3_pct),
-                "cao_pct": float(ore.chemistry.cao_pct),
-                "mgo_pct": float(ore.chemistry.mgo_pct),
-                "mn_basis": "mno",
-                "mno_pct": float(ore.chemistry.mno_pct),
-                "ti_basis": "tio2",
-                "tio2_pct": float(ore.chemistry.tio2_pct),
-            }
-        )
-    return pd.DataFrame(rows)
 
 
 def render_ore_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
@@ -270,68 +243,44 @@ def render_ore_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
     return st.data_editor(editor_df, **editor_kwargs)
 
 
-def build_fuel_ash_editor_df(fuel_ash_cfg: list[dict[str, Any]]) -> pd.DataFrame:
-    """
-    Build the editable fuel ash chemistry table from BMO configuration.
+def render_fuel_price_inputs(
+    editor_df: pd.DataFrame, *, key_prefix: str = "bmo_"
+) -> pd.DataFrame:
+    """Render vertically stacked operator prices and apply them to fuel rows."""
 
-    Fuel ash defaults come from the laboratory ash-analysis workbook and can be
-    overridden by operators for each run. The table keeps rate, fuel moisture
-    (TM for coke/nut coke; IM for PCI), ash-analysis volatile matter (VM), ash
-    chemistry, and dry-fuel-basis S/P together so the slag calculation can
-    apply the full fuel ash sequence.
+    if (
+        editor_df.empty
+        or "fuel_id" not in editor_df.columns
+        or "price_rs_per_mt" not in editor_df.columns
+    ):
+        return editor_df
 
-    Args:
-         - fuel_ash_cfg: list[dict[str, Any]] - Configured fuel ash defaults.
-
-    Returns:
-         - return pd.DataFrame - Editable fuel ash data for Streamlit.
-    """
-
-    rows = []
-    for item in fuel_ash_cfg or []:
-        mn_basis = str(item.get("mn_basis", "mno") or "mno").lower()
-        ti_basis = str(item.get("ti_basis", "tio2") or "tio2").lower()
-        rows.append(
-            {
-                "enabled": bool(item.get("enabled", True)),
-                "fuel_id": str(item.get("fuel_id", "")),
-                "fuel_name": str(item.get("display_name", item.get("fuel_id", ""))),
-                "rate_kg_per_thm": float(item.get("rate_kg_per_thm", 0.0) or 0.0),
-                "rate_basis": str(item.get("rate_basis", "wet") or "wet").lower(),
-                "add_moisture_to_rate": bool(
-                    item.get("add_moisture_to_rate", False)
-                ),
-                "price_rs_per_mt": float(item.get("price_rs_per_mt", 0.0) or 0.0),
-                "moisture_pct": float(item.get("moisture_pct", 0.0) or 0.0),
-                "vm_pct": float(item.get("vm_pct", 0.0) or 0.0),
-                "ash_pct": float(item.get("ash_pct", 0.0) or 0.0),
-                "sio2_pct": float(item.get("sio2_pct", 0.0) or 0.0),
-                "al2o3_pct": float(item.get("al2o3_pct", 0.0) or 0.0),
-                "cao_pct": float(item.get("cao_pct", 0.0) or 0.0),
-                "mgo_pct": float(item.get("mgo_pct", 0.0) or 0.0),
-                "fe2o3_pct": float(item.get("fe2o3_pct", 0.0) or 0.0),
-                "mn_basis": mn_basis,
-                "mno_pct": float(
-                    item.get("mn_pct" if mn_basis == "mn" else "mno_pct", 0.0) or 0.0
-                ),
-                "ti_basis": ti_basis,
-                "tio2_pct": float(
-                    item.get("ti_pct" if ti_basis == "ti" else "tio2_pct", 0.0) or 0.0
-                ),
-                "alkali_pct": float(item.get("alkali_pct", 0.0) or 0.0),
-                "na2o_pct": float(item.get("na2o_pct", 0.0) or 0.0),
-                "k2o_pct": float(item.get("k2o_pct", 0.0) or 0.0),
-                "s_pct": float(item.get("s_pct", 0.0) or 0.0),
-                "p_pct": float(item.get("p_pct", 0.0) or 0.0),
-                "chemistry_source": str(
-                    item.get("chemistry_source", "default") or "default"
-                ),
-            }
+    defaults = fuel_prices_from_editor(editor_df)
+    entered: dict[str, float] = {}
+    st.caption(
+        "Used for the operator-facing fuel cost; the trained optimizer objective "
+        "retains its baseline-price basis."
+    )
+    for fuel_id, label in _FUEL_PRICE_LABELS.items():
+        entered[fuel_id] = float(
+            st.number_input(
+                f"{label} (Rs/MT)",
+                min_value=0.0,
+                value=defaults[fuel_id],
+                step=500.0,
+                format="%.0f",
+                key=f"{key_prefix}fuel_price_{fuel_id}_rs_per_mt",
+            )
         )
-    return pd.DataFrame(rows)
+    return apply_fuel_prices(editor_df, entered)
 
 
-def render_fuel_ash_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
+def render_fuel_ash_editor(
+    editor_df: pd.DataFrame,
+    *,
+    show_prices: bool = True,
+    rate_editable: bool = True,
+) -> pd.DataFrame:
     """
     Render the editable fuel ash table and return the user's edited values.
 
@@ -342,6 +291,8 @@ def render_fuel_ash_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
 
     Args:
          - editor_df: pd.DataFrame - Fuel ash defaults and editable values.
+         - show_prices: bool - Whether the separate operator fuel-price field is shown.
+         - rate_editable: bool - Whether rates can be edited in this chemistry table.
 
     Returns:
          - return pd.DataFrame - Edited fuel ash rows, or original table as fallback.
@@ -350,11 +301,10 @@ def render_fuel_ash_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
     if editor_df.empty:
         return editor_df
 
-    visible_columns = (
+    visible_columns = [
         "enabled",
         "fuel_name",
         "rate_kg_per_thm",
-        "price_rs_per_mt",
         "moisture_pct",
         "vm_pct",
         "ash_pct",
@@ -370,7 +320,9 @@ def render_fuel_ash_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
         "k2o_pct",
         "s_pct",
         "p_pct",
-    )
+    ]
+    if show_prices:
+        visible_columns.insert(3, "price_rs_per_mt")
     editor_kwargs: dict[str, Any] = {
         "hide_index": True,
         "column_config": {
@@ -378,7 +330,10 @@ def render_fuel_ash_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
             "fuel_id": st.column_config.TextColumn("Fuel ID", disabled=True),
             "fuel_name": st.column_config.TextColumn("Fuel", disabled=True),
             "rate_kg_per_thm": _two_decimal_number_column(
-                "Rate (kg/THM)", min_value=0.0, step=1.0
+                "Rate (kg/THM)",
+                min_value=0.0,
+                step=1.0,
+                disabled=not rate_editable,
             ),
             "rate_basis": st.column_config.SelectboxColumn(
                 "Rate basis", options=["wet", "dry"]
@@ -458,62 +413,6 @@ def render_fuel_ash_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
     return st.data_editor(editor_df, **editor_kwargs)
 
 
-def build_flux_editor_df(flux_cfg: list[dict[str, Any]]) -> pd.DataFrame:
-    """
-    Build the editable fixed-flux chemistry table from BMO configuration.
-
-    Flux defaults come from plant flux chemistry references and can be adjusted
-    by operators for each run. Flux rows are fixed burden additions, so they
-    contribute to total slag but do not participate in ore share optimization.
-
-    Args:
-         - flux_cfg: list[dict[str, Any]] - Configured flux defaults.
-
-    Returns:
-         - return pd.DataFrame - Editable flux data for Streamlit.
-    """
-
-    rows = []
-    for item in flux_cfg or []:
-        if bool(item.get("hidden_by_default", False)):
-            continue
-        mn_basis = str(item.get("mn_basis", "mno") or "mno").lower()
-        ti_basis = str(item.get("ti_basis", "tio2") or "tio2").lower()
-        rows.append(
-            {
-                "enabled": bool(item.get("enabled", True)),
-                "flux_id": str(item.get("flux_id", "")),
-                "flux_name": str(item.get("display_name", item.get("flux_id", ""))),
-                "optimizable": bool(item.get("optimizable", False)),
-                "wet_qty_mt": float(item.get("wet_qty_mt", 0.0) or 0.0),
-                "price_rs_per_mt": float(item.get("price_rs_per_mt", 0.0) or 0.0),
-                "stock_mt": float(item.get("stock_mt", 0.0) or 0.0),
-                "moisture_pct": float(item.get("moisture_pct", 0.0) or 0.0),
-                "sio2_pct": float(item.get("sio2_pct", 0.0) or 0.0),
-                "al2o3_pct": float(item.get("al2o3_pct", 0.0) or 0.0),
-                "cao_pct": float(item.get("cao_pct", 0.0) or 0.0),
-                "mgo_pct": float(item.get("mgo_pct", 0.0) or 0.0),
-                "fe2o3_pct": float(item.get("fe2o3_pct", 0.0) or 0.0),
-                "mn_basis": mn_basis,
-                "mno_pct": float(
-                    item.get("mn_pct" if mn_basis == "mn" else "mno_pct", 0.0) or 0.0
-                ),
-                "ti_basis": ti_basis,
-                "tio2_pct": float(
-                    item.get("ti_pct" if ti_basis == "ti" else "tio2_pct", 0.0) or 0.0
-                ),
-                "na2o_pct": float(item.get("na2o_pct", 0.0) or 0.0),
-                "k2o_pct": float(item.get("k2o_pct", 0.0) or 0.0),
-                "caf2_pct": float(item.get("caf2_pct", 0.0) or 0.0),
-                "p_pct": float(item.get("p_pct", 0.0) or 0.0),
-                "s_pct": float(item.get("s_pct", 0.0) or 0.0),
-                "zn_pct": float(item.get("zn_pct", 0.0) or 0.0),
-                "loi_pct": float(item.get("loi_pct", 0.0) or 0.0),
-            }
-        )
-    return pd.DataFrame(rows)
-
-
 def render_flux_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
     """
     Render the editable fixed-flux table and return the user's edited values.
@@ -538,6 +437,8 @@ def render_flux_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
         "optimizable",
         "price_rs_per_mt",
         "stock_mt",
+        "min_qty_mt",
+        "max_qty_mt",
         "moisture_pct",
         "sio2_pct",
         "al2o3_pct",
@@ -561,18 +462,20 @@ def render_flux_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
             "flux_id": st.column_config.TextColumn("Flux ID", disabled=True),
             "flux_name": st.column_config.TextColumn("Flux", disabled=True),
             "optimizable": st.column_config.CheckboxColumn(
-                "LP auto",
+                "Optimizer",
                 disabled=True,
-                help=(
-                    "When ticked, the optimizer decides this flux's quantity "
-                    "(0..stock) to hold slag basicity within bounds."
-                ),
             ),
             "price_rs_per_mt": _two_decimal_number_column(
                 "Price (Rs/MT)", min_value=0.0, step=50.0
             ),
             "stock_mt": _two_decimal_number_column(
                 "Stock (MT)", min_value=0.0, step=10.0
+            ),
+            "min_qty_mt": _two_decimal_number_column(
+                "Min Qty (MT)", min_value=0.0, step=1.0
+            ),
+            "max_qty_mt": _two_decimal_number_column(
+                "Max Qty (MT)", min_value=0.0, step=1.0
             ),
             "moisture_pct": _two_decimal_number_column(
                 "Moisture/TM (%)", min_value=0.0, max_value=100.0, step=0.1
@@ -630,55 +533,6 @@ def render_flux_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
     editor_kwargs["column_order"] = visible_columns
     editor_kwargs["width"] = "stretch"
     return st.data_editor(editor_df, **editor_kwargs)
-
-
-def build_dust_editor_df(dust_cfg: list[dict[str, Any]]) -> pd.DataFrame:
-    """
-    Build the editable BF gas dust deduction table from BMO configuration.
-
-    Dust rows are optional full slag-balance inputs. The table keeps wet
-    quantity, moisture, and component chemistry together so the calculator can
-    deduct dry dust component masses after ore, flux, and fuel ash are added.
-
-    Args:
-         - dust_cfg: list[dict[str, Any]] - Configured dust defaults.
-
-    Returns:
-         - return pd.DataFrame - Editable dust data for Streamlit.
-    """
-
-    rows = []
-    for item in dust_cfg or []:
-        rows.append(
-            {
-                "enabled": bool(item.get("enabled", True)),
-                "dust_id": str(item.get("dust_id", "")),
-                "dust_name": str(item.get("display_name", item.get("dust_id", ""))),
-                "rate_basis": str(
-                    item.get("rate_basis", "mt_per_day") or "mt_per_day"
-                ).lower(),
-                "wet_qty_mt": float(item.get("wet_qty_mt", 0.0) or 0.0),
-                "quantity_kg_per_charge": float(
-                    item.get("quantity_kg_per_charge", 0.0) or 0.0
-                ),
-                "source": str(item.get("source", "default") or "default"),
-                "moisture_pct": float(item.get("moisture_pct", 0.0) or 0.0),
-                "sio2_pct": float(item.get("sio2_pct", 0.0) or 0.0),
-                "al2o3_pct": float(item.get("al2o3_pct", 0.0) or 0.0),
-                "cao_pct": float(item.get("cao_pct", 0.0) or 0.0),
-                "mgo_pct": float(item.get("mgo_pct", 0.0) or 0.0),
-                "fe_pct": float(item.get("fe_pct", 0.0) or 0.0),
-                "mn_pct": float(item.get("mn_pct", 0.0) or 0.0),
-                "p_pct": float(item.get("p_pct", 0.0) or 0.0),
-                "s_pct": float(item.get("s_pct", 0.0) or 0.0),
-                "ti_pct": float(item.get("ti_pct", 0.0) or 0.0),
-                "zn_pct": float(item.get("zn_pct", 0.0) or 0.0),
-                "na2o_pct": float(item.get("na2o_pct", 0.0) or 0.0),
-                "k2o_pct": float(item.get("k2o_pct", 0.0) or 0.0),
-                "caf2_pct": float(item.get("caf2_pct", 0.0) or 0.0),
-            }
-        )
-    return pd.DataFrame(rows)
 
 
 def render_dust_editor(editor_df: pd.DataFrame) -> pd.DataFrame:
@@ -815,15 +669,6 @@ def render_hot_metal_chemistry(
     """
 
     st.markdown("### Hot Metal Chemistry")
-    st.caption(
-        "Slag-side only. These four values set the pig-iron closure and the SiO2 "
-        "consumed by Si reduction in the slag balance. They are HELD at the "
-        "operating point rather than tracking the latest cast, because a single "
-        "cast's Si swings far more than the true operating point does and that "
-        "swing would move calculated slag and basicity for reasons unrelated to "
-        "the blend being compared. The Si prediction and the coke-correction Si "
-        "term are unaffected - both still use live / model Si."
-    )
 
     def _default(key: str) -> float:
         try:
@@ -963,43 +808,35 @@ def render_slag_balance_settings(
          - return dict[str, float | bool] - Edited slag-balance settings.
     """
 
+    # The defaults are slag_balance_defaults (shared with services/bmo_case.py, SV-3.5).
+    defaults = slag_balance_defaults(settings_cfg)
     values: dict[str, float | bool] = {}
     values["enabled"] = st.checkbox(
         "Use full slag balance",
-        value=bool(settings_cfg.get("enabled", True)),
+        value=bool(defaults["enabled"]),
     )
 
-    c1, c2, c3, c4 = st.columns(4)
-    values["slag_correction_factor"] = c1.number_input(
-        "Slag Correction Factor",
-        min_value=0.0,
-        max_value=2.0,
-        value=float(settings_cfg.get("slag_correction_factor", 1.0)),
-        step=0.001,
-        help=(
-            "Leave at 1.0. The HM-driven slag balance already subtracts SiO2/Fe/Mn/S "
-            "into pig iron; this empirical factor exists only for legacy calibration."
-        ),
-    )
-    values["pi_loss_pct"] = c2.number_input(
+    values["slag_correction_factor"] = defaults["slag_correction_factor"]
+    c1, c2, c3 = st.columns(3)
+    values["pi_loss_pct"] = c1.number_input(
         "PI Loss (%)",
         min_value=0.0,
         max_value=99.0,
-        value=float(settings_cfg.get("pi_loss_pct", 0.2)),
+        value=float(defaults["pi_loss_pct"]),
         step=0.01,
     )
-    values["fe_to_pig_iron_fraction"] = c3.number_input(
+    values["fe_to_pig_iron_fraction"] = c2.number_input(
         "Fe to PI Fraction",
         min_value=0.0,
         max_value=1.0,
-        value=float(settings_cfg.get("fe_to_pig_iron_fraction", 0.999)),
+        value=float(defaults["fe_to_pig_iron_fraction"]),
         step=0.001,
     )
-    values["mn_recovery_pct"] = c4.number_input(
+    values["mn_recovery_pct"] = c3.number_input(
         "Mn/Ti Recovery (%)",
         min_value=0.0,
         max_value=100.0,
-        value=float(settings_cfg.get("mn_recovery_pct", 60.0)),
+        value=float(defaults["mn_recovery_pct"]),
         step=0.1,
     )
 
@@ -1008,29 +845,317 @@ def render_slag_balance_settings(
         "S Gas Loss (%)",
         min_value=0.0,
         max_value=100.0,
-        value=float(settings_cfg.get("sulphur_gas_loss_pct", 10.0)),
+        value=float(defaults["sulphur_gas_loss_pct"]),
         step=0.1,
     )
     values["alkali_to_slag_fraction"] = c6.number_input(
         "Alkali to Slag",
         min_value=0.0,
         max_value=1.0,
-        value=float(settings_cfg.get("alkali_to_slag_fraction", 0.8)),
+        value=float(defaults["alkali_to_slag_fraction"]),
         step=0.01,
     )
     values["fe_to_feo_factor"] = c7.number_input(
         "Fe to FeO",
         min_value=0.0,
-        value=float(settings_cfg.get("fe_to_feo_factor", 72.0 / 56.0)),
+        value=float(defaults["fe_to_feo_factor"]),
         step=0.001,
     )
     values["mn_to_mno_factor"] = c8.number_input(
         "Mn to MnO",
         min_value=0.0,
-        value=float(settings_cfg.get("mn_to_mno_factor", 1.291)),
+        value=float(defaults["mn_to_mno_factor"]),
         step=0.001,
     )
     return values
+
+
+def _fmt(value: Any, spec: str = ",.2f", unavailable: str = "n/a") -> str:
+    """Format a number, or say plainly that there isn't one."""
+
+    try:
+        if value is None:
+            return unavailable
+        number = float(value)
+    except (TypeError, ValueError):
+        return unavailable
+    if number != number:  # NaN
+        return unavailable
+    return format(number, spec)
+
+
+# The bands and the band note live in utils.slag_bands (shared with page 11); the
+# names below are kept so the rest of this module and its callers read as before.
+_band_note = band_note
+_PLANT_SLAG_BANDS = PLANT_SLAG_BANDS
+
+
+def _render_cost_group(
+    blend: BlendEvaluation, *, is_lp_mode: bool, fuel_used_fallback: bool
+) -> float:
+    """Every rupee figure in one place. Returns the total for the headline."""
+
+    adjusted_fuel = blend.diagnostics.get("adjusted_fuel_cost_per_thm_rs")
+    adjusted_total = blend.diagnostics.get("adjusted_objective_rs_per_thm")
+    fuel_cost_display = (
+        float(adjusted_fuel)
+        if adjusted_fuel is not None
+        else float(blend.fuel_cost_per_thm_rs)
+    )
+    # Flux the optimizer bought (dolomite/quartz/limestone) is a real spend, so
+    # it belongs in the total alongside ore and fuel.
+    flux_cost_display = float(blend.diagnostics.get("flux_cost_per_thm_rs", 0.0) or 0.0)
+    base_total = (
+        float(adjusted_total)
+        if adjusted_total is not None
+        else float(blend.objective_rs_per_thm)
+    )
+    total_display = base_total + flux_cost_display
+
+    with st.container(border=True):
+        st.markdown(
+            "###### 💰 &nbsp;Cost &nbsp;<small>Rs / THM</small>", unsafe_allow_html=True
+        )
+        c_ore, c_fuel, c_flux, c_total = st.columns(4)
+        c_ore.metric("Ore", _fmt(blend.ore_cost_per_thm_rs))
+        c_fuel.metric(
+            "Fuel" + (" (fallback)" if fuel_used_fallback else ""),
+            _fmt(fuel_cost_display),
+        )
+        c_flux.metric("Flux", _fmt(flux_cost_display))
+        c_total.metric("**Total**", _fmt(total_display))
+    return total_display
+
+
+def _render_fuel_group(blend: BlendEvaluation) -> None:
+    """Coke, nut coke, PCI and the total they sum to."""
+
+    estimate = blend.diagnostics.get("fuel_rate_estimate")
+
+    with st.container(border=True):
+        st.markdown(
+            "###### 🔥 &nbsp;Fuel rates &nbsp;<small>kg / THM</small>",
+            unsafe_allow_html=True,
+        )
+        if not isinstance(estimate, dict):
+            st.caption(
+                "Fuel-rate estimate unavailable because the latest PCI rate is "
+                "missing."
+            )
+            return
+
+        f1, f2, f3, f4 = st.columns(4)
+        f1.metric("Coke", _fmt(estimate.get("coke_rate_kg_thm"), ",.1f"))
+        f2.metric(
+            "Nut coke",
+            _fmt(estimate.get("nut_coke_rate_kg_thm"), ",.1f"),
+        )
+        f3.metric(
+            "PCI",
+            _fmt(estimate.get("pci_rate_kg_thm"), ",.1f"),
+        )
+        f4.metric(
+            "**Total fuel**",
+            _fmt(estimate.get("total_fuel_rate_kg_thm"), ",.1f"),
+        )
+
+
+def _render_slag_group(
+    blend: BlendEvaluation,
+    *,
+    observed_slag_rate_kg_per_thm: float | None,
+    hm_basis_mt: float,
+) -> None:
+    """Slag quantity on top, then the ratios that decide whether it will run.
+
+    The three basicity ratios are shown together because they are easy to
+    confuse — they share a numerator or a denominator but sit on completely
+    different scales. Each carries the plant's own p5-p95 band, so the number
+    means something without the operator having to remember what normal is.
+    """
+
+    denominators = {
+        "b2": float(blend.diagnostics.get("slag_basicity_denominator_mt", 0.0) or 0.0),
+        "t_basicity": float(
+            blend.diagnostics.get("slag_t_basicity_denominator_mt", 0.0) or 0.0
+        ),
+        "ib4": float(blend.diagnostics.get("slag_ib4_denominator_mt", 0.0) or 0.0),
+    }
+    chemistry_mt = float(
+        blend.diagnostics.get("slag_chemistry_denominator_mt", 0.0) or 0.0
+    )
+
+    with st.container(border=True):
+        st.markdown("###### 🌋 &nbsp;Slag", unsafe_allow_html=True)
+
+        s1, s2, s3, s4 = st.columns(4)
+        if hm_basis_mt <= 0:
+            # Undefined rather than zero: 0.00 kg/THM would read as clean iron.
+            s1.metric("Rate (kg/THM)", "n/a")
+        else:
+            s1.metric("Rate (kg/THM)", _fmt(blend.slag_rate_kg_per_thm))
+        s2.metric("Quantity (MT)", _fmt(blend.slag_mt))
+        s3.metric(
+            "Al₂O₃ (%)",
+            _fmt(blend.slag_al2o3_pct if chemistry_mt > 0 else None),
+        )
+        s4.metric("MgO (%)", _fmt(blend.slag_mgo_pct if chemistry_mt > 0 else None))
+
+        st.markdown(
+            "<div class='bmo-subtle' style='margin-top:2px'>Basicity ratios — "
+            "against this plant's own p5–p95 band</div>",
+            unsafe_allow_html=True,
+        )
+        r1, r2, r3, r4 = st.columns(4)
+        for column, key, label, value, helptext in (
+            (
+                r1,
+                "b2",
+                "B2 &nbsp;CaO/SiO₂",
+                blend.slag_basicity,
+                "Display only. Not constrained by the optimizer.",
+            ),
+            (
+                r2,
+                "t_basicity",
+                "T-Basicity &nbsp;(CaO+MgO)/SiO₂",
+                blend.slag_t_basicity,
+                "This is the ratio the optimizer constrains, via the Min/Max "
+                "T Basicity inputs.",
+            ),
+            (
+                r3,
+                "ib4",
+                "IB4 &nbsp;(CaO+MgO)/(SiO₂+Al₂O₃)",
+                blend.slag_ib4,
+                "Display only. Reads much lower than T-Basicity because Al₂O₃ is "
+                "in the denominator — ~0.84 is normal, not a fault.",
+            ),
+        ):
+            available = denominators[key] > 0
+            shown = float(value) if available else None
+            low, high = _PLANT_SLAG_BANDS[key]
+            note, inside = _band_note(shown, low, high)
+            column.metric(
+                label.replace("&nbsp;", " "), _fmt(shown, ",.3f"), help=helptext
+            )
+            # Colour only for the abnormal case, per high-performance HMI
+            # practice: a screen where everything is coloured says nothing.
+            column.markdown(
+                f"<div class='{'bmo-subtle' if inside else 'bmo-status-warn'}' "
+                f"style='margin-top:-10px;font-size:11px'>{note}</div>",
+                unsafe_allow_html=True,
+            )
+        r4.metric(
+            "MgO/Al₂O₃",
+            _fmt(blend.slag_mgo_al2o3_ratio if chemistry_mt > 0 else None, ",.3f"),
+            help=(
+                "Mass ratio, not a ratio of the two percentages above. It does "
+                "not move with the slag rate, so it constrains the burden alone."
+            ),
+        )
+
+
+def _render_charging_group(
+    blend: BlendEvaluation, charging: dict[str, Any], *, charge_mass_mt: float
+) -> None:
+    """What actually has to be tipped in, and how often."""
+
+    with st.container(border=True):
+        st.markdown("###### 🚚 &nbsp;Charging", unsafe_allow_html=True)
+        g1, g2, g3, g4, g5 = st.columns(5)
+        g1.metric(
+            "Coke (MT)",
+            _fmt(charging.get("coke_total_mt"), ",.1f"),
+            help="Coke rate (kg/THM) × production (MT) / 1,000.",
+        )
+        g2.metric(
+            "Nut coke (MT)",
+            _fmt(charging.get("nut_coke_total_mt"), ",.1f"),
+            help=(
+                "Wet nut coke = (base kg/THM × production) + "
+                "(base kg/THM × production × moisture% / 100), then / 1,000 for MT."
+            ),
+        )
+        g3.metric(
+            "PCI (MT)",
+            _fmt(charging.get("pci_total_mt"), ",.1f"),
+            help="PCI (kg/THM) × production (MT) / 1,000.",
+        )
+        g4.metric(
+            "Charges (/hr)",
+            _fmt(charging.get("required_charges_per_hour")),
+            help=(
+                f"Charge mix MT/hr divided by {charge_mass_mt:g} MT per charge. "
+                "For 4,200 MT/day: 4,200 / 24 / 26.4 = 6.63 charges/hr."
+            ),
+        )
+        g5.metric(
+            "Hot metal per charge (MT)",
+            _fmt(charging.get("chemical_hot_metal_per_charge_mt"), ",.3f"),
+            help=(
+                "Chemical HM per charge: the full slag/material-balance pig iron "
+                "divided by the burden charge count."
+            ),
+        )
+        flux_rate = charging.get("flux_rate_kg_per_thm")
+        st.caption(
+            f"Flux rate **{_fmt(flux_rate, ',.1f')} kg/THM** — total enabled wet "
+            "flux over the target hot metal tonnage."
+        )
+
+
+def _render_si_tile(column: Any, forecast: dict[str, Any]) -> None:
+    """Compact advisory Si tile; timing and provenance live behind Help."""
+
+    def plant_stamp(value: Any) -> pd.Timestamp | None:
+        if value in (None, ""):
+            return None
+        try:
+            stamp = pd.Timestamp(value)
+            if stamp.tzinfo is None:
+                stamp = stamp.tz_localize("Asia/Kolkata")
+            return stamp.tz_convert("Asia/Kolkata")
+        except (TypeError, ValueError):
+            return None
+
+    value = forecast.get("si_pct")
+    horizon_minutes = forecast.get("horizon_minutes")
+    if horizon_minutes is None and forecast.get("horizon_hours") is not None:
+        horizon_minutes = int(forecast["horizon_hours"]) * 60
+    label = forecast.get("metric_label")
+    if not label:
+        label = (
+            "HM Si if sampled now"
+            if int(horizon_minutes or 0) == 0
+            else f"HM Si forecast (+{float(horizon_minutes) / 60:g} h)"
+        )
+
+    target_at = plant_stamp(forecast.get("target_at"))
+    last_at = plant_stamp(forecast.get("last_cast_at"))
+    if target_at is None and last_at is not None and horizon_minutes is not None:
+        target_at = last_at + pd.Timedelta(minutes=int(horizon_minutes))
+    issued_at = plant_stamp(forecast.get("issued_at"))
+
+    help_parts = [
+        "Advisory furnace forecast; it is not an optimiser objective or constraint."
+    ]
+    if target_at is not None:
+        help_parts.append(f"Forecast time: {target_at:%d %b %H:%M} IST.")
+    if issued_at is not None:
+        help_parts.append(f"Calculated: {issued_at:%d %b %H:%M} IST.")
+    if last_at is not None:
+        last_si = forecast.get("last_cast_si_pct")
+        sample = f"Si {float(last_si):.2f}% " if last_si is not None else ""
+        help_parts.append(
+            f"Latest lab input: {sample}at {last_at:%d %b %H:%M} IST."
+        )
+    if forecast.get("model_version"):
+        help_parts.append(f"Model: {forecast['model_version']}.")
+    help_parts.extend(str(warning) for warning in forecast.get("warnings") or [])
+
+    shown = f"{float(value):.2f}%" if value is not None else "n/a"
+    column.metric(str(label), shown, help=" ".join(help_parts))
 
 
 def render_blend_metrics(
@@ -1039,422 +1164,176 @@ def render_blend_metrics(
     observed_slag_rate_kg_per_thm: float | None = None,
     is_lp_mode: bool = False,
     charge_mass_mt: float = 26.4,
+    shift_baseline: dict[str, Any] | None = None,
+    si_forecast: dict[str, Any] | None = None,
 ) -> None:
     """
     Render summary metrics and constraint warnings for a blend result.
 
-    The metric rows separate wet quantity, dry quantity, slag MT, and slag rate
-    so users can see how moisture and slag-forming oxides affect the result. When
-    an observed slag rate is supplied, it is shown beside the computed value with
-    the gap so operators can manually tune the slag correction factor.
+    LAID OUT THE WAY A FURNACE RUNS, not the way the code happens to compute.
+    An overview strip carries the three figures a decision is made on, then four
+    grouped panels follow the material through the process: what it costs, what
+    fuel it burns, what slag it makes, and how it gets charged.
+
+    That structure follows high-performance HMI practice (ISA-101): overview
+    before detail, layout ordered by process flow, consistent tile sizes, and
+    colour reserved for the abnormal case rather than sprayed across a screen
+    where it stops meaning anything. The basicity ratios carry the plant's own
+    operating band beside them, because a bare ratio gives an operator nothing
+    to judge against.
 
     Args:
          - title: str - Section title shown above the metrics.
          - blend: BlendEvaluation - Evaluated blend result to display.
-         - observed_slag_rate_kg_per_thm: float | None - Plant slag rate from DPR for comparison.
+         - observed_slag_rate_kg_per_thm: float | None - Plant slag rate from
+           DPR for comparison.
+         - is_lp_mode: bool - Changes only the cost help text; LP minimises ore,
+           DE minimises ore + fuel.
          - charge_mass_mt: float - Tonnes carried by one furnace charge. Charging
            runs 24 h (``CHARGING_HOURS_PER_DAY``), so that is not an argument.
+         - shift_baseline: dict | None - The last complete shift's production
+           (``utils.bmo.shift_production.ShiftProduction.to_dict``); drives the
+           "change vs last shift" tile.
+         - si_forecast: dict | None - Independent advisory furnace Si forecast
+           (``si_pct``) and optional horizon, timing, model and warning details.
+           None hides the Si tile.
 
     Returns:
          - return None - Writes metrics and warnings to the Streamlit page.
     """
 
-    st.markdown(f"#### {title}")
+    # Feasibility sits beside the title so it is never lost, leaving the four
+    # overview tiles for the figures a decision is made on.
+    status_badge = (
+        f":red-badge[:material/error: {len(blend.violations)} constraint "
+        f"violation{'s' if len(blend.violations) != 1 else ''}]"
+        if blend.violations
+        else ":green-badge[:material/check_circle: Feasible]"
+    )
+    st.markdown(f"#### {title} {status_badge}")
 
-    # Fuel-cost source: model vs deterministic fallback. The label and help text
-    # change so an operator can tell at a glance which one fed the objective.
     model_prediction = blend.diagnostics.get("model_prediction")
     fuel_used_fallback = bool(
         getattr(model_prediction, "used_fallback", False)
         if model_prediction is not None
         else False
     )
-    fuel_label = (
-        "Fuel Cost (Rs/THM, fallback)" if fuel_used_fallback else "Fuel Cost (Rs/THM)"
-    )
-    fuel_help = (
-        "Fallback formula in use - the XGBoost model was unavailable or "
-        "rejected the prediction. Treat the cost as a placeholder."
-        if fuel_used_fallback
-        else None
-    )
-
-    # Row 1: costs + Fe produced. Ore cost first in both modes; only the
-    # emphasis/help differs (LP minimises ore cost; DE minimises ore + fuel).
-    c1, c2, c_flux, c3, c4 = st.columns(5)
-    correction_priced_into_lp = bool(
-        blend.diagnostics.get("lp_coke_correction_linear_terms")
-    )
-    if is_lp_mode:
-        c1.metric(
-            "Ore Cost (Rs/THM, LP-optimised)",
-            f"{blend.ore_cost_per_thm_rs:,.2f}",
-            help=(
-                (
-                    "LP minimises ore cost plus flux cost plus the physics "
-                    "coke-rate correction, subject to Fe target, slag cap, "
-                    "share bounds, and stock bounds."
-                )
-                if correction_priced_into_lp
-                else (
-                    "LP minimises ore cost only, subject to Fe target, slag cap, "
-                    "share bounds, and stock bounds."
-                )
-            ),
-        )
-    else:
-        c1.metric(
-            "Ore Cost (Rs/THM)",
-            f"{blend.ore_cost_per_thm_rs:,.2f}",
-            help="DE jointly minimises ore + fuel cost.",
-        )
-    # Fuel + total cost are shown at the operator's current fuel prices from the
-    # Fuel Ash editor. The optimizer still uses the model's baseline-price cost;
-    # display re-pricing falls back to a model-cost residual only when the editor
-    # rates are unavailable.
-    adjusted_fuel = blend.diagnostics.get("adjusted_fuel_cost_per_thm_rs")
-    adjusted_total = blend.diagnostics.get("adjusted_objective_rs_per_thm")
-    fuel_cost_display = (
-        float(adjusted_fuel)
-        if adjusted_fuel is not None
-        else blend.fuel_cost_per_thm_rs
-    )
-    # Flux the optimizer bought (dolomite/quartz/limestone) is a real spend, so it
-    # belongs in the total cost alongside ore + fuel.
-    flux_cost_display = float(blend.diagnostics.get("flux_cost_per_thm_rs", 0.0) or 0.0)
-    base_total = (
-        float(adjusted_total)
-        if adjusted_total is not None
-        else blend.objective_rs_per_thm
-    )
-    total_display = base_total + flux_cost_display
-    reprice_help = (
-        " The model-predicted fuel cost for this blend, converted to the "
-        "current fuel prices; the model's baseline-price value is "
-        f"Rs {blend.fuel_cost_per_thm_rs:,.0f}/THM."
-        if adjusted_fuel is not None
-        else ""
-    )
-    fuel_label_est = (
-        "Fuel Cost (Rs/THM, est., current price, fallback)"
-        if fuel_used_fallback
-        else "Fuel Cost (Rs/THM, est., current price)"
-    )
-    fuel_help_base = (
-        "Post-hoc XGBoost estimate on the selected blend." if is_lp_mode else fuel_help
-    )
     hm_basis_mt = float(blend.diagnostics.get("hot_metal_target_mt", 0.0) or 0.0)
-    # What the physics correction costs, in the same units as the tile it sits
-    # under. Without this the operator can see the coke-rate delta but has no way
-    # to tell how much of the fuel bill it accounts for.
-    correction_delta_kg = blend.diagnostics.get("coke_correction_delta_kg_thm")
-    correction_cost = None
-    if correction_delta_kg:
-        correction_cost = float(correction_delta_kg) * float(
-            (blend.diagnostics.get("current_fuel_prices_rs_per_kg") or {}).get(
-                "coke", ASSUMED_FUEL_PRICES_RS_PER_KG["coke"]
-            )
-        )
-    c2.metric(
-        fuel_label_est,
-        f"{fuel_cost_display:,.2f}",
-        delta=(f"{correction_cost:+,.0f} physics" if correction_cost else None),
-        delta_color="off",
-        help=((fuel_help_base or "") + reprice_help) or None,
-    )
-    c_flux.metric(
-        "Flux Cost (Rs/THM)",
-        f"{flux_cost_display:,.2f}",
-        help=(
-            "Cost of the flux (dolomite/quartz/limestone) the optimizer added to "
-            "hold slag basicity within bounds. Included in Total Cost."
-        ),
-    )
-    total_label = (
-        "Total Cost (ore + fuel + flux, Rs/THM)"
-        if is_lp_mode
-        else "Total Cost (Rs/THM, current price)"
-    )
-    c3.metric(
-        total_label,
-        f"{total_display:,.2f}",
-        help=(
-            "Ore cost plus the current-price fuel-cost estimate plus optimizer-"
-            "added flux cost."
-            if is_lp_mode
-            else "DE minimises ore + fuel at baseline prices; display adds "
-            "optimizer flux cost and re-prices fuel at current prices."
-        ),
-    )
-    c4.metric(
-        "Production",
-        f"{hm_basis_mt:,.1f} MT",
-        help="Target HM / Pig Iron (MT) entered in Model Inputs.",
-    )
-
     charging = compute_charging_requirements(
         blend,
         charge_mass_mt=charge_mass_mt,
         hours_per_day=CHARGING_HOURS_PER_DAY,
     )
 
-    # Row 2: flux rate, Fe%, and slag.
-    c_flux_rate, c6, c7, c8 = st.columns(4)
-    flux_rate = charging["flux_rate_kg_per_thm"]
-    c_flux_rate.metric(
-        "Flux Rate (kg/THM)",
-        f"{float(flux_rate):,.1f}" if flux_rate is not None else "n/a",
-        help="Total enabled wet flux divided by the target hot metal tonnage.",
-    )
-    c6.metric("Final Fe (%)", f"{blend.fe_t_pct:,.2f}")
-    # Slag rate is undefined when Fe production is zero; show "n/a" rather
-    # than 0.00 kg/THM which would mislead an operator into thinking the
-    # blend produced clean iron. The observed value is the plant's realised
-    # slag rate averaged over the chosen chemistry window (recent days).
-    if hm_basis_mt <= 0:
-        c7.metric("Slag Rate (kg/THM)", "n/a")
-    elif observed_slag_rate_kg_per_thm and observed_slag_rate_kg_per_thm > 0:
-        delta = blend.slag_rate_kg_per_thm - float(observed_slag_rate_kg_per_thm)
-        c7.metric(
-            "Slag Rate (kg/THM)",
-            f"{blend.slag_rate_kg_per_thm:,.2f}",
-            delta=(
-                f"{delta:+.1f} vs observed {observed_slag_rate_kg_per_thm:,.1f} "
-                "(recent avg)"
-            ),
-            delta_color="off",
-            help="Observed = plant DPR slag/HM averaged over the chemistry window.",
-        )
-    else:
-        c7.metric("Slag Rate (kg/THM)", f"{blend.slag_rate_kg_per_thm:,.2f}")
-    c8.metric("Slag (MT)", f"{blend.slag_mt:,.2f}")
+    # --- Level 1: the overview strip -------------------------------------------
+    #
+    # Everything a decision turns on, above the fold, before any detail: what
+    # the ore costs, what it produces, the iron it carries, and how that
+    # production compares with what the furnace made last shift.
+    adjusted_total = blend.diagnostics.get("adjusted_objective_rs_per_thm")
+    flux_cost = float(blend.diagnostics.get("flux_cost_per_thm_rs", 0.0) or 0.0)
+    headline_total = (
+        float(adjusted_total)
+        if adjusted_total is not None
+        else float(blend.objective_rs_per_thm)
+    ) + flux_cost
+    baseline = dict(shift_baseline or {})
+    baseline_mt = baseline.get("daily_production_mt")
+    change_pct = production_change_pct(hm_basis_mt, baseline_mt)
 
+    si_pct = (si_forecast or {}).get("si_pct")
+    o1, o2, o3, o4, *o5 = st.columns(5 if si_pct is not None else 4)
+    o1.metric(
+        "Ore cost (Rs/THM)",
+        _fmt(blend.ore_cost_per_thm_rs, ",.0f"),
+        help="Ore only, at the currently applied ore prices. With fuel at "
+        f"current prices and any flux the optimizer added, the total is "
+        f"Rs {_fmt(headline_total, ',.0f')}/THM (cost panel below).",
+    )
+    o2.metric(
+        "Production (MT/day)",
+        _fmt(hm_basis_mt, ",.1f"),
+        help="Hot metal this blend makes per day: the target entered in Model "
+        "Inputs, within the charging capacity.",
+    )
+    o3.metric("Final Fe (%)", _fmt(blend.fe_t_pct))
+    o4.metric(
+        "Δ Production vs last shift",
+        f"{change_pct:+.1f}%" if change_pct is not None else "—",
+        help=(
+            f"Against {baseline.get('description', 'the last complete shift')}: "
+            f"{_fmt(baseline.get('charges_per_hour'), ',.2f')} charges/hr x "
+            f"{_fmt(baseline.get('hm_per_charge_mt'), ',.2f')} t hot metal per "
+            f"charge x 24 = {_fmt(baseline_mt, ',.0f')} MT/day "
+            f"({baseline.get('source', '')})."
+            if change_pct is not None
+            else "Last-shift production is unavailable from the live plant tags "
+            "and the furnace dataset."
+        ),
+    )
+    if change_pct is not None:
+        # The same change in tonnes, as a subscript under the percentage.
+        o4.caption(
+            f"{hm_basis_mt - float(baseline_mt):+,.0f} MT/day "
+            f"({float(baseline_mt):,.0f} to {hm_basis_mt:,.0f})"
+        )
+    if o5:
+        _render_si_tile(o5[0], dict(si_forecast or {}))
+
+    # --- Level 2: detail, in process order --------------------------------------
+    _render_cost_group(
+        blend, is_lp_mode=is_lp_mode, fuel_used_fallback=fuel_used_fallback
+    )
+    _render_fuel_group(blend)
+    _render_slag_group(
+        blend,
+        observed_slag_rate_kg_per_thm=observed_slag_rate_kg_per_thm,
+        hm_basis_mt=hm_basis_mt,
+    )
+    _render_charging_group(blend, charging, charge_mass_mt=charge_mass_mt)
+
+    # --- Provenance and warnings -------------------------------------------------
     if fuel_used_fallback:
         reason = (getattr(model_prediction, "details", {}) or {}).get("reason")
-        reason_text = f" Reason: {reason}." if reason else ""
         st.caption(
-            "WARNING - Fuel cost above came from the deterministic fallback "
-            "formula, not the BMO XGBoost model." + reason_text
+            "⚠️ Fuel cost above came from the deterministic fallback formula, "
+            "not the Intensive Optimizer." + (f" Reason: {reason}." if reason else "")
         )
-
-    # Row 3: workbook-comparable slag ratios from the final slag ledger.
-    #
-    # All three are shown together because they are easy to confuse: they share a
-    # numerator or a denominator but sit on completely different scales. Plant
-    # reference over 6,515 hours of HM_SLAG analysis:
-    #     B2   = CaO/SiO2               mean 1.079,  p5-p95 1.005 - 1.155
-    #     T.B  = (CaO+MgO)/SiO2         mean 1.309,  p5-p95 1.216 - 1.403
-    #     IB4  = (CaO+MgO)/(SiO2+Al2O3) mean 0.844,  p5-p95 0.793 - 0.902
-    # IB4 reads far lower than T Basicity purely because Al2O3 (~18.7% of slag)
-    # joins its denominator - a ~0.85 IB4 is normal, not a fault. T Basicity is
-    # the one that is actually constrained, so it must stay visible.
-    b1, b2, b3 = st.columns(3)
-    basicity_denominator_mt = float(
-        blend.diagnostics.get("slag_basicity_denominator_mt", 0.0) or 0.0
-    )
-    if basicity_denominator_mt > 0:
-        b1.metric("Slag Basicity CaO/SiO2", f"{blend.slag_basicity:,.3f}")
-    else:
-        b1.metric("Slag Basicity CaO/SiO2", "n/a")
-    t_basicity_denominator_mt = float(
-        blend.diagnostics.get("slag_t_basicity_denominator_mt", 0.0) or 0.0
-    )
-    if t_basicity_denominator_mt > 0:
-        b2.metric(
-            "Slag T Basicity",
-            f"{blend.slag_t_basicity:,.3f}",
-            help=(
-                "(CaO + MgO) / SiO2, from final slag components. This is the "
-                "ratio the optimizer constrains via the Min/Max T Basicity "
-                "inputs. Plant runs ~1.31."
-            ),
-        )
-    else:
-        b2.metric("Slag T Basicity", "n/a")
-    ib4_denominator_mt = float(
-        blend.diagnostics.get("slag_ib4_denominator_mt", 0.0) or 0.0
-    )
-    if ib4_denominator_mt > 0:
-        b3.metric(
-            "IB4",
-            f"{blend.slag_ib4:,.3f}",
-            help=(
-                "(CaO + MgO) / (SiO2 + Al2O3), from final slag components. "
-                "Display only - not constrained. Reads much lower than T "
-                "Basicity because Al2O3 is in the denominator; plant runs ~0.84."
-            ),
-        )
-    else:
-        b3.metric("IB4", "n/a")
 
     dust_usage = [
         row
         for row in blend.diagnostics.get("dust_usage", []) or []
         if isinstance(row, dict) and row.get("enabled", True)
     ]
-    for row in dust_usage:
-        st.caption(
-            "Dust used: "
-            f"{float(row.get('wet_qty_mt', 0.0)):,.2f} MT/day | "
-            f"{float(row.get('kg_per_charge', 0.0)):,.1f} kg/charge | "
-            f"source: {row.get('source', 'default')} | chemistry (%): "
-            f"SiO2 {float(row.get('sio2_pct', 0.0)):g}, "
-            f"Al2O3 {float(row.get('al2o3_pct', 0.0)):g}, "
-            f"CaO {float(row.get('cao_pct', 0.0)):g}, "
-            f"MgO {float(row.get('mgo_pct', 0.0)):g}, "
-            f"Fe {float(row.get('fe_pct', 0.0)):g}."
-        )
     fuel_usage = [
         row
         for row in blend.diagnostics.get("fuel_usage", []) or []
         if isinstance(row, dict) and row.get("enabled", True)
     ]
-    if fuel_usage:
-        st.caption(
-            "Fuel chemistry / rate basis: "
-            + "; ".join(
-                f"{row.get('display_name', row.get('fuel_id', 'fuel'))}: "
-                f"{row.get('chemistry_source', 'default')} / "
-                f"{row.get('rate_basis', 'wet')}"
-                for row in fuel_usage
-            )
-        )
-
-    # Row 4: slag-quality window. Al2O3 and MgO are shown next to basicity
-    # because they move together: all three are ratios against the same slag,
-    # so a change in slag rate shifts every one of them at once.
-    q1, q2, q3 = st.columns(3)
-    slag_chemistry_denominator_mt = float(
-        blend.diagnostics.get("slag_chemistry_denominator_mt", 0.0) or 0.0
-    )
-    if slag_chemistry_denominator_mt > 0:
-        q1.metric("Slag Al2O3 (%)", f"{blend.slag_al2o3_pct:,.2f}")
-        q2.metric("Slag MgO (%)", f"{blend.slag_mgo_pct:,.2f}")
-        q3.metric(
-            "Slag MgO/Al2O3",
-            f"{blend.slag_mgo_al2o3_ratio:,.3f}",
-            help=(
-                "Mass ratio, not a ratio of the two percentages beside it. It does "
-                "not move with the slag rate, so it constrains the burden alone."
-            ),
-        )
-    else:
-        q1.metric("Slag Al2O3 (%)", "n/a")
-        q2.metric("Slag MgO (%)", "n/a")
-        q3.metric("Slag MgO/Al2O3", "n/a")
-
-    fuel_rate_estimate = blend.diagnostics.get("fuel_rate_estimate")
-    anchor_estimate = blend.diagnostics.get("fuel_rate_estimate_anchor")
-    correction_delta = blend.diagnostics.get("coke_correction_delta_kg_thm")
-    st.markdown("##### Estimated Fuel Rates")
-    if isinstance(fuel_rate_estimate, dict):
-        r1, r2, r3, r4 = st.columns(4)
-        coke_help = None
-        if isinstance(anchor_estimate, dict) and correction_delta:
-            # Name the uncorrected value the correction moved away from, so the
-            # operator never has to take the corrected number on faith.
-            coke_help = (
-                f"Model-derived (uncorrected): "
-                f"{float(anchor_estimate.get('coke_rate_kg_thm', 0.0)):,.1f} kg/THM. "
-                "Physics correction shown as the delta."
-            )
-        r1.metric(
-            "Coke Rate (kg/THM)",
-            f"{float(fuel_rate_estimate.get('coke_rate_kg_thm', 0.0)):,.1f}",
-            delta=(
-                f"{float(correction_delta):+,.1f} physics" if correction_delta else None
-            ),
-            delta_color="off",
-            help=coke_help,
-        )
-        r2.metric(
-            "Nut Coke Rate (kg/THM)",
-            f"{float(fuel_rate_estimate.get('nut_coke_rate_kg_thm', 0.0)):,.1f}",
-            help=f"Source: {fuel_rate_estimate.get('nut_coke_source', 'unknown')}",
-        )
-        total_fuel_help = None
-        if isinstance(anchor_estimate, dict) and correction_delta:
-            # The whole point of the correction is that it moves the total fuel
-            # rate. Naming the value it moved from is what makes that legible -
-            # without it the operator has no baseline to compare against and the
-            # delta looks like it went missing.
-            total_fuel_help = (
-                "Uncorrected: "
-                f"{float(anchor_estimate.get('total_fuel_rate_kg_thm', 0.0)):,.1f}"
-                " kg/THM. Only coke moves; nut coke and PCI are run inputs."
-            )
-        r3.metric(
-            "Total Fuel Rate (kg/THM)",
-            f"{float(fuel_rate_estimate.get('total_fuel_rate_kg_thm', 0.0)):,.1f}",
-            delta=(
-                f"{float(correction_delta):+,.1f} physics" if correction_delta else None
-            ),
-            delta_color="off",
-            help=total_fuel_help,
-        )
-        r4.metric(
-            "PCI (kg/THM)",
-            f"{float(fuel_rate_estimate.get('pci_rate_kg_thm', 0.0)):,.1f}",
-            help=f"Source: {fuel_rate_estimate.get('pci_source', 'unknown')}",
-        )
-    else:
-        st.caption("Fuel-rate estimate unavailable because latest PCI rate is missing.")
-
-    st.markdown("##### Charging Requirement")
-    charge_cols = st.columns(5)
-    coke_total_mt = charging["coke_total_mt"]
-    nut_coke_total_mt = charging["nut_coke_total_mt"]
-    pci_total_mt = charging["pci_total_mt"]
-    required_charges_per_hour = charging["required_charges_per_hour"]
-    chemical_hot_metal_per_charge_mt = charging[
-        "chemical_hot_metal_per_charge_mt"
-    ]
-    charge_cols[0].metric(
-        "Coke in Charges (MT)",
-        f"{float(coke_total_mt):,.1f}" if coke_total_mt is not None else "n/a",
-        help="Coke Rate (kg/THM) x Production (MT) / 1,000.",
-    )
-    charge_cols[1].metric(
-        "Nut Coke in Charges (MT)",
-        (
-            f"{float(nut_coke_total_mt):,.1f}"
-            if nut_coke_total_mt is not None
-            else "n/a"
-        ),
-        help=(
-            "Wet nut coke = (base kg/THM x Production) + "
-            "(base kg/THM x Production x Moisture% / 100), then / 1,000 for MT."
-        ),
-    )
-    charge_cols[2].metric(
-        "PCI in Charges (MT)",
-        f"{float(pci_total_mt):,.1f}" if pci_total_mt is not None else "n/a",
-        help="PCI (kg/THM) x Production (MT) / 1,000.",
-    )
-    charge_cols[3].metric(
-        "Required Charges (/hr)",
-        (
-            f"{float(required_charges_per_hour):,.2f}"
-            if required_charges_per_hour is not None
-            else "n/a"
-        ),
-        help=(
-            f"Charge mix MT/hr divided by {charge_mass_mt:g} MT per charge. "
-            "For 4,200 MT/day: 4,200 / 24 / 26.4 = 6.63 charges/hr."
-        ),
-    )
-    charge_cols[4].metric(
-        "Hotmetal per Charge (MT)",
-        (
-            f"{float(chemical_hot_metal_per_charge_mt):,.3f}"
-            if chemical_hot_metal_per_charge_mt is not None
-            else "n/a"
-        ),
-        help=(
-            "Chemical HM/charge: full slag/material balance actual pig iron "
-            "divided by the burden charge count."
-        ),
-    )
+    if dust_usage or fuel_usage:
+        with st.expander("Material sources and chemistry basis", expanded=False):
+            for row in dust_usage:
+                st.caption(
+                    "Dust used: "
+                    f"{float(row.get('wet_qty_mt', 0.0)):,.2f} MT/day | "
+                    f"{float(row.get('kg_per_charge', 0.0)):,.1f} kg/charge | "
+                    f"source: {row.get('source', 'default')} | chemistry (%): "
+                    f"SiO2 {float(row.get('sio2_pct', 0.0)):g}, "
+                    f"Al2O3 {float(row.get('al2o3_pct', 0.0)):g}, "
+                    f"CaO {float(row.get('cao_pct', 0.0)):g}, "
+                    f"MgO {float(row.get('mgo_pct', 0.0)):g}, "
+                    f"Fe {float(row.get('fe_pct', 0.0)):g}."
+                )
+            if fuel_usage:
+                st.caption(
+                    "Fuel chemistry / rate basis: "
+                    + "; ".join(
+                        f"{row.get('display_name', row.get('fuel_id', 'fuel'))}: "
+                        f"{row.get('chemistry_source', 'default')} / "
+                        f"{row.get('rate_basis', 'wet')}"
+                        for row in fuel_usage
+                    )
+                )
 
     if blend.violations:
         st.warning("Constraint violations:\n- " + "\n- ".join(blend.violations))
@@ -1539,78 +1418,6 @@ def render_coke_correction_breakdown(blend: BlendEvaluation) -> None:
 
         for warning in warnings:
             st.warning(str(warning))
-
-        lp_terms = blend.diagnostics.get("lp_coke_correction_linear_terms")
-        if isinstance(lp_terms, dict):
-            st.caption(
-                "The LP priced this correction linearly, so its signal is not "
-                "clamped; the value above is. Large gaps between the two are "
-                "reported as warnings."
-            )
-
-
-def build_blend_table_df(
-    blend: BlendEvaluation,
-    selected_ores: list[OreInput],
-    *,
-    charge_mass_mt: float = 26.4,
-) -> pd.DataFrame:
-    """
-    Build the result table data for a blend.
-
-    Args:
-         - blend: BlendEvaluation - Evaluated blend result to display.
-         - selected_ores: list[OreInput] - Ores included in the current run.
-         - charge_mass_mt: float - Tonnes carried by one furnace charge.
-
-    Returns:
-         - return pd.DataFrame - Per-ore result table sorted by share.
-    """
-
-    charges_per_hour = compute_charging_requirements(
-        blend,
-        charge_mass_mt=charge_mass_mt,
-        hours_per_day=CHARGING_HOURS_PER_DAY,
-    )["required_charges_per_hour"]
-    daily_charges = (
-        float(charges_per_hour) * CHARGING_HOURS_PER_DAY
-        if charges_per_hour is not None and float(charges_per_hour) > 0.0
-        else None
-    )
-
-    rows = []
-    dry_weight_by_ore = blend.diagnostics.get("dry_weight_mt_by_ore", {}) or {}
-    fe_contribution_by_ore = (
-        blend.diagnostics.get("fe_contribution_mt_by_ore", {}) or {}
-    )
-    slag_contribution_by_ore = (
-        blend.diagnostics.get("slag_contribution_mt_by_ore", {}) or {}
-    )
-    for ore in selected_ores:
-        qty = float(blend.quantities_mt.get(ore.ore_id, 0.0))
-        share = float(blend.shares_pct.get(ore.ore_id, 0.0))
-        fe_mt = float(fe_contribution_by_ore.get(ore.ore_id, 0.0))
-        slag_mt = float(slag_contribution_by_ore.get(ore.ore_id, 0.0))
-        rows.append(
-            {
-                "ore_name": ore.display_name,
-                "quantity_mt": qty,
-                "kg_per_charge": (
-                    qty * 1000.0 / daily_charges if daily_charges else None
-                ),
-                "dry_quantity_mt": float(dry_weight_by_ore.get(ore.ore_id, 0.0)),
-                "moisture_pct": float(ore.chemistry.moisture_pct),
-                "fe_contribution_mt": fe_mt,
-                "slag_contribution_mt": slag_mt,
-                "slag_per_fe": slag_mt / fe_mt if fe_mt > 0 else 0.0,
-                "share_pct": share,
-                "stock_mt": ore.stock_mt,
-                "price_rs_per_mt": ore.price_rs_per_mt,
-                "ore_cost_rs": qty * ore.price_rs_per_mt,
-                "ore_cost_lakhs": (qty * ore.price_rs_per_mt) / 1.0e5,
-            }
-        )
-    return pd.DataFrame(rows).sort_values("share_pct", ascending=False)
 
 
 def render_blend_table(
@@ -1807,8 +1614,10 @@ def render_slag_balance_details(
                 "in_final_slag_mt": mno_slag,
             }
         )
-        # Ti (element) -> TiO2 (per spec NOT in slag; all "removed")
+        # Ti (element) -> TiO2: what HM does not take goes to slag (tio2_to_slag);
+        # on the workbook basis (tio2_to_slag false) slag carries none.
         ti_input = float(net_into_bf.get("ti", 0.0))
+        tio2_slag = float(slag_components.get("tio2", 0.0))
         oxide_rows.append(
             {
                 "oxide": "Ti -> TiO2",
@@ -1816,8 +1625,8 @@ def render_slag_balance_details(
                 "from_fuel_ash_mt": float(fuel_components.get("ti", 0.0)) * ti_factor,
                 "from_flux_mt": float(flux_components.get("ti", 0.0)) * ti_factor,
                 "input_after_dust_mt": ti_input * ti_factor,
-                "removed_by_hm_mt": ti_input * ti_factor,
-                "in_final_slag_mt": 0.0,
+                "removed_by_hm_mt": max(0.0, ti_input * ti_factor - tio2_slag),
+                "in_final_slag_mt": tio2_slag,
             }
         )
         # S (element) split
@@ -1893,10 +1702,17 @@ def render_slag_balance_details(
                 "value_mt": round(alkali_input * (1 - alkali_fraction), 3),
             },
             {
-                "removal": "TiO2 lost (not in slag per spec)",
-                "formula": f"Ti_remaining x 1.668 (Ti_remaining = input - Ti_to_HM)",
+                "removal": (
+                    "TiO2 to slag"
+                    if fb_diag.get("tio2_to_slag", True)
+                    else "TiO2 left out of slag (workbook basis)"
+                ),
+                "formula": "Ti_remaining x 1.668 (Ti_remaining = input - Ti_to_HM)",
                 "value_mt": round(
-                    float(blend.diagnostics.get("tio2_unaccounted_mt", 0.0)), 2
+                    float(fb_diag.get("tio2_slag_mt", 0.0))
+                    if fb_diag.get("tio2_to_slag", True)
+                    else float(blend.diagnostics.get("tio2_unaccounted_mt", 0.0)),
+                    2,
                 ),
             },
         ]

@@ -21,3 +21,37 @@ nul
 neonctl
 src/storage/furnacemind/mrag_images/
 src/assets/tmp
+
+# BMO runtime records and approved/retrained deployments. Production bundles
+# are versioned under src/assets/models instead.
+src/storage/bmo_charged_coke/
+src/storage/bmo_coke_model/
+src/storage/bmo_si_forecast/
+src/storage/bmo_coke_charged_10min/
+src/storage/bmo_coke_setpoint/
+
+# Coke Energy Model: monthly 10-min InfluxDB cache (re-fetched on demand).
+src/storage/coke_energy/
+src/storage/twin/
+src/storage/forge/
+
+# Local integration packages, replays, browser logs and test output.
+tmp/
+
+# Runtime files: FurnaceMind's tool-error log (recreated by furnace_tools.py), the Feedback page's
+# SQLite database and screenshot uploads, the furnace-data-service dataset cache and task results.
+src/agents/tool_errors.md
+src/storage/feedback/tickets.db
+src/storage/feedback/images/
+furnace-data-service/data/results/*
+furnace-data-service/data/static/*
+!furnace-data-service/data/results/.gitkeep
+!furnace-data-service/data/static/.gitkeep
+
+# Unreferenced local backup retained outside the production bundle path.
+src/assets/models/old_bmo_16_09_26/
+src/storage/strata_flow/
+# twin-api development session key (scripts/dev.py)
+src/storage/twin_api/
+# Day calibrations and STRATA-Learn outputs of the worker (SV-1.7)
+src/storage/burden_engine/

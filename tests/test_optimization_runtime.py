@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import json
 import sys
 from datetime import datetime, timezone
@@ -453,7 +455,23 @@ def test_full_slag_balance_uses_new_burden_pig_iron_split():
     assert result.actual_pig_iron_mt == pytest.approx(expected_actual_pi_mt)
     assert result.slag_components_mt["feo"] == pytest.approx(expected_feo_mt)
     assert result.slag_components_mt["mno"] == pytest.approx(expected_mno_mt)
-    assert result.total_slag_mt == pytest.approx(expected_feo_mt + expected_mno_mt)
+    # Ti not taken by the pig iron reports to slag as TiO2 (tio2_to_slag, default on).
+    expected_tio2_mt = (10.0 - expected_ti_pi_mt) / ti_from_tio2_factor
+    assert result.slag_components_mt["tio2"] == pytest.approx(expected_tio2_mt)
+    assert result.total_slag_mt == pytest.approx(
+        expected_feo_mt + expected_mno_mt + expected_tio2_mt
+    )
+
+    workbook = calculate_full_slag_balance(
+        ores=ores,
+        quantities_mt={"ore_a": 100.0},
+        hot_metal_mt=60.0,
+        settings=replace(settings, tio2_to_slag=False),
+    )
+    assert workbook.total_slag_mt == pytest.approx(expected_feo_mt + expected_mno_mt)
+    assert workbook.diagnostics["tio2_unaccounted_mt"] == pytest.approx(
+        (10.0 - expected_ti_pi_mt) / ti_from_tio2_factor
+    )
 
 
 def test_full_slag_balance_treats_fuel_s_and_p_on_dry_fuel_basis():
@@ -993,7 +1011,7 @@ def test_lp_baseline_treats_fuel_ash_slag_as_hard_constraint():
     )
 
     assert blend is None
-    assert any("LP infeasible" in error for error in errors)
+    assert any("Balanced Optimizer infeasible" in error for error in errors)
 
 
 def test_lp_baseline_treats_fixed_flux_slag_as_hard_constraint():
@@ -1036,7 +1054,7 @@ def test_lp_baseline_treats_fixed_flux_slag_as_hard_constraint():
     )
 
     assert blend is None
-    assert any("LP infeasible" in error for error in errors)
+    assert any("Balanced Optimizer infeasible" in error for error in errors)
 
 
 def test_lp_baseline_explains_stock_and_share_infeasibility():
@@ -1072,7 +1090,7 @@ def test_lp_baseline_explains_stock_and_share_infeasibility():
     )
 
     assert blend is None
-    assert any("LP infeasible" in error for error in errors)
+    assert any("Balanced Optimizer infeasible" in error for error in errors)
     assert any("maximum shares sum to" in error for error in errors)
     assert any("can supply at most" in error and "MT Fe" in error for error in errors)
 
@@ -1614,11 +1632,11 @@ def test_nonlinear_optimizer_skips_de_when_lp_constraints_are_infeasible():
     )
 
     assert blend is None
-    assert (
-        errors[0]
-        == "Total-cost optimizer skipped because hard LP constraints are infeasible."
+    assert errors[0] == (
+        "Intensive Optimizer skipped because the Balanced Optimizer's hard "
+        "constraints are infeasible."
     )
-    assert any("LP infeasible" in error for error in errors)
+    assert any("Balanced Optimizer infeasible" in error for error in errors)
 
 
 def test_nonlinear_optimizer_falls_back_to_a_random_start_by_default():

@@ -1,0 +1,216 @@
+/*
+ * Design tokens of the BF-02 operator console (SV-0.5, #274; revised 27 Oct 2026 to the V-OptimAIse Optimus look:
+ * dark green-charcoal navigation, light warm canvas, white panels, yellow accent, Inter).
+ *
+ * Contrast (WCAG 2.2, contrast.test.ts): every text token reaches 4.5:1 on every surface of its side (light
+ * surfaces for page text, chrome surfaces for navigation text); chart lines and input boundaries reach 3:1.
+ * Roles: yellow fills mark the current item, the shift and the primary action; gold ink is the accent for text and
+ * focus on light surfaces; status colours appear only with an icon and a word.
+ */
+:root {
+	color-scheme: light;
+
+	/* Navigation chrome (sidebar, navigation drawer, sign-in panel) */
+	--vo-chrome: #232823;
+	--vo-chrome-hover: #2c322c;
+	--vo-chrome-active: #3b3e29; /* current item */
+	--vo-chrome-line: #353b34; /* rules and decorative linework */
+	--vo-chrome-scrollbar: #4b5448;
+	--vo-chrome-text: #c6cebe; /* items: 9.3:1 */
+	--vo-chrome-muted: #a0aa93; /* section labels, notes: 6.2:1 */
+	--vo-chrome-strong: #f1f3ed; /* product name, headline */
+	--vo-chrome-accent: #e9cf5b; /* current item text and icon, focus: 9.7:1 */
+	--vo-chrome-avatar: #384930;
+	--vo-chrome-display: #e8eee4; /* sign-in headline */
+	--vo-chrome-lede: #b2bca8; /* sign-in introduction */
+	--vo-chrome-eyebrow: #c1bf90; /* sign-in eyebrow */
+	--vo-chrome-band: #262e25; /* sign-in furnace profile, outer band */
+	--vo-chrome-band-strong: #2d3627; /* sign-in furnace profile, inner band */
+
+	/* Light surfaces */
+	--vo-bg: #f7f8f6; /* canvas */
+	--vo-surface: #ffffff; /* panels, inputs */
+	--vo-surface-raised: #f1f3ef; /* hover, chips, table header band */
+	--vo-cream: #faf6e3; /* highlighted panel */
+	--vo-cream-raised: #fffaf0; /* cards inside a highlighted panel */
+	--vo-cream-line: #ece3bf;
+	--vo-cream-line-strong: #d9c98e; /* card border on hover */
+	--vo-inset: #ffffff;
+	--vo-border: #e3e7df; /* panel and region borders */
+	--vo-border-strong: #d5dad0; /* table header rule */
+	--vo-border-input: #858c80; /* input and control boundaries: >= 3.1:1 on every light surface */
+	--vo-track: #eef0eb; /* gauge tracks, skeletons */
+	--vo-track-band: #cfd5c9; /* plant band on a gauge track */
+	--vo-scrollbar: #c9cec4;
+
+	/* Text on light surfaces */
+	--vo-text: #282d29; /* 14.0:1 on white */
+	--vo-text-muted: #676e65; /* labels, units, notes: >= 4.7:1 */
+	--vo-text-placeholder: #70776d; /* input placeholders: 4.6:1 on white */
+	--vo-text-faint: #b8beb2; /* separators only, never text that carries meaning */
+	--vo-text-on-accent: #282d29; /* on the yellow fill: 9.2:1 */
+	--vo-accent-ink: #6b5a12; /* links and gold text: 6.8:1 */
+	--vo-focus: #7a6418; /* focus ring on light surfaces: 5.7:1 */
+
+	/* Yellow (fills) */
+	--vo-accent: #efd054;
+	--vo-accent-hover: #e5c443;
+	--vo-accent-strong: #d4b12f; /* selected outline, progress, elapsed shift hours */
+	--vo-accent-soft: #f5efd2; /* icon tiles */
+	--vo-accent-icon: #8a7430;
+
+	/* Status, always with an icon and a word: text colour and chip fill */
+	--vo-ok: #2f6b2a;
+	--vo-ok-bg: #eaf3e6;
+	--vo-warning: #9a4a07;
+	--vo-warning-bg: #fbefdf;
+	--vo-critical: #b42318;
+	--vo-critical-bg: #fbe9e7;
+	--vo-stale: #5e6570;
+	--vo-stale-bg: #eef0eb;
+	--vo-info: #1f5fa8;
+	--vo-info-bg: #e8f0fa;
+
+	/*
+	 * Chart series. Categorical slots in fixed order, assigned in sequence (palette.test.ts): OKLCH L 0.43-0.77,
+	 * C >= 0.10, >= 3:1 on white and canvas; neighbouring slots differ by OKLab dE >= 8 under protanopia and
+	 * deuteranopia and >= 15 in normal vision; slots 1-3 also all-pairs (scatter). Slot 6 also differs from slot 1
+	 * (a donut closes the ring).
+	 */
+	--vo-cat-1: #2f6db5; /* blue */
+	--vo-cat-2: #c2620a; /* orange */
+	--vo-cat-3: #16876a; /* teal */
+	--vo-cat-4: #a87c00; /* gold */
+	--vo-cat-5: #a33460; /* magenta */
+	--vo-cat-6: #6f8f1f; /* olive */
+	--vo-series-context: #737a70; /* reference series, dashed (charged coke, plant band edges): 4.4:1 */
+	--vo-chart-grid: #e9ece6; /* hairline gridlines */
+	--vo-chart-axis: #c4c9bf; /* axis and baseline */
+	--vo-chart-shift: #d8dcd3; /* shift boundaries */
+
+	/* Furnace schematic (illustrative: shading is not a temperature map) */
+	--vo-furnace-body-top: #f3f5f1;
+	--vo-furnace-body-mid: #ece9e3;
+	--vo-furnace-body-low: #f2dcc8;
+	--vo-furnace-body-hot: #edc19b;
+	--vo-furnace-outline: #5f675b;
+	--vo-furnace-lining: #c9cfc4;
+	--vo-furnace-divider: #a9b1a4;
+	--vo-furnace-ore: #b56a43;
+	--vo-furnace-coke: #4f534c;
+	--vo-furnace-warm: #c4571a; /* hot blast and tapping: 4.4:1 */
+	--vo-furnace-glow: #f4a261;
+
+	/* Entities: one colour per quantity on every page */
+	--vo-series-trace: var(--vo-cat-1); /* TRACE, burnt coke (gas-side oxygen balance) */
+	--vo-series-forge: var(--vo-cat-2); /* FORGE, two-zone Rist energy balance */
+	--vo-series-strata: var(--vo-cat-3); /* STRATA, ring model */
+	--vo-series-forge-band: rgb(194 98 10 / 0.14); /* FORGE rolling bias +-1 SD */
+	--vo-series-strata-band: rgb(22 135 106 / 0.14); /* STRATA +-1 sigma */
+	--vo-series-hmt: var(--vo-cat-4); /* hot-metal temperature */
+	--vo-series-hmt-band: rgb(168 124 0 / 0.14); /* HMT forecast interval */
+	--vo-series-si: var(--vo-cat-6); /* hot-metal Si */
+	--vo-series-si-band: rgb(111 143 31 / 0.14); /* Si forecast interval */
+	--vo-series-charged: var(--vo-series-context); /* coke charged */
+
+	/* Type: Inter for everything (latin, Greek for omega and sigma), tabular figures in readouts */
+	--vo-font: 'Inter Variable', Inter, 'Segoe UI', system-ui, -apple-system, 'DejaVu Sans', sans-serif;
+	/* One notch below the SV-0.5 scale (user review 12 Nov 2026: the pages read large and sparse next to Streamlit). */
+	--vo-fs-eyebrow: 0.6875rem; /* 11 px, upper case, tracked */
+	--vo-fs-label: 0.78125rem; /* 12.5 px: labels, hints, table headers */
+	--vo-fs-body: 0.84375rem; /* 13.5 px: table cells, controls */
+	--vo-fs-text: 0.875rem; /* 14 px: prose, navigation */
+	--vo-fs-title: 0.96875rem; /* 15.5 px: panel titles */
+	--vo-fs-heading: 1.375rem; /* 22 px: page title */
+	--vo-fs-kpi: 1.625rem; /* 26 px: readouts */
+	--vo-fs-display: 2.125rem; /* 34 px: Live Twin headline readout */
+	--vo-lh-body: 1.5;
+	--vo-lh-tight: 1.2;
+	--vo-tracking-eyebrow: 0.12em;
+
+	/* Space, 4 px base */
+	--vo-space-1: 4px;
+	--vo-space-2: 8px;
+	--vo-space-3: 12px;
+	--vo-space-4: 16px;
+	--vo-space-5: 24px;
+	--vo-space-6: 32px;
+	--vo-space-7: 48px;
+
+	/* Radius by hierarchy: panels > controls > chips */
+	--vo-radius-panel: 10px;
+	--vo-radius-control: 7px;
+	--vo-radius-small: 5px;
+	--vo-radius-pill: 999px;
+
+	/* Layout */
+	--vo-rail-width: 260px;
+	--vo-rail-collapsed: 68px;
+	--vo-header-height: 64px;
+	--vo-gutter: 32px;
+	--vo-target: 40px; /* minimum touch target */
+
+	/* Elevation: panels are flat; overlays lift */
+	--vo-shadow-card: 0 1px 2px rgb(35 40 35 / 0.04);
+	--vo-shadow-overlay: 0 18px 48px rgb(35 40 35 / 0.18), 0 2px 6px rgb(35 40 35 / 0.08);
+	--vo-scrim: rgb(35 40 35 / 0.45);
+
+	/* Motion: only in answer to an action */
+	--vo-duration: 160ms;
+	--vo-ease: cubic-bezier(0.2, 0, 0, 1);
+
+	/*
+	 * Print theme (SV-2.4, #296): A4 portrait on a warm paper tint. `@media print` below maps the surfaces and the type
+	 * scale onto these; print.css sets the page box. reports/print.ts plans the pages with the same sizes (print.test.ts
+	 * compares them).
+	 */
+	--vo-print-paper: #fffbe6; /* page and panel background */
+	--vo-print-band: #f7efcc; /* table header band, tiles */
+	--vo-print-rule: #d9cd9a; /* rules between rows and regions */
+	--vo-print-margin: 12mm; /* page margin, every side */
+	--vo-print-fs: 8.5pt; /* body text and table cells */
+	--vo-print-fs-small: 7.5pt; /* labels, units, notes, table headers */
+	--vo-print-row: 5mm; /* table row height (one line) */
+}
+
+@media (max-width: 1279px) {
+	:root {
+		--vo-gutter: 24px;
+	}
+}
+
+@media (max-width: 767px) {
+	:root {
+		--vo-gutter: 16px;
+	}
+}
+
+@media print {
+	:root {
+		--vo-bg: var(--vo-print-paper);
+		--vo-surface: var(--vo-print-paper);
+		--vo-surface-raised: var(--vo-print-band);
+		--vo-cream: var(--vo-print-paper);
+		--vo-cream-raised: var(--vo-print-paper);
+		--vo-border: var(--vo-print-rule);
+		--vo-border-strong: var(--vo-print-rule);
+		--vo-fs-eyebrow: 6.5pt;
+		--vo-fs-label: var(--vo-print-fs-small);
+		--vo-fs-body: var(--vo-print-fs);
+		--vo-fs-text: var(--vo-print-fs);
+		--vo-fs-title: 10pt;
+		--vo-fs-heading: 13pt;
+		--vo-fs-kpi: 12pt;
+		--vo-space-3: 2mm;
+		--vo-space-4: 2.5mm;
+		--vo-space-5: 3mm;
+		--vo-gutter: 0;
+		--vo-shadow-card: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--vo-duration: 0ms;
+	}
+}

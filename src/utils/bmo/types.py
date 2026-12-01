@@ -66,6 +66,9 @@ class OreChemistry:
          - zn_pct: float - Zinc percentage on dry basis.
          - na2o_pct: float - Na2O percentage on dry basis.
          - k2o_pct: float - K2O percentage on dry basis.
+         - loi_pct: float - Loss on ignition (combined water / carbonate), dry
+           basis. Not used by the page-9 slag balance; the burden engine needs it
+           for the upper-zone heat check.
 
     Returns:
          - return OreChemistry - Chemistry record used by blend calculations.
@@ -85,6 +88,7 @@ class OreChemistry:
     zn_pct: float = 0.0
     na2o_pct: float = 0.0
     k2o_pct: float = 0.0
+    loi_pct: float = 0.0
 
 
 @dataclass
@@ -216,9 +220,12 @@ class FluxInput:
          - zn_pct: float - Zinc percentage on dry flux basis.
          - loi_pct: float - LOI percentage retained for diagnostics.
          - price_rs_per_mt: float - Flux price, used when the LP optimises flux quantity.
-         - stock_mt: float - Available flux stock; upper bound when the LP optimises flux.
-         - optimizable: bool - If True, the LP decides this flux's quantity (0..stock)
-           to satisfy the slag basicity bounds; otherwise it is a fixed addition.
+         - stock_mt: float - Available flux stock; absolute upper bound.
+         - min_qty_mt: float - Minimum quantity when the flux is optimised.
+         - max_qty_mt: float | None - Operator maximum when the flux is optimised;
+           None uses the available stock.
+         - optimizable: bool - If True, the optimizers decide this flux's quantity
+           within the operator bounds; otherwise it is a fixed addition.
 
     Returns:
          - return FluxInput - Flux record used by blend calculations.
@@ -245,6 +252,8 @@ class FluxInput:
     loi_pct: float = 0.0
     price_rs_per_mt: float = 0.0
     stock_mt: float = 0.0
+    min_qty_mt: float = 0.0
+    max_qty_mt: float | None = None
     optimizable: bool = False
 
 
@@ -334,6 +343,10 @@ class SlagBalanceSettings:
          - fe_to_feo_factor: float - Conversion factor from remaining Fe to FeO.
          - mn_to_mno_factor: float - Conversion factor from remaining Mn to MnO.
          - slag_correction_factor: float - Empirical factor applied to final slag.
+         - tio2_to_slag: bool - Count the TiO2 not reduced to hot metal as slag.
+           True (default): the slag total is a full oxide sum, as the lab's slag
+           analysis is (TiO2 median 1.0 % at BF-02, Apr 2026). False reproduces the plant
+           BURDEN workbook, which leaves TiO2 out of the slag total.
 
     Returns:
          - return SlagBalanceSettings - Full slag balance configuration.
@@ -355,6 +368,7 @@ class SlagBalanceSettings:
     fe_to_feo_factor: float = 72.0 / 56.0
     mn_to_mno_factor: float = 1.291
     slag_correction_factor: float = 1.0
+    tio2_to_slag: bool = True
 
 
 @dataclass
