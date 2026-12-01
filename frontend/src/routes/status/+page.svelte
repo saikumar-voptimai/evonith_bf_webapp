@@ -15,6 +15,7 @@
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import FurnaceSchematic from '#lib/furnace/FurnaceSchematic.svelte';
 	import { FurnaceStatus } from '#lib/status/furnace-status.svelte.ts';
+	import ChargeBalancePanel from '#lib/status/ChargeBalancePanel.svelte';
 	import SectionPanel from '#lib/status/SectionPanel.svelte';
 	import {
 		calloutReadings,
@@ -246,6 +247,8 @@
 			</div>
 		</div>
 	{/if}
+
+	<ChargeBalancePanel />
 </div>
 
 <ZoneDrawer

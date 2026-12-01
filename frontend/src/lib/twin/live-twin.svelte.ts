@@ -124,7 +124,8 @@ export const RUN_NOW: Schemas['OptimiserRunParams'] = {
 	certainty: 'low',
 	risk_k: 0,
 	auto: false,
-	yard: 'live'
+	yard: 'live',
+	controls: 'held'
 };
 
 /** Load state of one zone. */

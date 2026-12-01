@@ -118,6 +118,7 @@ async def run(job: JobContext, params: OptimiserRunParams) -> dict[str, Any]:
         certainty=params.certainty,
         risk_k=params.risk_k,
         auto=params.auto,
+        controls=params.controls,
         calibration_basis=params.calibration,
         yard_basis=params.yard,
         settings=params.settings.model_dump() if params.settings is not None else None,

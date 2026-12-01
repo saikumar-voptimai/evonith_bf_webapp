@@ -11,6 +11,7 @@ import type { Schemas } from '../api/client.ts';
 import type { StatusKind } from '../components/status.ts';
 import type { DonutSegment, ScatterSeries } from '../charts/xy.ts';
 import { formatNumber, formatQuantity, formatRange, isNumber } from '../format/number.ts';
+import { istTime } from '../time/format.ts';
 
 export type OptimiserResult = Schemas['OptimiserResult'];
 export type PlanView = Schemas['PlanView'];
@@ -22,6 +23,9 @@ export type CommentaryView = Schemas['CommentaryView'];
 export type OperatorInputsView = Schemas['OperatorInputsView'];
 export type OperatorInputsDocument = Schemas['OperatorInputsDocument'];
 export type RunCase = Schemas['RunCase'];
+export type ControlUsed = Schemas['ControlUsed'];
+export type Attainable = Schemas['Attainable'];
+export type RecentControlsNow = Schemas['RecentControlsNow'];
 export type Mode = RunParams['mode'];
 export type OmegaMode = RunParams['omega_mode'];
 
@@ -37,19 +41,19 @@ export const MODES: { id: Mode; label: string; short: string; note: string }[] =
 		id: 'step2',
 		label: 'Fixed production',
 		short: 'Fixed',
-		note: 'Cheapest blend at a production target, next to the ore + flux-only answer and today’s charged blend.'
+		note: 'Cheapest blend at a production target with the recent controls, held to the blast limits; next to the ore + flux-only answer and today’s charged blend.'
 	},
 	{
 		id: 'step1',
 		label: 'Cheapest production level',
 		short: 'Cheapest',
-		note: 'Ore + flux + fuel cost against production under the day’s limits: the cheapest level and the ceiling.'
+		note: 'Ore + flux + fuel cost against production at the recent controls under the day’s limits: the cheapest level and the ceiling.'
 	},
 	{
 		id: 'max_production',
 		label: 'Maximum production',
 		short: 'Maximum',
-		note: 'Blend and controls at the production ceiling; oxygen searched within its limits.'
+		note: 'Blend at the production ceiling with the recent controls held; the result gives each control’s max pushable value.'
 	}
 ];
 export const MODE_LABEL: Record<Mode, string> = {
@@ -91,7 +95,8 @@ export const THERMAL_FIELDS: FieldSpec[] = [
 		step: 1,
 		min: 0,
 		max: 260,
-		emptyHint: 'Empty: the live PCI tag (1-h mean), the plant’s coal rate, dry; enter a value to override'
+		emptyHint:
+			'Empty: the recent coal rate (1 h, else 3 h, 8 h, 14-day median), dry; enter a value to override'
 	},
 	{
 		key: 'nut_coke_kg_thm',
@@ -114,7 +119,9 @@ export const THERMAL_FIELDS: FieldSpec[] = [
 	}
 ];
 
-/** Controls held for a Step 2 plan (`OptimiserSettings`). */
+/** Controls every mode holds (`OptimiserSettings`; user decision 1 Dec 2026): empty = the recent value (1 h, else
+ * 3 h, 8 h, 14-day median). The hot-blast pressure is not held: the plan computes the pressure its blast needs and
+ * keeps it within the hot-blast pressure and pressure-drop limits. PCI is a thermal field. */
 export const CONTROL_FIELDS: FieldSpec[] = [
 	{ key: 'hbt_c', label: 'Hot-blast temperature', unit: '°C', digits: 0, step: 5, min: 900, max: 1300 },
 	{
@@ -127,15 +134,6 @@ export const CONTROL_FIELDS: FieldSpec[] = [
 		max: 0.12
 	},
 	{
-		key: 'hot_blast_pressure_bar_g',
-		label: 'Hot-blast pressure',
-		unit: 'bar g',
-		digits: 2,
-		step: 0.01,
-		min: 1,
-		max: 4
-	},
-	{
 		key: 'top_pressure_bar_g',
 		label: 'Top pressure',
 		unit: 'bar g',
@@ -143,7 +141,26 @@ export const CONTROL_FIELDS: FieldSpec[] = [
 		step: 0.01,
 		min: 0.5,
 		max: 2.5
+	},
+	{
+		key: 'steam_t_h',
+		label: 'Steam injection',
+		unit: 't/h',
+		digits: 2,
+		step: 0.1,
+		min: 0,
+		max: 20,
+		emptyHint: 'Empty: the recent steam tag (0 while no steam is injected)'
 	}
+];
+
+/** Form fields whose empty value is the recent-controls cascade (`GET /api/optimiser/recent-controls`). */
+export const RECENT_KEYS: readonly string[] = [
+	'hbt_c',
+	'o2_per_air',
+	'top_pressure_bar_g',
+	'steam_t_h',
+	'pci_kg_thm'
 ];
 
 /** Charging and slag limits, every mode (`OptimiserLimits`). */
@@ -167,7 +184,9 @@ export const SLAG_LIMIT_FIELDS: FieldSpec[] = [
 	{ key: 'mgo_al2o3_min', label: 'MgO/Al₂O₃, min', unit: '', digits: 3, step: 0.005, min: 0.1, max: 1 }
 ];
 
-/** Blast and gas limits of Step 1 and maximum production (`OptimiserLimits`), with the key of today's median. */
+/** Blast and gas limits of every mode (`OptimiserLimits`), with the key of today's median: a fixed production is held
+ * to the hot blast, oxygen, hot-blast pressure and pressure-drop limits; the temperature, enrichment and top-pressure
+ * limits set the max pushable value of each held control. */
 export const PROCESS_LIMIT_FIELDS: (FieldSpec & { today?: keyof Schemas['TodayPoint'] })[] = [
 	{
 		key: 'blast_max_nm3h',
@@ -365,19 +384,13 @@ function setValues(values: Record<string, number | null>, specs: FieldSpec[]): R
 }
 
 /**
- * The run request of the form: only the values the operator set (the rest stay page 11's defaults); controls are held
- * in Step 2 only (the production modes search them), the blast and gas limits apply to Step 1 and maximum production.
+ * The run request of the form: only the values the operator set (the rest stay the defaults: the recent controls, the
+ * register's limits). Every mode holds the controls and checks the blast and gas limits (user decision 1 Dec 2026).
  */
 export function runParams(form: RunForm): RunParams {
 	const process = form.mode !== 'step2';
-	const settings = setValues(
-		form.settings,
-		process ? THERMAL_FIELDS : [...THERMAL_FIELDS, ...CONTROL_FIELDS]
-	);
-	const limits = setValues(
-		form.limits,
-		process ? [...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS] : SLAG_LIMIT_FIELDS
-	);
+	const settings = setValues(form.settings, [...THERMAL_FIELDS, ...CONTROL_FIELDS]);
+	const limits = setValues(form.limits, [...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS]);
 	const params: RunParams = {
 		mode: form.mode,
 		omega_mode: form.omega_mode,
@@ -385,7 +398,8 @@ export function runParams(form: RunForm): RunParams {
 		risk_k: form.omega_mode === 'strata' ? form.risk_k : 0,
 		auto: false,
 		calibration: form.calibration,
-		yard: form.yard
+		yard: form.yard,
+		controls: 'held' // recent controls held in every mode (user decision 1 Dec 2026)
 	};
 	if (!process && isNumber(form.production_t_d)) params.production_t_d = form.production_t_d;
 	if (Object.keys(settings).length) params.settings = settings;
@@ -436,6 +450,182 @@ export function caseValue(c: RunCase | null | undefined, key: string): number | 
 		(c.settings as Record<string, number | null | undefined>)[key] ??
 		(c.limits as Record<string, unknown>)[key];
 	return isNumber(v) ? v : null;
+}
+
+// ------------------------------------------------------------------------------------- recent controls
+
+/** Decimals of each control in the form hints and the result's *Controls used* table. */
+export const CONTROL_DIGITS: Record<string, number> = {
+	hbt_c: 0,
+	o2_per_air: 4,
+	top_pressure_bar_g: 2,
+	pci_kg_thm: 0,
+	steam_t_h: 2,
+	hot_blast_pressure_bar_g: 2,
+	hot_blast_nm3h: 0,
+	o2_nm3h: 0,
+	raft_c: 0
+};
+
+function sentence(text: string): string {
+	return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
+/** The span a value came from: `last 1 h, 20:10–21:10 IST`, or the level alone (14-day median, set for this run). */
+export function spanText(
+	source: string,
+	start: string | null | undefined,
+	end: string | null | undefined
+): string {
+	if (!start || !end) return source;
+	return `${source}, ${istTime(new Date(Date.parse(start)))}–${istTime(new Date(Date.parse(end)))} IST`;
+}
+
+/** The recent value of a control (the cascade a run started now would use), or null. */
+export function recentControl(
+	recent: RecentControlsNow | null | undefined,
+	key: string
+): Schemas['RecentControl'] | null {
+	const c = recent?.controls?.[key];
+	return c && isNumber(c.value) ? c : null;
+}
+
+/** Hint under a held control: its recent value with the span (what an empty field holds), then the shown run's. */
+export function controlHint(
+	spec: FieldSpec,
+	recent: RecentControlsNow | null | undefined,
+	used: number | null | undefined,
+	set: boolean
+): string {
+	const parts: string[] = [];
+	const c = recentControl(recent, spec.key);
+	if (c)
+		parts.push(
+			`Now ${quantity(c.value, spec.digits, spec.unit)} (${spanText(c.source, c.window_start, c.window_end)})`
+		);
+	if (isNumber(used))
+		parts.push(`${set ? 'set' : 'held'} in the shown run ${quantity(used, spec.digits, spec.unit)}`);
+	return parts.length ? parts.join('; ') : (spec.emptyHint ?? 'Empty: the recent value at run time');
+}
+
+/** Why the spans before the one used were not used, spans with the same reason together:
+ * `last 1 h, last 3 h: not steady (PCI range 41 > 30 kg/tHM)`. Empty for a value set for the run. */
+export function cascadeText(
+	spans: readonly { level: string; reason?: string | null }[] | null | undefined,
+	used: string
+): string {
+	if (used === 'set for this run') return '';
+	const before: { level: string; reason?: string | null }[] = [];
+	for (const s of spans ?? []) {
+		if (s.level === used) break;
+		before.push(s);
+	}
+	const groups: { reason: string; levels: string[] }[] = [];
+	for (const s of before) {
+		if (!s.reason) continue;
+		const g = groups.find((x) => x.reason === s.reason);
+		if (g) g.levels.push(s.level);
+		else groups.push({ reason: s.reason, levels: [s.level] });
+	}
+	return groups.map((g) => `${g.levels.join(', ')}: ${g.reason}`).join('; ');
+}
+
+/** Spans of the cascade that were not used and why, for the hint's title. */
+export function cascadeNote(c: Schemas['RecentControl'] | null): string {
+	return c ? cascadeText(c.levels, c.source) : '';
+}
+
+export interface ControlRow {
+	key: string;
+	label: string;
+	kind: 'held' | 'computed';
+	/** The value the plan holds or needs, with the max pushable value or the limit in parentheses. */
+	used: string;
+	/** The limit that sets the max pushable value, or the limit's name. */
+	by: string;
+	/** Where a held value came from; for a computed value, the furnace's recent value with its span. */
+	source: string;
+	/** Room to the max pushable value or the limit, in the control's unit (null: none given; negative: above). */
+	room: number | null;
+	/** ok, at its limit (within 0.2 %), or beyond it (a run on the case report's controls without blast rows). */
+	state: 'ok' | 'at' | 'over';
+	/** Why spans of the cascade were not used. */
+	cascade: string;
+	note: string | null;
+}
+
+/** Relative room below which a control is at its limit. */
+const AT_LIMIT = 0.002;
+
+/** The *Controls used* table (user decision 1 Dec 2026: the values a run holds, each with its max pushable value). */
+export function controlRows(controls: readonly ControlUsed[] | null | undefined): ControlRow[] {
+	return (controls ?? []).map((c) => {
+		const d = CONTROL_DIGITS[c.key] ?? 2;
+		const q = (v: number | null | undefined) => quantity(v, d, c.unit);
+		const room = isNumber(c.value) && isNumber(c.max_value) ? c.max_value - c.value : null;
+		const lowRoom =
+			isNumber(c.value) && isNumber(c.min_value) && c.kind === 'computed' ? c.value - c.min_value : null;
+		const rel = (r: number | null, ref: number | null | undefined) =>
+			r === null ? null : r / Math.max(Math.abs(ref ?? 0), 1e-9);
+		const rooms = [rel(room, c.max_value), rel(lowRoom, c.min_value)].filter((x): x is number => x !== null);
+		const state: ControlRow['state'] = rooms.some((x) => x < -AT_LIMIT)
+			? 'over'
+			: rooms.some((x) => x < AT_LIMIT)
+				? 'at'
+				: 'ok';
+		let bracket = '';
+		if (c.kind === 'held' && isNumber(c.max_value)) bracket = ` (max ${q(c.max_value)})`;
+		else if (c.kind === 'computed' && isNumber(c.min_value) && isNumber(c.max_value))
+			bracket = ` (band ${formatRange(c.min_value, c.max_value, d)}${c.unit ? `\u00a0${c.unit}` : ''})`;
+		else if (c.kind === 'computed' && isNumber(c.max_value)) bracket = ` (limit ${q(c.max_value)})`;
+		const source =
+			c.kind === 'held'
+				? spanText(c.source, c.window_start, c.window_end)
+				: isNumber(c.today)
+					? `furnace ${q(c.today)} (${c.today_source ?? 'recent'})`
+					: 'computed by the plan';
+		return {
+			key: c.key,
+			label: c.label,
+			kind: c.kind,
+			used: `${q(c.value)}${bracket}`,
+			by: c.max_by ? sentence(c.max_by) : '—',
+			source,
+			room,
+			state,
+			cascade: c.kind === 'held' ? cascadeText(c.spans, c.source) : '',
+			note: c.note ?? null
+		};
+	});
+}
+
+/** The notice of a fixed production the blast limits do not allow, with the production they allow at the same
+ * controls; null when the run has none. */
+export function attainableText(result: OptimiserResult): { title: string; lines: string[] } | null {
+	const a = result.attainable;
+	if (!a) return null;
+	const target = result.production_target_t_d;
+	const breaks = a.breaks?.length ? a.breaks.join(', ').toLowerCase() : 'a blast limit';
+	const title = `${isNumber(target) ? formatQuantity(target, 0, 't/d') : 'The target'} breaks the ${breaks} limit${(a.breaks?.length ?? 0) > 1 ? 's' : ''}`;
+	const lines: string[] = [];
+	if (isNumber(a.production_t_d)) {
+		lines.push(
+			`With the same controls the limits allow ${formatQuantity(a.production_t_d, 0, 't/d')}` +
+				(a.limited_by?.length ? `, limited by ${a.limited_by.join(', ')}.` : '.')
+		);
+		const there = [
+			isNumber(a.cost_rs_thm) ? `cost ${formatQuantity(a.cost_rs_thm, 0, 'Rs/tHM')}` : null,
+			isNumber(a.coke_dry_kg_thm) ? `coke ${formatQuantity(a.coke_dry_kg_thm, 1, 'kg/tHM')} dry` : null,
+			isNumber(a.blast_nm3h) ? `hot blast ${formatQuantity(a.blast_nm3h, 0, 'Nm³/h')}` : null,
+			isNumber(a.hot_blast_pressure_needed_bar_g)
+				? `hot-blast pressure ${formatQuantity(a.hot_blast_pressure_needed_bar_g, 2, 'bar g')}`
+				: null
+		].filter(Boolean);
+		if (there.length) lines.push(`There: ${there.join(', ')}.`);
+	} else {
+		lines.push('No production is feasible with the same controls; relax a blast limit or change a control.');
+	}
+	return { title, lines };
 }
 
 // ------------------------------------------------------------------------------------------------ results

@@ -95,7 +95,18 @@ charging), binding limits with their shadow prices, value in use per tonne of Fe
   as the Coke Energy page — shaft efficiency, lower / upper-zone losses (GJ/h), r_H, fuel and hot-metal analyses,
   dust, packed-bed anchor. Fewer than 10 stable shifts → the shipped Jul–Oct 2026 calibration, and the page says so.
 * **Operating regime**: 14-day medians of HBT, blast, O₂, pressures, ΔP, HMT, Si, production, ηCO, top gas.
-  These pre-fill the controls (Step 2) and appear as "today" next to each limit.
+  They appear as "today" next to each limit and are the last level of the recent controls.
+* **Recent controls held (user decision 1 Dec 2026; SPA, API and worker).** Hot-blast temperature, O₂ per air, top
+  pressure, PCI and steam are held in every mode at the median of the 10-min means of the last 1 h when the furnace
+  ran (hot blast ≥ 60,000 Nm³/h) in every bin, every value lies in its band and the span is steady; else the last 3 h
+  on the same test; else the running in-band bins of the last 8 h; else the 14-day median
+  (`services/recent_controls.py`, `burden_optimiser.yml → recent_controls`). A value set in the run form replaces the
+  held one. Step 1 and maximum production evaluate the frontier and the ceiling at these controls (no push to HBT max,
+  no oxygen search); a fixed production is held to the blast limits (blast pressure ≤ min(hot-blast pressure max, top
+  pressure + pressure-drop max), hot blast, oxygen flow) and an infeasible target reports the production the limits
+  allow at the same controls. The result lists every held control with its source and the highest value it could be
+  pushed to, with every other input as planned, and the limit that sets it (`Engine.pushable`). Steam enters the
+  balance and RAFT as blast moisture. `controls: "limits"` reproduces the case report's search.
 * **Fact register** (`src/config/facts_register.json`, v1.10, every fact on the dry fuel basis): every coefficient outside the balance, the plausibility
   bands and the default limits. Retired facts (COKE-17 webapp hand coefficients, DATA-10 regressed RAFT) are
   refused in code.

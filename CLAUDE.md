@@ -841,8 +841,9 @@ format: ResponseFormat          # json (default) or csv
 Optimises the ferrous blend and flux for **ore + flux + fuel** cost per tHM and the **production level** under the
 day's limits. Coke for every candidate blend comes from the two-zone (Rist) balance in `utils/coke_energy`
 (page 10's model, unchanged), calibrated on the last 14 days of stable shifts. PCI and nut coke are fixed inputs per
-run; page defaults (`scenarios.fuel_defaults`, user decision 7 Nov 2026): PCI the live tag's 1-h mean
-(`services.optimiser.live_pci_kg_thm`, `BF_LIVE_PCI=0` in tests; else the regime median, then the calibration), nut coke
+run; page defaults (`scenarios.fuel_defaults`, user decision 7 Nov 2026): PCI the recent coal rate (API / worker / SPA:
+the recent-controls cascade below, 1 Dec 2026; page 11: the live tag's 1-h mean, `services.optimiser.live_pci_kg_thm`,
+`BF_LIVE_PCI=0` in tests; else the regime median, then the calibration), nut coke
 70 kg/tHM **dry, the plant's nut-coke rate** (26 Nov 2026: every boundary input — the config, the API's
 `nut_coke_kg_thm`, page 11's field — is the dry rate and `scenarios.nut_as_charged` converts it once to the engine's
 `Settings.nut_plant`, as charged, with the calibration case's nut-coke moisture; an explicit `nut_plant=` stays as
@@ -850,6 +851,27 @@ charged); page 11 has an *Override PCI* toggle, the SPA field overrides when fil
 
 - **Modes:** Step 1 cheapest production level (`Engine.min_total_cost` + frontier), Step 2 fixed production
   (`min_cost(fuel=True)` next to `fuel=False`, the page-9 objective), maximum production (`max_production`).
+- **Controls held (user decision 1 Dec 2026; API, worker and SPA, `OptimiserRunParams.controls` "held", the
+  default):** every mode holds hot-blast temperature, O₂ per air, top pressure, PCI and steam at the recent values,
+  `services/recent_controls.py`: the median of the 10-min means of `process_params` over the last 1 h when every bin
+  ran (hot blast ≥ 60,000 Nm³/h), lies in its band and the span is steady (max − min within the tag's `steady`), else
+  the last 3 h on the same test, else the running in-band bins of the last 8 h (≥ 50 % of them), else the 14-day
+  median of the calibration's regime, else a default (steam 0); a newest bin older than 30 min skips the InfluxDB
+  levels; settings `burden_optimiser.yml → recent_controls` (tag, band, steady, scale: the steam tag is kg/h, held in
+  t/h); a plan of another day or on the reference yard takes the 14-day median; `BF_RECENT_CONTROLS=0` (tests) skips
+  the read; `GET /api/optimiser/recent-controls` gives what a run started now would hold (the run form's hints). A
+  request's setting replaces a held value. Step 1 and maximum production do not push the controls to their limits or
+  search oxygen (`Limits.hold_controls`, `Engine.held_settings`); a fixed production is held to the blast limits
+  (`Limits.blast_limits`: blast pressure ≤ min(hot-blast pressure max, top pressure + pressure-drop max), hot blast,
+  oxygen flow, as hard rows); a target the blast limits refuse is infeasible and the result carries `attainable`
+  (`scenarios.attainable_production`: maximum production with the same controls, the limits broken and binding).
+  Steam (`Settings.steam_g_nm3`, API `steam_t_h` converted at the recent hot blast) adds to the blast moisture of the
+  balance and RAFT. Every result carries `controls` (`optimiser_results.ControlUsed`: each held control with its value,
+  source and span, and the max pushable value with every other input as planned, `Engine.pushable`, and the limit
+  that sets it; then hot-blast pressure needed, hot blast, oxygen flow and RAFT against their limits with the
+  furnace's recent value), shown by the SPA's *Controls used* panel as "value (max …)". `controls` "limits" keeps the
+  case report's search (Step 1 and maximum production at HBT max with oxygen searched, Step 2 without blast rows):
+  the case-report tests, page 11 and the chart fixture run it.
 - **Model check** (top of the page): latest shift's burnt coke next to the energy- and oxygen-balance predictions at
   its HMT / Si, the window record and a trend (`utils/burden_engine/model_check.py`, from the Coke Energy pipeline's
   `shifts` table; thresholds in `burden_optimiser.yml → model_check`). Step 2 also prices today's charged blend
@@ -1146,6 +1168,16 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   waits for the shift window to HH:30, then freezes what there is; idempotent per shift, backfills 3 shifts without a
   record. `GET /api/shift-records`, `/{shift_key}` (user, read-only: 405 on writes, trigger on the table); a report's
   `record` links it, the /reports page shows it (`#handover-record`, not printed).
+- Charge balance (user decision 1 Dec 2026, Furnace Status page, `lib/status/ChargeBalancePanel.svelte`):
+  `services/charge_balance.py`, `GET /api/status/charge-balance?hours=` (user). Each hour of the hourly dataset (the
+  charge record's tonnes, the latest analyses, the laboratory's coke total moisture as the twin's frame) through page
+  9's ledger `calculate_full_slag_balance` with page 9's held C / Si / S and dust rows (operator inputs laid over
+  `setting_bmo.yml`; no DPR): burden Fe (dry), Fe charged, model hot metal (Fe less the dust's, closed on the held
+  chemistry) and slag per hour and per charge, slag CaO/SiO₂ / Al₂O₃ / MgO beside the tap analyses, the production tag
+  and the running 3 h against it (flag ±8 %: Apr 2025 – Dec 2026 the 3-h gap is −8.5 / −0.7 / +6.1 % at p5 / p50 /
+  p95, the single hour ±14 %, as the record lumps the hour's 6-7 charges). `PELLET_PCT_FE2O3` of the dataset holds
+  the pellet's Fe(T) (about 63.7 %) and is read as Fe. Per charge = the hour's / its charges until the record is
+  written per charge.
 - Furnace status (SV-2.1): `services/status.py` gives the V-Board snapshot and trend views; limits come from the fact
   register via `limits: {fact, low, high}` in `furnace_status.yml`. `services/live_status.py`: API processes write their
   SSE client counts to `twin:live:subscribers:*` (TTL 20 s); while the total is above 0 the worker heartbeat takes one
@@ -1387,6 +1419,8 @@ Worker:     BF_REDIS_URL (API and worker), BF_WORKER_POOL, BF_WORKER_MAX_JOBS, B
             BF_WORKER_CATCH_UP (0 = no catch-up of missed slots at start; tests: 0),
             BF_WORKER_LIVE_STATUS (0 = no live furnace-status snapshots from the heartbeat; tests: 0),
             BF_STRATA_SOLVERS (network-solver processes per STRATA-ω run; default min(8, cpus); 0 or 1 = serial; tests: 0)
+Optimiser:  BF_RECENT_CONTROLS (0 = no InfluxDB read of the recent controls, the 14-day median; tests: 0),
+            BF_LIVE_PCI (0 = no live PCI default on page 11; tests: 0)
 Twin store: BF_TWIN_DB_URL (default DATABASE_URL; `off` disables), BF_TEST_DATABASE_URL (tests; else a local cluster)
 Plant admin: BF_PLANT_DB_URL (admin users / hoppers / burden; default DATABASE_URL; `twin` = the twin store's database;
             tests: twin, since data.db loads .env)

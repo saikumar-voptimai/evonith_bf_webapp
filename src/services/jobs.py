@@ -49,9 +49,9 @@ class SelfTestParams(BaseModel):
 
 
 class OptimiserSettings(BaseModel):
-    """Furnace controls and thermal targets of a run that replace page 11's defaults (the regime's medians, the page
-    config's targets, the regime's PCI, the configured nut-coke rate, today's Open-Meteo blast moisture). Unset fields
-    keep the default."""
+    """Furnace controls and thermal targets of a run that replace the defaults (the recent controls of
+    ``services.recent_controls``: last 1 h, else 3 h, else 8 h, else the 14-day median; the page config's targets, the
+    configured nut-coke rate, today's Open-Meteo blast moisture). Unset fields keep the default."""
 
     model_config = {"extra": "forbid"}
 
@@ -76,8 +76,21 @@ class OptimiserSettings(BaseModel):
     o2_per_air: float | None = Field(
         None, ge=0, le=0.12, description="Oxygen enrichment on the model basis, Nm³ O₂ per Nm³ air"
     )
-    hot_blast_pressure_bar_g: float | None = Field(None, ge=1, le=4, description="Hot-blast pressure, bar g")
+    hot_blast_pressure_bar_g: float | None = Field(
+        None,
+        ge=1,
+        le=4,
+        description="Hot-blast pressure ceiling of a run with controls 'limits' (with held controls the plan computes "
+        "the pressure its blast needs within hot_blast_pressure_max_bar_g and top pressure + dp_max_bar), bar g",
+    )
     top_pressure_bar_g: float | None = Field(None, ge=0.5, le=2.5, description="Top pressure, bar g")
+    steam_t_h: float | None = Field(
+        None,
+        ge=0,
+        le=20,
+        description="Steam injected into the cold blast (held in the plan as g per Nm³ of hot blast at the recent "
+        "hot blast; enters the balance and RAFT as blast moisture), t/h",
+    )
 
 
 class OptimiserLimits(BaseModel):
@@ -161,6 +174,13 @@ class OptimiserRunParams(BaseModel):
         0.0, ge=0, le=3, description="STRATA-ω risk aversion: objective = cost + k × σ(cost), dimensionless"
     )
     auto: bool = Field(False, description="Also run the three decision settings of auto mode (STRATA-ω)")
+    controls: Literal["held", "limits"] = Field(
+        "held",
+        description="held (default, user decision 1 Dec 2026): every mode holds hot-blast temperature, O₂ per air, "
+        "top pressure, PCI and steam at the recent values or the request's, and a fixed production is held to the "
+        "blast limits; limits: the case report's search (Step 1 and maximum production push hot-blast temperature "
+        "and the pressures to their limits and search oxygen; Step 2 without blast rows)",
+    )
     calibration: Literal["day", "live", "reference"] = Field(
         "day",
         description=(
