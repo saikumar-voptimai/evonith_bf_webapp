@@ -10,7 +10,8 @@ is composed twice. SV-3.3 (#300) adds what the SPA's Burden & Fuel Optimiser pag
 limits and the material prices, the lead line, the case the run was solved for (settings and limits in the API's
 names, what the request set, today's operating point) and the yard it read.
 
-Units: costs Rs/tHM; burden, flux, coke and fuel kg/tHM (coke dry unless named wet); production and tonnages t/d;
+Units: costs Rs/tHM; burden, flux, coke and fuel kg/tHM (coke, nut coke and PCI dry unless named wet: the basis of the
+plant's rate tags; the fuel rate is their sum, the as-charged sum beside it); production and tonnages t/d;
 temperatures °C; pressures bar g (pressure drop bar); gas flows Nm³/h.
 """
 
@@ -162,12 +163,21 @@ class CostSplit(BaseModel):
 
 
 class FuelSplit(BaseModel):
+    """A plan's fuel on the plant's basis (coke, nut coke and PCI dry, as its rate tags), the as-charged figures
+    beside: coke dry + nut coke dry + PCI = fuel rate; coke wet + nut coke wet + PCI as injected = fuel as charged."""
+
     coke_dry_kg_thm: float = Field(..., description="Coke rate, dry, kg/tHM")
     coke_wet_kg_thm: float = Field(..., description="Coke rate as charged, kg/tHM")
     coke_sigma_kg_thm: float | None = Field(None, description="1 sigma of the dry coke rate (STRATA-ω), kg/tHM")
-    nut_coke_kg_thm: float = Field(..., description="Nut coke as charged (fixed input), kg/tHM")
-    pci_kg_thm: float = Field(..., description="PCI as injected (fixed input), kg/tHM")
-    fuel_rate_kg_thm: float = Field(..., description="Coke wet + nut coke + PCI (BAND-01 520-600), kg/tHM")
+    nut_coke_kg_thm: float = Field(..., description="Nut coke, dry (fixed input: the plant's nut-coke rate), kg/tHM")
+    nut_coke_wet_kg_thm: float = Field(..., description="Nut coke as charged, kg/tHM")
+    pci_kg_thm: float = Field(..., description="PCI, dry (fixed input: the plant's coal rate), kg/tHM")
+    pci_wet_kg_thm: float = Field(..., description="PCI as injected, kg/tHM")
+    fuel_rate_kg_thm: float = Field(
+        ...,
+        description="Coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (BAND-01 520-600), kg/tHM",
+    )
+    fuel_charged_kg_thm: float = Field(..., description="Coke + nut coke as charged + PCI as injected, kg/tHM")
 
 
 class SlagView(BaseModel):
@@ -195,8 +205,8 @@ class SlagView(BaseModel):
 
 class ChargingView(BaseModel):
     coke_t_d: float = Field(..., description="Coke as charged, t/d")
-    nut_coke_t_d: float = Field(..., description="Nut coke, t/d")
-    pci_t_d: float = Field(..., description="PCI, t/d")
+    nut_coke_t_d: float = Field(..., description="Nut coke as charged, t/d")
+    pci_t_d: float = Field(..., description="PCI as injected, t/d")
     ferrous_t_d: float = Field(..., description="Ferrous burden wet, t/d")
     flux_kg_thm: float = Field(..., description="Flux wet, kg/tHM")
     charges_per_h: float | None = Field(None, description="Charges needed, charges/h")
@@ -220,6 +230,8 @@ class ProcessView(BaseModel):
     top_pressure_bar_g: float | None = Field(None, description="Top pressure, bar g")
     dp_needed_bar: float | None = Field(None, description="Pressure drop needed, bar")
     blast_ceiling_nm3h: float | None = Field(None, description="Blast at the set hot-blast pressure, Nm³/h")
+    steam_g_nm3: float | None = Field(None, description="Steam injected, per Nm³ of hot blast, g/Nm³")
+    steam_t_h: float | None = Field(None, description="Steam injected at the plan's hot blast, t/h")
 
 
 class PlanLimits(BaseModel):
@@ -238,6 +250,15 @@ class PlanLimits(BaseModel):
     fuel_min_kg_thm: float | None = Field(None, description="Fuel rate, lower edge of BAND-01, kg/tHM")
     fuel_max_kg_thm: float | None = Field(None, description="Fuel rate, upper edge of BAND-01, kg/tHM")
     process: bool = Field(False, description="The process rows below apply (Step 1, maximum production)")
+    blast_limits: bool = Field(
+        False,
+        description="A fixed production is held to the blast limits (hot-blast pressure, pressure drop, hot blast, "
+        "oxygen)",
+    )
+    hold_controls: bool = Field(
+        False,
+        description="Hot-blast temperature, O₂ per air and top pressure held as given (not pushed to their limits)",
+    )
     hot_blast_pressure_max_bar_g: float | None = Field(None, description="Hot-blast pressure limit, bar g")
     dp_max_bar: float | None = Field(None, description="Pressure drop limit, bar")
     top_pressure_min_bar_g: float | None = Field(None, description="Top pressure, lower limit, bar g")
@@ -330,7 +351,12 @@ class FrontierPoint(BaseModel):
     fuel_rs_thm: float | None = Field(None, description="Fuel, Rs/tHM")
     coke_dry_kg_thm: float | None = Field(None, description="Coke rate, dry, kg/tHM")
     coke_wet_kg_thm: float | None = Field(None, description="Coke rate as charged, kg/tHM")
-    fuel_rate_kg_thm: float | None = Field(None, description="Fuel rate, kg/tHM")
+    fuel_rate_kg_thm: float | None = Field(
+        None, description="Fuel rate: coke dry + nut coke dry + PCI (the plant's basis), kg/tHM"
+    )
+    fuel_charged_kg_thm: float | None = Field(
+        None, description="Coke + nut coke as charged + PCI as injected (null: a run stored before the split), kg/tHM"
+    )
     slag_kg_thm: float | None = Field(None, description="Slag rate, kg/tHM")
     hbt_c: float | None = Field(None, description="Hot-blast temperature, °C")
     enrichment_tag_pct: float | None = Field(None, description="Plant enrichment tag, %")
@@ -364,13 +390,26 @@ class RunSettings(BaseModel):
 
     hmt_c: float | None = Field(None, description="Hot-metal temperature target (BAND-02), °C")
     hm_si_pct: float | None = Field(None, description="Hot-metal Si target (BAND-03), %")
-    pci_kg_thm: float | None = Field(None, description="PCI as injected (fixed input), kg/tHM")
-    nut_coke_kg_thm: float | None = Field(None, description="Nut coke as charged (fixed input), kg/tHM")
+    pci_kg_thm: float | None = Field(
+        None, description="PCI, dry (fixed input: the plant's coal rate, the request's basis), kg/tHM"
+    )
+    pci_wet_kg_thm: float | None = Field(
+        None, description="PCI as injected, at the coal moisture of the calibration, kg/tHM"
+    )
+    nut_coke_kg_thm: float | None = Field(
+        None, description="Nut coke, dry (fixed input: the plant's nut-coke rate, the request's basis), kg/tHM"
+    )
+    nut_coke_wet_kg_thm: float | None = Field(
+        None, description="Nut coke as charged, at the nut-coke moisture of the calibration, kg/tHM"
+    )
     blast_moisture_g_nm3: float | None = Field(None, description="Blast moisture (DATA-11), g/Nm³")
     hbt_c: float | None = Field(None, description="Hot-blast temperature, °C")
     o2_per_air: float | None = Field(None, description="Oxygen enrichment on the model basis, Nm³ O₂ per Nm³ air")
-    hot_blast_pressure_bar_g: float | None = Field(None, description="Hot-blast pressure, bar g")
+    hot_blast_pressure_bar_g: float | None = Field(
+        None, description="Hot-blast pressure for reference (the plan computes the pressure it needs), bar g"
+    )
     top_pressure_bar_g: float | None = Field(None, description="Top pressure, bar g")
+    steam_t_h: float | None = Field(None, description="Steam injected, at the recent hot blast, t/h")
 
 
 class TodayPoint(BaseModel):
@@ -486,6 +525,58 @@ class RunYard(BaseModel):
     dust: list[YardDust] = Field(default_factory=list, description="Top-gas dust streams of the slag basis (empty on the calibration's rule)")
 
 
+class ControlSpan(BaseModel):
+    """One span of the recent-controls cascade (last 1 h, 3 h, 8 h, 14-day median) for one control."""
+
+    level: str = Field(..., description="last 1 h, last 3 h, last 8 h or 14-day median")
+    value: float | None = Field(None, description="Median of the span, in the control's unit")
+    reason: str | None = Field(None, description="Why the span was not used (null: usable)")
+
+
+class ControlUsed(BaseModel):
+    """A control of the plan: held (hot-blast temperature, O₂ per air, top pressure, PCI, steam) with the value, where
+    it came from and the highest value it could be pushed to with every other input as planned; or computed by the
+    plan (hot-blast pressure, hot blast, oxygen flow, RAFT) with its limit and today's value."""
+
+    key: str = Field(..., description="API name")
+    label: str
+    unit: str
+    kind: Literal["held", "computed"]
+    value: float | None = Field(None, description="Value of the plan, in the control's unit")
+    source: str = Field(
+        "",
+        description="Held: last 1 h, last 3 h, last 8 h, 14-day median, set for this run, calibration point; "
+        "computed: plan",
+    )
+    window_start: datetime | None = Field(None, description="Start of the span the value came from, UTC")
+    window_end: datetime | None = Field(None, description="End of the span the value came from, UTC")
+    today: float | None = Field(
+        None, description="Computed controls: the furnace's recent value, in the control's unit"
+    )
+    today_source: str | None = Field(None, description="Span of ``today``")
+    min_value: float | None = Field(None, description="Lower limit, in the control's unit")
+    max_value: float | None = Field(
+        None, description="Highest value it can be pushed to (held) or its limit (computed), in the control's unit"
+    )
+    max_by: str | None = Field(None, description="The limit that sets ``max_value``")
+    spans: list[ControlSpan] = Field(default_factory=list, description="The cascade, with why each span was not used")
+    note: str | None = None
+
+
+class Attainable(BaseModel):
+    """A fixed production that breaks a blast limit: the highest production the limits allow with the same controls."""
+
+    production_t_d: float | None = Field(None, description="Highest feasible production (null: none is feasible), t/d")
+    breaks: list[str] = Field(default_factory=list, description="Blast limits the target breaks (operator names)")
+    limited_by: list[str] = Field(
+        default_factory=list, description="Limits that bind at that production (operator names)"
+    )
+    cost_rs_thm: float | None = Field(None, description="Ore + flux + fuel − slag credit there, Rs/tHM")
+    coke_dry_kg_thm: float | None = Field(None, description="Coke rate there, dry, kg/tHM")
+    blast_nm3h: float | None = Field(None, description="Hot blast there, Nm³/h")
+    hot_blast_pressure_needed_bar_g: float | None = Field(None, description="Hot-blast pressure needed there, bar g")
+
+
 class OptimiserResult(BaseModel):
     run_id: str = Field(..., description="Run id (UUID)")
     mode: Literal["step1", "step2", "max_production"]
@@ -515,6 +606,17 @@ class OptimiserResult(BaseModel):
     lead: PlanLead | None = Field(None, description="Page 11's line over the plan (Step 2, maximum production)")
     case: RunCase | None = Field(None, description="The case the run was solved for")
     yard: RunYard | None = Field(None, description="The yard the run read")
+    controls_mode: Literal["held", "limits"] | None = Field(
+        None,
+        description="held: the controls held at the recent values (user decision 1 Dec 2026); limits: pushed to "
+        "their limits",
+    )
+    controls: list[ControlUsed] = Field(
+        default_factory=list, description="The plan's controls with their source and max pushable value"
+    )
+    attainable: Attainable | None = Field(
+        None, description="Step 2 that breaks a blast limit: the attainable production"
+    )
 
 
 # ------------------------------------------------------------------------------------------------------- helpers
@@ -552,6 +654,8 @@ def limits_view(limits: Mapping[str, Any] | None) -> PlanLimits | None:
         fuel_min_kg_thm=_num(limits.get("fuel_min")),
         fuel_max_kg_thm=_num(limits.get("fuel_max")),
         process=bool(limits.get("process", False)),
+        blast_limits=bool(limits.get("blast_limits", False)),
+        hold_controls=bool(limits.get("hold_controls", False)),
     )
 
 
@@ -579,8 +683,21 @@ def _today(regime: Any) -> TodayPoint | None:
     )
 
 
-def case_view(inputs: Mapping[str, Any]) -> RunCase | None:
-    """The stored case (``optimiser_run.inputs``) under the API's names; None for a run stored without one."""
+def _dry_rate(inputs: Mapping[str, Any], settings: Mapping[str, Any], plan: Mapping[str, Any] | None,
+              setting: str, moisture: str, out_key: str) -> float | None:  # fmt: skip
+    """A fixed fuel of the case as the plant's rate (dry): the engine's as-charged / as-injected ``setting`` less
+    its ``moisture`` of the calibration; a run stored without that moisture takes its plan's dry rate."""
+    wet = _num(settings.get(setting))
+    moist = _num(dict(inputs.get("calibration") or {}).get(moisture))
+    if wet is not None and moist is not None:
+        return wet * (1 - moist / 100.0)
+    return _num(dict((plan or {}).get("out") or {}).get(out_key))
+
+
+def case_view(inputs: Mapping[str, Any], plan: Mapping[str, Any] | None = None) -> RunCase | None:
+    """The stored case (``optimiser_run.inputs``) under the API's names; None for a run stored without one. PCI and
+    nut coke are shown on the request's basis (dry), the engine's as-injected / as-charged values beside them
+    (``plan``: the run's plan, for a run stored without the calibration's moistures)."""
     from services.optimiser import SETTINGS_FIELDS
 
     settings, limits = inputs.get("settings"), inputs.get("limits")
@@ -588,8 +705,19 @@ def case_view(inputs: Mapping[str, Any]) -> RunCase | None:
         return None
     over = dict(inputs.get("overrides") or {})
     blend = settings.get("omega_mode") == "blend"
+    shown = _api_names(SETTINGS_FIELDS, settings) | dict(
+        pci_kg_thm=_dry_rate(inputs, settings, plan, "pci_plant", "pci_moisture_pct", "pci_dry"),
+        pci_wet_kg_thm=_num(settings.get("pci_plant")),
+        nut_coke_kg_thm=_dry_rate(inputs, settings, plan, "nut_plant", "nut_coke_moisture_pct", "nut_dry"),
+        nut_coke_wet_kg_thm=_num(settings.get("nut_plant")),
+        steam_t_h=_num(
+            dict(dict(dict(inputs.get("controls") or {}).get("controls") or {}).get("steam_t_h") or {}).get("value")
+        )
+        if inputs.get("controls")
+        else (0.0 if not settings.get("steam_g_nm3") else None),
+    )
     return RunCase(
-        settings=RunSettings(**_api_names(SETTINGS_FIELDS, settings)),
+        settings=RunSettings(**shown),
         limits=limits_view(limits) or PlanLimits(),
         settings_set=sorted(dict(over.get("settings") or {})),
         limits_set=sorted(dict(over.get("limits") or {})),
@@ -855,8 +983,11 @@ def plan_view(
             coke_wet_kg_thm=f["coke_wet"],
             coke_sigma_kg_thm=_num(om.get("sigma_K")) if blend_mode else None,
             nut_coke_kg_thm=f["nut"],
+            nut_coke_wet_kg_thm=f["nut_wet"],
             pci_kg_thm=f["pci"],
+            pci_wet_kg_thm=f["pci_wet"],
             fuel_rate_kg_thm=f["total"],
+            fuel_charged_kg_thm=f["total_charged"],
         ),
         slag=SlagView(
             rate_kg_thm=s["rate"],
@@ -895,6 +1026,8 @@ def plan_view(
             top_pressure_bar_g=_num(st.get("Pt")),
             dp_needed_bar=_num(r.get("dP_needed")),
             blast_ceiling_nm3h=_num(r.get("V_ceiling")),
+            steam_g_nm3=_num(st.get("steam_g_nm3")) or 0.0,
+            steam_t_h=(_num(st.get("steam_g_nm3")) or 0.0) * (_num(r.get("blast_nm3h")) or 0.0) / 1e6,
         ),
         shaft_efficiency=ShaftEfficiency(
             mode="blend" if blend_mode else "fixed",
@@ -944,6 +1077,7 @@ def _frontier(rows: Sequence[Mapping[str, Any]] | None) -> list[FrontierPoint]:
             coke_dry_kg_thm=_num(x.get("coke_dry")),
             coke_wet_kg_thm=_num(x.get("coke_wet")),
             fuel_rate_kg_thm=_num(x.get("fuel_rate")),
+            fuel_charged_kg_thm=_num(x.get("fuel_charged")),
             slag_kg_thm=_num(x.get("slag")),
             hbt_c=_num(x.get("HBT")),
             enrichment_tag_pct=_num(x.get("enrich_tag")),
@@ -978,6 +1112,119 @@ def _critical(rows: Any) -> tuple[list[CriticalAssumption], str | None]:
             )
         )
     return out, None
+
+
+HELD_CONTROLS = (  # API key, pushable key
+    ("hbt_c", "hbt"),
+    ("o2_per_air", "o2_per_air"),
+    ("top_pressure_bar_g", "top_pressure"),
+    ("pci_kg_thm", "pci"),
+    ("steam_t_h", "steam"),
+)
+
+
+def _spans(c: Mapping[str, Any]) -> list[ControlSpan]:
+    return [
+        ControlSpan(level=str(x.get("level")), value=_num(x.get("value")), reason=x.get("reason"))
+        for x in c.get("levels") or []
+        if isinstance(x, Mapping)
+    ]
+
+
+def controls_view(
+    ctl: Mapping[str, Any], plan: Mapping[str, Any] | None, push: Mapping[str, Any]
+) -> list[ControlUsed]:
+    """The plan's controls: the held ones (value as planned, its source from the recent-controls cascade or the
+    request, the max pushable value of ``Engine.pushable``) and the computed blast quantities against their limits
+    with today's value (``services.recent_controls``)."""
+    rows: list[ControlUsed] = []
+    recent = dict(ctl.get("controls") or {})
+    if not recent and plan is None:
+        return rows
+    st = dict((plan or {}).get("settings") or {})
+    for key, pkey in HELD_CONTROLS:
+        c = dict(recent.get(key) or {})
+        pu = dict(push.get(pkey) or {})
+        value = _num(c.get("value"))
+        if pkey == "steam" and pu:
+            value = _num(pu.get("t_h"))
+        elif pkey == "hbt" and st:
+            value = _num(st.get("HBT"))
+        elif pkey == "o2_per_air" and st:
+            value = _num(st.get("O2_per_air"))
+        elif pkey == "top_pressure" and st:
+            value = _num(st.get("Pt"))
+        mx = _num(pu.get("t_h_max")) if pkey == "steam" else _num(pu.get("max"))
+        note = None
+        if pkey == "o2_per_air" and pu:
+            note = (
+                f"enrichment tag {pu['enrich_tag']:.2f} % (max {pu['enrich_tag_max']:.2f} %), "
+                f"oxygen {pu['o2_nm3h']:,.0f} Nm³/h (max {pu['o2_nm3h_max']:,.0f} Nm³/h)"
+            )
+        elif pkey == "steam" and pu:
+            note = f"{pu['value']:.1f} g/Nm³ of hot blast (max {pu['max']:.1f} g/Nm³)"
+        rows.append(
+            ControlUsed(
+                key=key,
+                label=str(c.get("label") or key),
+                unit=str(c.get("unit") or ""),
+                kind="held",
+                value=value,
+                source=str(c.get("source") or ""),
+                window_start=c.get("window_start"),
+                window_end=c.get("window_end"),
+                min_value=_num(pu.get("min")),
+                max_value=mx,
+                max_by=pu.get("by"),
+                spans=_spans(c),
+                note=note,
+            )
+        )
+    if plan is not None:
+        lim = dict(plan.get("limits") or {})
+        pb = dict(push.get("hot_blast_pressure") or {})
+        bv = dict(push.get("blast_volume") or {})
+        of = dict(push.get("oxygen_flow") or {})
+        rf = dict(push.get("raft") or {})
+
+        def today(key: str) -> tuple[float | None, str | None]:
+            c = dict(recent.get(key) or {})
+            return _num(c.get("value")), c.get("source")
+
+        for key, label, unit, value, mx, by, tkey, mn in (
+            ("hot_blast_pressure_bar_g", "Hot-blast pressure needed", "bar g", plan.get("Pb_needed"), pb.get("max"),
+             pb.get("by"), "hot_blast_pressure_bar_g", None),
+            ("hot_blast_nm3h", "Hot blast", "Nm³/h", plan.get("blast_nm3h"), bv.get("max", lim.get("V_max")),
+             bv.get("by"), "hot_blast_nm3h", None),
+            ("o2_nm3h", "Oxygen flow", "Nm³/h", plan.get("O2_nm3h"), of.get("max", lim.get("O2_flow_max")),
+             of.get("by"), "o2_nm3h", None),
+            ("raft_c", "RAFT", "°C", plan.get("raft"), rf.get("max", lim.get("RAFT_max")), "RAFT band", None,
+             rf.get("min", lim.get("RAFT_min"))),
+        ):  # fmt: skip
+            t, ts = today(tkey) if tkey else (None, None)
+            rows.append(
+                ControlUsed(
+                    key=key, label=label, unit=unit, kind="computed", value=_num(value), source="plan", today=t,
+                    today_source=ts, min_value=_num(mn), max_value=_num(mx), max_by=by,
+                    spans=_spans(dict(recent.get(tkey) or {})) if tkey else [],
+                )  # fmt: skip
+            )
+    return rows
+
+
+BLAST_LABELS = {"blast pressure": "Hot-blast pressure", "blast volume": "Hot blast", "oxygen flow": "Oxygen flow"}
+
+
+def attainable_view(a: Mapping[str, Any], names: Mapping[str, str]) -> Attainable:
+    return Attainable(
+        production_t_d=_num(a.get("P_tday")),
+        breaks=[BLAST_LABELS.get(b, b) for b in a.get("breaks") or []],
+        limited_by=[x for x in _labels(", ".join(a.get("binding") or []), names).split(", ") if x],
+        cost_rs_thm=_num(a.get("cost_total")),
+        coke_dry_kg_thm=_num(a.get("coke_kg_thm")),
+        blast_nm3h=_num(a.get("blast_nm3h")),
+        hot_blast_pressure_needed_bar_g=_num(a.get("Pb_needed")),
+    )
 
 
 def result_view(row: Any) -> OptimiserResult:
@@ -1052,8 +1299,13 @@ def result_view(row: Any) -> OptimiserResult:
         view["saving_lakh_rs_d"] = view["saving_rs_thm"] * view["plan"].production_t_d / 1e5
     view["critical_assumptions"], view["critical_assumptions_error"] = _critical(res.get("critical_assumptions"))
     view["lead"] = lead_view(engine_mode, plan, res.get("today") if engine_mode == "fixed" else None, names)
-    view["case"] = case_view(inputs)
+    view["case"] = case_view(inputs, plan)
     view["yard"] = yard_view(yard)
+    ctl = dict(inputs.get("controls") or {})
+    view["controls_mode"] = ctl.get("mode") if ctl.get("mode") in ("held", "limits") else None
+    view["controls"] = controls_view(ctl, plan, dict(res.get("pushable") or {}))
+    if engine_mode == "fixed" and isinstance(res.get("attainable"), Mapping):
+        view["attainable"] = attainable_view(res["attainable"], names)
     if view.get("plan") is not None:
         view["solves"] = view["plan"].shaft_efficiency.network
     return OptimiserResult(**view)

@@ -21,13 +21,18 @@ the last tap held; 20 Oct-12 Nov 2026: 11.9 against 18.1; +-1 sigma held 74-80 %
 The earlier forecast of SV-1.4 (``hmt_forecast``) divides a coke surplus by the balance's coke-temperature slope
 (0.09 kg/tHM per degC): 1 kg/tHM of noise in the surplus is 11 degC, hence its swings of +-100 degC from hour to hour.
 
+Input (user decision 30 Nov 2026): a tap reads L + d + x + v, where ``x`` is a known effect in the tap's unit, the
+fuel delivered by the charges 4-8 h before the tap times its gain (``fuel_input``). The filter runs on the taps less
+their effects and a forecast adds the effect expected at its target. The same filter serves the hot-metal Si with its
+own parameters (``live_model``); "degC" in the names below stands for the tap's unit.
+
 Pure numerics: no I/O. Times enter as hours (floats) or as a tap series indexed by tap time.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -46,8 +51,8 @@ class Params:
     min_taps: int = 8  # taps needed before an estimate is given
 
     @classmethod
-    def from_config(cls, cfg: Mapping[str, Any] | None) -> Params:
-        c, d = dict(cfg or {}), cls()
+    def from_config(cls, cfg: Mapping[str, Any] | None, **defaults: Any) -> Params:
+        c, d = dict(cfg or {}), cls(**defaults)
         return cls(
             tau_h=float(c.get("tau_h", d.tau_h)),
             s_d_c=float(c.get("s_d_c", d.s_d_c)),
@@ -89,12 +94,15 @@ class Estimate(NamedTuple):
     sd_tap: float  # SD of a tap read at that instant (adds the scatter of a single tap)
 
 
-def run(t_h: Sequence[float], y: Sequence[float], p: Params) -> list[Step]:
-    """The filter over taps in time order (``t_h`` increasing, hours). One ``Step`` per tap."""
+def run(t_h: Sequence[float], y: Sequence[float], p: Params, effect: Sequence[float] | None = None) -> list[Step]:
+    """The filter over taps in time order (``t_h`` increasing, hours). One ``Step`` per tap. ``effect``: the known
+    effect on each tap (tap's unit); the state is that of the taps less their effects."""
     n = len(t_h)
     if n == 0:
         return []
-    level = float(np.mean(np.asarray(y[: max(1, p.level_taps)], dtype=float)))
+    x = np.zeros(n) if effect is None else np.asarray(effect, dtype=float)
+    first = np.asarray(y[: max(1, p.level_taps)], dtype=float) - x[: max(1, p.level_taps)]
+    level = float(np.mean(first))
     dev, p_ll, p_ld, p_dd = 0.0, p.level_var0_c2, 0.0, p.s_d_c**2
     var_d, var_r = p.s_d_c**2, p.r_c**2
     out: list[Step] = []
@@ -108,7 +116,7 @@ def run(t_h: Sequence[float], y: Sequence[float], p: Params) -> list[Step]:
         p_ld *= a
         p_dd = a * a * p_dd + var_d * (1.0 - a * a)
         s = p_ll + 2.0 * p_ld + p_dd + var_r
-        expected = level + dev
+        expected = level + dev + float(x[i])
         e = obs - expected
         k_l, k_d = (p_ll + p_ld) / s, (p_ld + p_dd) / s
         level += k_l * e
@@ -119,13 +127,14 @@ def run(t_h: Sequence[float], y: Sequence[float], p: Params) -> list[Step]:
     return out
 
 
-def predict(state: State, t_h: float, p: Params) -> Estimate:
-    """Mean and SDs at ``t_h`` (at or after the state's tap) from ``state``."""
+def predict(state: State, t_h: float, p: Params, effect: float = 0.0) -> Estimate:
+    """Mean and SDs at ``t_h`` (at or after the state's tap) from ``state``; ``effect``: the known effect expected at
+    ``t_h`` (tap's unit), added to the mean."""
     lead = max(0.0, float(t_h) - state.t_h)
     a = math.exp(-lead / p.tau_h)
     var = state.p_ll + p.q_l_c2_per_h * lead + a * a * state.p_dd + p.s_d_c**2 * (1.0 - a * a) + 2.0 * a * state.p_ld
     var = max(var, 0.0)
-    return Estimate(state.level + a * state.dev, math.sqrt(var), math.sqrt(var + p.r_c**2))
+    return Estimate(state.level + a * state.dev + float(effect), math.sqrt(var), math.sqrt(var + p.r_c**2))
 
 
 def p_below(mean: float, sd: float, limit: float) -> float:
@@ -150,18 +159,22 @@ class Filtered:
     times: pd.DatetimeIndex
     steps: list[Step]
     params: Params
+    effects: tuple[float, ...] = ()  # the known effect on each tap (empty: none)
 
     @property
     def ready(self) -> bool:
         return len(self.steps) >= self.params.min_taps
 
-    def at(self, when: Any) -> Estimate | None:
+    def effect_at(self, i: int) -> float:
+        return self.effects[i] if self.effects else 0.0
+
+    def at(self, when: Any, effect: float = 0.0) -> Estimate | None:
         """The estimate at ``when`` from the last tap at or before it; None before ``min_taps`` taps."""
         t = float(hours([pd.Timestamp(when)], self.origin)[0])
         i = int(np.searchsorted(hours(self.times, self.origin), t, side="right")) - 1
         if i + 1 < self.params.min_taps:
             return None
-        return predict(self.steps[i].state, t, self.params)
+        return predict(self.steps[i].state, t, self.params, effect)
 
     def tap_interval_h(self, last: int = 20) -> float | None:
         """Median interval between the last taps, h."""
@@ -169,13 +182,19 @@ class Filtered:
         return float(np.median(np.diff(t))) if len(t) > 1 else None
 
 
-def filter_taps(temps: pd.Series, p: Params) -> Filtered:
+#: The known effect on a tap at ``target``; ``origin`` is the instant of a forecast, None for a tap of the past.
+Effect = Callable[[pd.Timestamp, "pd.Timestamp | None"], float]
+
+
+def filter_taps(temps: pd.Series, p: Params, effect: Effect | None = None) -> Filtered:
     """The filter over ``temps`` (degC by tap time, any order; duplicates of a time keep the last)."""
     s = temps.dropna().sort_index()
     s = s[~s.index.duplicated(keep="last")]
     origin = pd.Timestamp(s.index[0]) if len(s) else pd.Timestamp(0)
     times = pd.DatetimeIndex(s.index)
-    return Filtered(origin, times, run(hours(times, origin), s.to_numpy(dtype=float), p), p)
+    x = None if effect is None else [float(effect(pd.Timestamp(t), None)) for t in times]
+    steps = run(hours(times, origin), s.to_numpy(dtype=float), p, x)
+    return Filtered(origin, times, steps, p, tuple(x or ()))
 
 
 def tap_check(steps: Sequence[Step], *, z_single: float = 2.0, z_pair: float = 1.0) -> dict[str, Any]:
@@ -211,8 +230,10 @@ def backtest(
     since: Any = None,
     default_delay_h: float = 1.0,
     memory_h: float = 240.0,
+    effect: Effect | None = None,
 ) -> pd.DataFrame:
     """Every tap from ``since`` against the forecast made ``h`` hours before it with the taps received by then.
+    ``effect``: the known effect on a tap (see ``filter_taps``); a forecast takes it as known at its origin.
 
     ``received``: when each tap was published (same index as ``temps``); a tap without it counts as received
     ``default_delay_h`` after its time. Persistence is the last tap received by the forecast's origin. Columns: at,
@@ -231,7 +252,8 @@ def backtest(
         r = received[~received.index.duplicated(keep="last")].reindex(s.index)
         rec = hours(pd.DatetimeIndex(pd.to_datetime(r.to_numpy())), origin)
     rec = np.where(np.isfinite(rec), np.maximum(rec, t), t + default_delay_h)
-    full = run(t, y, p)
+    x = np.zeros(len(t)) if effect is None else np.array([float(effect(pd.Timestamp(i), None)) for i in s.index])
+    full = run(t, y, p, x)
     latest_rec = np.maximum.accumulate(rec)
     start = -math.inf if since is None else float(hours([pd.Timestamp(since)], origin)[0])
     rows = []
@@ -249,10 +271,11 @@ def backtest(
                 idx = [i for i in range(j + 1) if rec[i] <= o and t[i] >= o - memory_h]
                 if not idx:
                     continue
-                known, state, last = len(idx), run(t[idx], y[idx], p)[-1].state, idx[-1]
+                known, state, last = len(idx), run(t[idx], y[idx], p, x[idx])[-1].state, idx[-1]
             if known < p.min_taps:
                 continue
-            est = predict(state, t[k], p)
+            ahead = 0.0 if effect is None else float(effect(pd.Timestamp(s.index[k]), origin + pd.Timedelta(hours=o)))
+            est = predict(state, t[k], p, ahead)
             rows.append((s.index[k], float(h), est.mean, est.sd_tap, y[k], y[last]))
     return pd.DataFrame(rows, columns=cols)
 

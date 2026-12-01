@@ -10,8 +10,8 @@ retries) and is tried once more after a failure or an empty answer (``LLM_TRIES`
 the second try fails as well the report is kept without narrative (``narrative_status`` failed, with the errors). The
 tab instead shows the report without analysis after one failed call.
 
-Kinds of report: ``closed``, the shift that ended before the schedule slot (``report.shift`` at 06:20, 14:20 and 22:20
-IST: shifts C, A and B), or a shift named by the request; ``live``, the running shift on demand (``report.live``). The
+Kinds of report: ``closed``, the shift that ended before the schedule slot (``report.shift`` at 06:05, 14:05 and 22:05
+IST: shifts C, A and B; issue #335), or a shift named by the request; ``live``, the running shift on demand (``report.live``). The
 window of a live report is the whole shift, so its data run to the time of the request and its theoretical production
 is the mean rate × 8 h, as the tab shows a running shift.
 
@@ -95,7 +95,7 @@ def running_shift(now: datetime | None = None) -> Shift:
 
 
 def closed_shift(at: datetime | None = None) -> Shift:
-    """The shift that ended last before ``at``: C of the day before at 06:20 IST, A at 14:20, B at 22:20."""
+    """The shift that ended last before ``at``: C of the day before at 06:05 IST, A at 14:05, B at 22:05."""
     running = running_shift(at)
     day, letter = previous_shift(running.date, running.letter)
     return Shift(day, letter)

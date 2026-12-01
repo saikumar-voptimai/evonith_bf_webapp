@@ -524,7 +524,7 @@ export function siSeries(samples: readonly Sample[], horizons: readonly SiHorizo
 			id: 'si',
 			label: 'Si per sample',
 			short: 'Si',
-			colour: 'cat-6',
+			colour: 'series-si',
 			points: samples.map((s) => [s.t, s.value] as TimePoint)
 		}
 	];
@@ -537,7 +537,7 @@ export function siSeries(samples: readonly Sample[], horizons: readonly SiHorizo
 			id: 'si_forecast',
 			label: 'Si forecast',
 			short: 'Forecast',
-			colour: 'cat-6',
+			colour: 'series-si',
 			dashed: true,
 			points: last ? [[last.t, last.value], ...ahead] : ahead
 		});

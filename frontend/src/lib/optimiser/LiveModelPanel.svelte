@@ -6,8 +6,9 @@ event; the process tiles follow `live.status`). Top: the data clock, how old the
 the taps are, with the notice that every per-tonne figure follows the charge record. Then fuel and blast now; the coke
 balance (charged coke of the last charges, burnt and modelled coke of the newest 8-hour window, model − burnt against
 its limit) with the hourly windows; the hot-metal temperature from the tap filter (last tap, estimate now, next tap
-with the chance of a cold tap, 6 h ahead; taps, estimate and the forecast with its ±1σ band, score and check); a
-folded chart of ηCO and top-gas temperature actual against modelled; and page 11's model check per shift over 7, 14
+with the chance of a cold tap, 6 h ahead; taps, estimate and the forecast with its ±1σ band, score and check) and the
+hot-metal Si from the same filter with its own parameters (4 h ahead), each with the fuel delivered by the charges as
+an input of the forecast (user decision 30 Nov 2026); a folded chart of ηCO and top-gas temperature actual against modelled; and page 11's model check per shift over 7, 14
 or 30 days with its table.
 -->
 <script lang="ts">
@@ -43,6 +44,9 @@ or 30 days with its table.
 		scoreChip,
 		shiftSeries,
 		shiftTableRows,
+		siPlantBand,
+		siSeries,
+		siTiles,
 		statsLine,
 		topGasSeries,
 		updatedAt,
@@ -72,6 +76,12 @@ or 30 days with its table.
 	const score = $derived(scoreChip(data?.hmt.scores));
 	const tapCheck = $derived(checkChip(data?.hmt.check));
 	const scoreText = $derived((data?.hmt.scores ?? []).map((x) => x.text).join(' '));
+	const siCells = $derived(siTiles(data));
+	const si = $derived(siSeries(data));
+	const siBand = $derived(siPlantBand(data));
+	const siScore = $derived(scoreChip(data?.si?.scores));
+	const siCheck = $derived(checkChip(data?.si?.check));
+	const siScoreText = $derived((data?.si?.scores ?? []).map((x) => x.text).join(' '));
 	const eta = $derived(etaSeries(data));
 	const top = $derived(topGasSeries(data));
 	const marks = $derived(annotations(data));
@@ -128,7 +138,7 @@ or 30 days with its table.
 	title="Live model"
 	eyebrow="The model against the furnace"
 	icon={Activity}
-	note="Fuel and blast from the process tags, live. Coke per tonne of hot metal from the charge record and the 8-hour twin windows: charged, burnt (oxygen balance) and modelled (the optimiser’s energy balance). Hot-metal temperature from the taps: estimate, forecast and its ±1σ band."
+	note="Fuel and blast from the process tags, live. Coke per tonne of hot metal from the charge record and the 8-hour twin windows: charged, burnt (oxygen balance) and modelled (the optimiser’s energy balance). Hot-metal temperature and Si from the taps: estimate, forecast and its ±1σ band, with the fuel delivered by the charges as an input."
 	updatedAt={at}
 	warnAfterMin={90}
 	staleAfterMin={180}
@@ -226,7 +236,7 @@ or 30 days with its table.
 				<StatusChip kind={score.kind} label={score.label} />
 			</span>
 		</div>
-		{@render tiles(hmtCells, '15rem')}
+		{@render tiles(hmtCells, hmtCells.length > 4 ? '12rem' : '15rem')}
 		{#if hmt.length}
 			<TimeSeriesChart
 				title="HMT per tap, estimate and forecast with its band, last {hours} h and the next {formatNumber(
@@ -243,6 +253,7 @@ or 30 days with its table.
 			<p class="caption">
 				{data.hmt.check.text}
 				{scoreText}
+				{data.hmt.fuel?.text ?? ''}
 				The estimate separates the slow thermal level of the hearth from the deviation of the last hours and the
 				scatter of a single tap; the band widens with the lead to the spread of the taps about their level. A tap
 				is scored against the forecast made with the taps published by then.
@@ -253,6 +264,41 @@ or 30 days with its table.
 				title="No tap in these hours"
 				message="HMT appears when a cast of at least 1,350 °C is recorded."
 			/>
+		{/if}
+
+		{#if data.si}
+			<div class="head">
+				<h3>Hot-metal silicon</h3>
+				<span class="chips-inline">
+					<StatusChip kind={siCheck.kind} label={siCheck.label} title={data.si.check.text} />
+					<StatusChip kind={siScore.kind} label={siScore.label} />
+				</span>
+			</div>
+			{@render tiles(siCells, siCells.length > 4 ? '12rem' : '15rem')}
+			{#if si.length}
+				<TimeSeriesChart
+					title="Si per tap, estimate and forecast with its band, last {hours} h and the next {formatNumber(
+						data.si.horizon_h,
+						0
+					)} h"
+					series={si}
+					unit="%"
+					digits={2}
+					height={240}
+					annotations={marks}
+					band={siBand}
+				/>
+				<p class="caption">
+					{data.si.check.text}
+					{siScoreText}
+					{data.si.fuel?.text ?? ''}
+					The filter of the temperature with the parameters of the Si analyses. Fuel delivered: coke and nut coke
+					per tonne of ferrous burden of the charges that reach the lower furnace by the next tap, against the charges
+					before them, in dry kg/tHM; the part of that band not charged yet takes the newest charges.
+				</p>
+			{:else}
+				<EmptyState compact title="No Si analysis in these hours" />
+			{/if}
 		{/if}
 
 		<details class="fold">

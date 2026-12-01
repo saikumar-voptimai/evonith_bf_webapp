@@ -1181,6 +1181,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/optimiser/recent-controls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The controls a plan started now would hold
+         * @description Hot-blast temperature, O₂ per air, top pressure, PCI (dry) and steam a plan holds when the request sets none
+         *     (user decision 1 Dec 2026): the median of the 10-min means of the last 1 h, else 3 h, else 8 h, else the 14-day
+         *     median of the day's calibration, with every span and why it was not used; hot-blast pressure, hot blast and oxygen
+         *     flow are reported. InfluxDB is read at most once a minute.
+         */
+        get: operations["optimiser_recent_controls_now"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/optimiser/reference": {
         parameters: {
             query?: never;
@@ -1424,6 +1447,28 @@ export interface paths {
          * @description The frozen record with its hourly snapshots, plan decision and the shift's newest closed report.
          */
         get: operations["shift records_get_record"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/status/charge-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hourly charge balance: burden Fe, hot metal, slag
+         * @description Each hour of the charge record through the Blend Mix Optimiser's ledger (page 9's conventions, no DPR): burden
+         *     Fe (dry), Fe charged, model hot metal and slag per hour and per charge, beside the production tag and the tap
+         *     analyses (user decision 1 Dec 2026). Read from the hourly dataset, memoised on its write time.
+         */
+        get: operations["status_charge_balance"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2054,6 +2099,47 @@ export interface components {
              * @default
              */
             subject: string;
+        };
+        /**
+         * Attainable
+         * @description A fixed production that breaks a blast limit: the highest production the limits allow with the same controls.
+         */
+        Attainable: {
+            /**
+             * Blast Nm3H
+             * @description Hot blast there, Nm³/h
+             */
+            blast_nm3h?: number | null;
+            /**
+             * Breaks
+             * @description Blast limits the target breaks (operator names)
+             */
+            breaks?: string[];
+            /**
+             * Coke Dry Kg Thm
+             * @description Coke rate there, dry, kg/tHM
+             */
+            coke_dry_kg_thm?: number | null;
+            /**
+             * Cost Rs Thm
+             * @description Ore + flux + fuel − slag credit there, Rs/tHM
+             */
+            cost_rs_thm?: number | null;
+            /**
+             * Hot Blast Pressure Needed Bar G
+             * @description Hot-blast pressure needed there, bar g
+             */
+            hot_blast_pressure_needed_bar_g?: number | null;
+            /**
+             * Limited By
+             * @description Limits that bind at that production (operator names)
+             */
+            limited_by?: string[];
+            /**
+             * Production T D
+             * @description Highest feasible production (null: none is feasible), t/d
+             */
+            production_t_d?: number | null;
         };
         /** AuditChange */
         AuditChange: {
@@ -3775,6 +3861,233 @@ export interface components {
             weight?: number | null;
         };
         /**
+         * ChargeBalanceView
+         * @description ``GET /api/status/charge-balance``.
+         */
+        ChargeBalanceView: {
+            /**
+             * Basis
+             * @description Slag conventions in force (page 9's)
+             * @default
+             */
+            basis: string;
+            /**
+             * Data End
+             * @description End of the newest hour of the charge record, IST
+             */
+            data_end?: string | null;
+            /**
+             * Dataset Updated
+             * @description When the hourly dataset was written, UTC
+             */
+            dataset_updated?: string | null;
+            /**
+             * Error
+             * @description Why the charge record could not be read
+             */
+            error?: string | null;
+            /**
+             * Gap Flag Pct
+             * @description Running 3-h model beyond this of the tag is flagged, %
+             * @default 8
+             */
+            gap_flag_pct: number;
+            /**
+             * Hours
+             * @description Oldest first
+             */
+            hours?: components["schemas"]["ChargeHour"][];
+            /** @description The newest closed hour */
+            latest?: components["schemas"]["ChargeHour"] | null;
+            /**
+             * Read At
+             * Format: date-time
+             */
+            read_at: string;
+            /** @description Sums over the closed hours of the window */
+            window?: components["schemas"]["ChargeWindowSum"] | null;
+        };
+        /** ChargeHour */
+        ChargeHour: {
+            /**
+             * Burden Fe Pct
+             * @description Fe of the ferrous burden, dry, %
+             */
+            burden_fe_pct?: number | null;
+            /**
+             * Charges
+             * @description Charges in the hour, count
+             */
+            charges: number;
+            /**
+             * Fe Charged T
+             * @description Fe charged with the ferrous burden, t
+             */
+            fe_charged_t?: number | null;
+            /**
+             * Fe Dust T
+             * @description Fe leaving with the top-gas dust, t
+             */
+            fe_dust_t?: number | null;
+            /**
+             * Ferrous Dry T
+             * @description Ferrous burden charged, dry, t
+             */
+            ferrous_dry_t?: number | null;
+            /**
+             * Ferrous Wet T
+             * @description Ferrous burden charged, wet, t
+             */
+            ferrous_wet_t?: number | null;
+            /**
+             * Flux T
+             * @description Flux charged, wet, t
+             */
+            flux_t?: number | null;
+            /**
+             * Gap Pct
+             * @description Model hot metal against the production tag, %
+             */
+            gap_pct?: number | null;
+            /**
+             * Gap Run Pct
+             * @description Model against tag over the running 3 h, %
+             */
+            gap_run_pct?: number | null;
+            /**
+             * Hm Fe Lab Pct
+             * @description Fe of the hot metal, tap analysis on the hour, %
+             */
+            hm_fe_lab_pct?: number | null;
+            /**
+             * Hm Model Run T H
+             * @description Model hot metal, mean of the running 3 h, t/h
+             */
+            hm_model_run_t_h?: number | null;
+            /**
+             * Hm Model T
+             * @description Model hot metal of the hour (Fe balance), t
+             */
+            hm_model_t?: number | null;
+            /**
+             * Lab Al2O3 Pct
+             * @description Slag Al₂O₃, tap analysis on the hour, %
+             */
+            lab_al2o3_pct?: number | null;
+            /**
+             * Lab Cao Sio2
+             * @description Slag CaO/SiO₂, tap analysis on the hour
+             */
+            lab_cao_sio2?: number | null;
+            /**
+             * Lab Mgo Pct
+             * @description Slag MgO, tap analysis on the hour, %
+             */
+            lab_mgo_pct?: number | null;
+            per_charge?: components["schemas"]["PerCharge"] | null;
+            /**
+             * Production Tag Run T H
+             * @description Production tag, mean of the same hours, t/h
+             */
+            production_tag_run_t_h?: number | null;
+            /**
+             * Production Tag T
+             * @description Production tag of the hour, t
+             */
+            production_tag_t?: number | null;
+            /**
+             * Reason
+             * @description Why the hour was not closed
+             */
+            reason?: string | null;
+            /**
+             * Run Hours
+             * @description Hours closed in the running window (this hour and the two before)
+             * @default 0
+             */
+            run_hours: number;
+            /**
+             * Shares Pct
+             * @description Sinter, ore, pellet, % of wet ferrous
+             */
+            shares_pct?: {
+                [key: string]: number;
+            };
+            /**
+             * Slag Al2O3 Pct
+             * @description Model slag Al₂O₃, %
+             */
+            slag_al2o3_pct?: number | null;
+            /**
+             * Slag Cao Sio2
+             * @description Model slag CaO/SiO₂
+             */
+            slag_cao_sio2?: number | null;
+            /**
+             * Slag Kg Thm
+             * @description Model slag rate on the model hot metal, kg/tHM
+             */
+            slag_kg_thm?: number | null;
+            /**
+             * Slag Mgo Pct
+             * @description Model slag MgO, %
+             */
+            slag_mgo_pct?: number | null;
+            /**
+             * Slag T
+             * @description Model slag, t
+             */
+            slag_t?: number | null;
+            /**
+             * T
+             * @description Start of the hour, IST (ISO, no offset)
+             */
+            t: string;
+            /**
+             * Valid
+             * @description The hour was closed by the ledger
+             */
+            valid: boolean;
+        };
+        /** ChargeWindowSum */
+        ChargeWindowSum: {
+            /**
+             * Burden Fe Pct
+             * @description Fe of the ferrous burden, dry, %
+             */
+            burden_fe_pct?: number | null;
+            /**
+             * Charges
+             * @description Charges, count
+             */
+            charges: number;
+            /**
+             * Gap Pct
+             * @description Model against tag, %
+             */
+            gap_pct?: number | null;
+            /**
+             * Hm Model T
+             * @description Model hot metal, t
+             */
+            hm_model_t: number;
+            /**
+             * Hours
+             * @description Hours closed in the window, count
+             */
+            hours: number;
+            /**
+             * Production Tag T
+             * @description Production tag, t (the same hours)
+             */
+            production_tag_t: number;
+            /**
+             * Slag Kg Thm
+             * @description Slag rate on the model hot metal, kg/tHM
+             */
+            slag_kg_thm?: number | null;
+        };
+        /**
          * ChargedCokeForecastData
          * @description A charged-coke forecast written to the ledger (``services.forecasts.issue_charged``, SV-1.5); times in IST
          *     with their offset.
@@ -3902,12 +4215,12 @@ export interface components {
             hm_per_charge_t?: number | null;
             /**
              * Nut Coke T D
-             * @description Nut coke, t/d
+             * @description Nut coke as charged, t/d
              */
             nut_coke_t_d: number;
             /**
              * Pci T D
-             * @description PCI, t/d
+             * @description PCI as injected, t/d
              */
             pci_t_d: number;
         };
@@ -4107,6 +4420,140 @@ export interface components {
              * @default 0
              */
             tries: number;
+        };
+        /**
+         * ControlLevel
+         * @description One span of the cascade for one control: its median and why it was not used.
+         */
+        ControlLevel: {
+            /**
+             * Expected
+             * @description 10-min bins of the span, count
+             * @default 0
+             */
+            expected: number;
+            /**
+             * Hot Blast
+             * @description Median hot blast of the span (the steam's conversion), Nm³/h
+             */
+            hot_blast?: number | null;
+            /**
+             * Level
+             * @description last 1 h, last 3 h, last 8 h, 14-day median or default
+             */
+            level: string;
+            /**
+             * N
+             * @description 10-min bins of the span that count, count
+             * @default 0
+             */
+            n: number;
+            /**
+             * Reason
+             * @description Why the span was not used (None: used or usable)
+             */
+            reason?: string | null;
+            /**
+             * Value
+             * @description Median of the span, in the control's unit
+             */
+            value?: number | null;
+        };
+        /**
+         * ControlSpan
+         * @description One span of the recent-controls cascade (last 1 h, 3 h, 8 h, 14-day median) for one control.
+         */
+        ControlSpan: {
+            /**
+             * Level
+             * @description last 1 h, last 3 h, last 8 h or 14-day median
+             */
+            level: string;
+            /**
+             * Reason
+             * @description Why the span was not used (null: usable)
+             */
+            reason?: string | null;
+            /**
+             * Value
+             * @description Median of the span, in the control's unit
+             */
+            value?: number | null;
+        };
+        /**
+         * ControlUsed
+         * @description A control of the plan: held (hot-blast temperature, O₂ per air, top pressure, PCI, steam) with the value, where
+         *     it came from and the highest value it could be pushed to with every other input as planned; or computed by the
+         *     plan (hot-blast pressure, hot blast, oxygen flow, RAFT) with its limit and today's value.
+         */
+        ControlUsed: {
+            /**
+             * Key
+             * @description API name
+             */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "held" | "computed";
+            /** Label */
+            label: string;
+            /**
+             * Max By
+             * @description The limit that sets ``max_value``
+             */
+            max_by?: string | null;
+            /**
+             * Max Value
+             * @description Highest value it can be pushed to (held) or its limit (computed), in the control's unit
+             */
+            max_value?: number | null;
+            /**
+             * Min Value
+             * @description Lower limit, in the control's unit
+             */
+            min_value?: number | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Source
+             * @description Held: last 1 h, last 3 h, last 8 h, 14-day median, set for this run, calibration point; computed: plan
+             * @default
+             */
+            source: string;
+            /**
+             * Spans
+             * @description The cascade, with why each span was not used
+             */
+            spans?: components["schemas"]["ControlSpan"][];
+            /**
+             * Today
+             * @description Computed controls: the furnace's recent value, in the control's unit
+             */
+            today?: number | null;
+            /**
+             * Today Source
+             * @description Span of ``today``
+             */
+            today_source?: string | null;
+            /** Unit */
+            unit: string;
+            /**
+             * Value
+             * @description Value of the plan, in the control's unit
+             */
+            value?: number | null;
+            /**
+             * Window End
+             * @description End of the span the value came from, UTC
+             */
+            window_end?: string | null;
+            /**
+             * Window Start
+             * @description Start of the span the value came from, UTC
+             */
+            window_start?: string | null;
         };
         /** ConversationCreate */
         ConversationCreate: {
@@ -6616,8 +7063,13 @@ export interface components {
              */
             enrichment_tag_pct?: number | null;
             /**
+             * Fuel Charged Kg Thm
+             * @description Coke + nut coke as charged + PCI as injected (null: a run stored before the split), kg/tHM
+             */
+            fuel_charged_kg_thm?: number | null;
+            /**
              * Fuel Rate Kg Thm
-             * @description Fuel rate, kg/tHM
+             * @description Fuel rate: coke dry + nut coke dry + PCI (the plant's basis), kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
@@ -6725,7 +7177,7 @@ export interface components {
             finished_at: string;
             /**
              * Fuel Rate Kg Thm
-             * @description Coke (wet) + nut coke + PCI of the plan, kg/tHM
+             * @description Fuel rate of the plan: coke dry + nut coke dry + PCI (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
@@ -6878,6 +7330,45 @@ export interface components {
                 [key: string]: components["schemas"]["FuelInputRow"];
             };
         };
+        /**
+         * FuelInput
+         * @description Fuel delivered by the charges as an input of a tap forecast (``utils.coke_energy.fuel_input``).
+         */
+        FuelInput: {
+            /**
+             * Charges
+             * @description Charges of that share, count
+             * @default 0
+             */
+            charges: number;
+            /**
+             * Deviation Kg Thm
+             * @description Fuel of the charges lo_h to hi_h before the next tap against the ref_h before, dry kg/tHM
+             */
+            deviation_kg_thm?: number | null;
+            /**
+             * Hi H
+             * @description The band ends this long before the tap, h
+             */
+            hi_h: number;
+            /**
+             * Known Share
+             * @description Share of that band charged and published, fraction
+             */
+            known_share?: number | null;
+            /**
+             * Lo H
+             * @description The band begins this long before the tap, h
+             */
+            lo_h: number;
+            /**
+             * Ref H
+             * @description Hours of the reference before the band, h
+             */
+            ref_h: number;
+            /** Text */
+            text: string;
+        };
         /** FuelInputRow */
         FuelInputRow: {
             /**
@@ -6991,7 +7482,11 @@ export interface components {
              */
             vm_pct?: number | null;
         };
-        /** FuelSplit */
+        /**
+         * FuelSplit
+         * @description A plan's fuel on the plant's basis (coke, nut coke and PCI dry, as its rate tags), the as-charged figures
+         *     beside: coke dry + nut coke dry + PCI = fuel rate; coke wet + nut coke wet + PCI as injected = fuel as charged.
+         */
         FuelSplit: {
             /**
              * Coke Dry Kg Thm
@@ -7009,20 +7504,35 @@ export interface components {
              */
             coke_wet_kg_thm: number;
             /**
+             * Fuel Charged Kg Thm
+             * @description Coke + nut coke as charged + PCI as injected, kg/tHM
+             */
+            fuel_charged_kg_thm: number;
+            /**
              * Fuel Rate Kg Thm
-             * @description Coke wet + nut coke + PCI (BAND-01 520-600), kg/tHM
+             * @description Coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (BAND-01 520-600), kg/tHM
              */
             fuel_rate_kg_thm: number;
             /**
              * Nut Coke Kg Thm
-             * @description Nut coke as charged (fixed input), kg/tHM
+             * @description Nut coke, dry (fixed input: the plant's nut-coke rate), kg/tHM
              */
             nut_coke_kg_thm: number;
             /**
+             * Nut Coke Wet Kg Thm
+             * @description Nut coke as charged, kg/tHM
+             */
+            nut_coke_wet_kg_thm: number;
+            /**
              * Pci Kg Thm
-             * @description PCI as injected (fixed input), kg/tHM
+             * @description PCI, dry (fixed input: the plant's coal rate), kg/tHM
              */
             pci_kg_thm: number;
+            /**
+             * Pci Wet Kg Thm
+             * @description PCI as injected, kg/tHM
+             */
+            pci_wet_kg_thm: number;
         };
         /** GroupLimits */
         GroupLimits: {
@@ -7210,6 +7720,11 @@ export interface components {
              */
             rmse_model_c?: number | null;
             /**
+             * Rmse No Input C
+             * @description RMSE of the forecast without the fuel input, °C
+             */
+            rmse_no_input_c?: number | null;
+            /**
              * Rmse Persistence C
              * @description RMSE of the last published tap held, °C
              */
@@ -7279,6 +7794,19 @@ export interface components {
              * @description Estimate after each tap of the hours
              */
             estimate?: components["schemas"]["HmtEstimate"][];
+            /** @description The fuel input of the next tap; None when the input is off */
+            fuel?: components["schemas"]["FuelInput"] | null;
+            /**
+             * Fuel Effect C
+             * @description What the fuel input adds to the next tap, °C
+             */
+            fuel_effect_c?: number | null;
+            /**
+             * Fuel Gain C Per Kg Thm
+             * @description Effect of the fuel input, °C per kg/tHM
+             * @default 0
+             */
+            fuel_gain_c_per_kg_thm: number;
             /** Horizon H */
             horizon_h: number;
             last_tap?: components["schemas"]["HmtTap"] | null;
@@ -9103,6 +9631,8 @@ export interface components {
             process: components["schemas"]["ProcessNow"];
             /** @description None until the FORGE view is built */
             shifts?: components["schemas"]["ShiftCheck"] | null;
+            /** @description Hot-metal Si from the taps; None when the taps carry no Si */
+            si?: components["schemas"]["SiView"] | null;
             /**
              * Taps
              * @description Measured HMT per tap over the hours
@@ -10268,6 +10798,8 @@ export interface components {
         };
         /** OptimiserResult */
         OptimiserResult: {
+            /** @description Step 2 that breaks a blast limit: the attainable production */
+            attainable?: components["schemas"]["Attainable"] | null;
             /**
              * Calibration
              * @description Calibration source, window, ω and basis
@@ -10280,6 +10812,16 @@ export interface components {
              * @description Certainty tier of the plan: High, Medium, Low, Investigate
              */
             certainty?: string | null;
+            /**
+             * Controls
+             * @description The plan's controls with their source and max pushable value
+             */
+            controls?: components["schemas"]["ControlUsed"][];
+            /**
+             * Controls Mode
+             * @description held: the controls held at the recent values (user decision 1 Dec 2026); limits: pushed to their limits
+             */
+            controls_mode?: ("held" | "limits") | null;
             /**
              * Critical Assumptions
              * @description Coke effect of each critical assumption of a STRATA-ω plan, largest first
@@ -10384,7 +10926,7 @@ export interface components {
             certainty?: string | null;
             /**
              * Coke Kg Thm
-             * @description Coke rate of the plan as charged (wet), kg/tHM
+             * @description Coke rate of the plan, dry (a run stored before 25 Nov 2026: as charged), kg/tHM
              */
             coke_kg_thm?: number | null;
             /**
@@ -10412,7 +10954,7 @@ export interface components {
             finished_at: string;
             /**
              * Fuel Rate Kg Thm
-             * @description Coke (wet) + nut coke + PCI of the plan, kg/tHM
+             * @description Fuel rate of the plan: coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
@@ -10508,6 +11050,13 @@ export interface components {
              */
             certainty: "low" | "any" | "medium" | "high";
             /**
+             * Controls
+             * @description held (default, user decision 1 Dec 2026): every mode holds hot-blast temperature, O₂ per air, top pressure, PCI and steam at the recent values or the request's, and a fixed production is held to the blast limits; limits: the case report's search (Step 1 and maximum production push hot-blast temperature and the pressures to their limits and search oxygen; Step 2 without blast rows)
+             * @default held
+             * @enum {string}
+             */
+            controls: "held" | "limits";
+            /**
              * Dust
              * @description Top-gas dust streams by id (bf_gas_dust, dust_catcher, gcp_dust) deducted as given for this run instead of the operator inputs in force; the streams not named keep their values
              */
@@ -10559,7 +11108,7 @@ export interface components {
             certainty?: string | null;
             /**
              * Coke Kg Thm
-             * @description Coke rate of the plan as charged (wet), kg/tHM
+             * @description Coke rate of the plan, dry (a run stored before 25 Nov 2026: as charged), kg/tHM
              */
             coke_kg_thm?: number | null;
             /**
@@ -10582,7 +11131,7 @@ export interface components {
             finished_at: string;
             /**
              * Fuel Rate Kg Thm
-             * @description Coke (wet) + nut coke + PCI of the plan, kg/tHM
+             * @description Fuel rate of the plan: coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
@@ -10638,9 +11187,9 @@ export interface components {
         };
         /**
          * OptimiserSettings
-         * @description Furnace controls and thermal targets of a run that replace page 11's defaults (the regime's medians, the page
-         *     config's targets, the regime's PCI and nut coke, today's Open-Meteo blast moisture). Unset fields keep the
-         *     default.
+         * @description Furnace controls and thermal targets of a run that replace the defaults (the recent controls of
+         *     ``services.recent_controls``: last 1 h, else 3 h, else 8 h, else the 14-day median; the page config's targets, the
+         *     configured nut-coke rate, today's Open-Meteo blast moisture). Unset fields keep the default.
          */
         OptimiserSettings: {
             /**
@@ -10665,12 +11214,12 @@ export interface components {
             hmt_c?: number | null;
             /**
              * Hot Blast Pressure Bar G
-             * @description Hot-blast pressure, bar g
+             * @description Hot-blast pressure ceiling of a run with controls 'limits' (with held controls the plan computes the pressure its blast needs within hot_blast_pressure_max_bar_g and top pressure + dp_max_bar), bar g
              */
             hot_blast_pressure_bar_g?: number | null;
             /**
              * Nut Coke Kg Thm
-             * @description Nut coke as charged (fixed input), kg/tHM
+             * @description Nut coke, dry (fixed input: the plant's nut-coke rate; the engine charges it at the nut-coke moisture of the calibration), kg/tHM
              */
             nut_coke_kg_thm?: number | null;
             /**
@@ -10680,9 +11229,14 @@ export interface components {
             o2_per_air?: number | null;
             /**
              * Pci Kg Thm
-             * @description PCI as injected (fixed input), kg/tHM
+             * @description PCI, dry (fixed input: the plant's coal rate, which the bound applies to; the engine injects it at the coal moisture of the calibration), kg/tHM
              */
             pci_kg_thm?: number | null;
+            /**
+             * Steam T H
+             * @description Steam injected into the cold blast (held in the plan as g per Nm³ of hot blast at the recent hot blast; enters the balance and RAFT as blast moisture), t/h
+             */
+            steam_t_h?: number | null;
             /**
              * Top Pressure Bar G
              * @description Top pressure, bar g
@@ -10805,6 +11359,29 @@ export interface components {
              */
             std?: number | null;
         };
+        /** PerCharge */
+        PerCharge: {
+            /**
+             * Fe T
+             * @description Fe charged per charge, t
+             */
+            fe_t: number;
+            /**
+             * Ferrous Wet T
+             * @description Ferrous burden per charge, wet, t
+             */
+            ferrous_wet_t: number;
+            /**
+             * Hm T
+             * @description Model hot metal per charge, t
+             */
+            hm_t: number;
+            /**
+             * Slag T
+             * @description Model slag per charge, t
+             */
+            slag_t: number;
+        };
         /** PlanDecisionView */
         PlanDecisionView: {
             /** Comment */
@@ -10863,6 +11440,12 @@ export interface components {
              */
             al2o3_max_pct?: number | null;
             /**
+             * Blast Limits
+             * @description A fixed production is held to the blast limits (hot-blast pressure, pressure drop, hot blast, oxygen)
+             * @default false
+             */
+            blast_limits: boolean;
+            /**
              * Blast Max Nm3H
              * @description Hot-blast volume limit, Nm³/h
              */
@@ -10912,6 +11495,12 @@ export interface components {
              * @description Hot-blast temperature limit, °C
              */
             hbt_max_c?: number | null;
+            /**
+             * Hold Controls
+             * @description Hot-blast temperature, O₂ per air and top pressure held as given (not pushed to their limits)
+             * @default false
+             */
+            hold_controls: boolean;
             /**
              * Hot Blast Pressure Max Bar G
              * @description Hot-blast pressure limit, bar g
@@ -11294,6 +11883,16 @@ export interface components {
              */
             raft_c?: number | null;
             /**
+             * Steam G Nm3
+             * @description Steam injected, per Nm³ of hot blast, g/Nm³
+             */
+            steam_g_nm3?: number | null;
+            /**
+             * Steam T H
+             * @description Steam injected at the plan's hot blast, t/h
+             */
+            steam_t_h?: number | null;
+            /**
              * Top Gas C
              * @description Top-gas temperature, °C
              */
@@ -11375,6 +11974,90 @@ export interface components {
              * @description Why the item cannot be approved through the register
              */
             why?: string | null;
+        };
+        /** RecentControl */
+        RecentControl: {
+            /**
+             * Held
+             * @description Held by the plan (else reported only: the plan computes it)
+             */
+            held: boolean;
+            /**
+             * Key
+             * @description API name of the control (OptimiserSettings where held)
+             */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Levels
+             * @description Every span of the cascade, in order
+             */
+            levels?: components["schemas"]["ControlLevel"][];
+            /**
+             * Source
+             * @description Span the value came from
+             */
+            source: string;
+            /** Unit */
+            unit: string;
+            /**
+             * Value
+             * @description Value of the first usable span, in the control's unit
+             */
+            value?: number | null;
+            /**
+             * Window End
+             * @description End of that span, UTC
+             */
+            window_end?: string | null;
+            /**
+             * Window Start
+             * @description Start of that span, UTC
+             */
+            window_start?: string | null;
+        };
+        /**
+         * RecentControlsNow
+         * @description The controls a plan started now would hold (``GET /api/optimiser/recent-controls``).
+         */
+        RecentControlsNow: {
+            /**
+             * Calibration
+             * @description Calibration whose regime is the 14-day level: day or live
+             */
+            calibration?: string | null;
+            /** Controls */
+            controls: {
+                [key: string]: components["schemas"]["RecentControl"];
+            };
+            /**
+             * Error
+             * @description Why InfluxDB was not read or the read failed
+             */
+            error?: string | null;
+            /**
+             * Newest
+             * @description Newest 10-min bin read from InfluxDB, UTC
+             */
+            newest?: string | null;
+            /**
+             * Read At
+             * Format: date-time
+             * @description When the cascade was evaluated, UTC
+             */
+            read_at: string;
+            /**
+             * Regime Period
+             * @description Period of the 14-day regime (IST dates)
+             */
+            regime_period?: string[];
+            /**
+             * Steam G Per Nm3
+             * @description Steam per Nm³ of hot blast at the steam span's hot blast, g/Nm³
+             * @default 0
+             */
+            steam_g_per_nm3: number;
         };
         /** ReferencePoint */
         ReferencePoint: {
@@ -12171,14 +12854,19 @@ export interface components {
             hmt_c?: number | null;
             /**
              * Hot Blast Pressure Bar G
-             * @description Hot-blast pressure, bar g
+             * @description Hot-blast pressure for reference (the plan computes the pressure it needs), bar g
              */
             hot_blast_pressure_bar_g?: number | null;
             /**
              * Nut Coke Kg Thm
-             * @description Nut coke as charged (fixed input), kg/tHM
+             * @description Nut coke, dry (fixed input: the plant's nut-coke rate, the request's basis), kg/tHM
              */
             nut_coke_kg_thm?: number | null;
+            /**
+             * Nut Coke Wet Kg Thm
+             * @description Nut coke as charged, at the nut-coke moisture of the calibration, kg/tHM
+             */
+            nut_coke_wet_kg_thm?: number | null;
             /**
              * O2 Per Air
              * @description Oxygen enrichment on the model basis, Nm³ O₂ per Nm³ air
@@ -12186,9 +12874,19 @@ export interface components {
             o2_per_air?: number | null;
             /**
              * Pci Kg Thm
-             * @description PCI as injected (fixed input), kg/tHM
+             * @description PCI, dry (fixed input: the plant's coal rate, the request's basis), kg/tHM
              */
             pci_kg_thm?: number | null;
+            /**
+             * Pci Wet Kg Thm
+             * @description PCI as injected, at the coal moisture of the calibration, kg/tHM
+             */
+            pci_wet_kg_thm?: number | null;
+            /**
+             * Steam T H
+             * @description Steam injected, at the recent hot blast, t/h
+             */
+            steam_t_h?: number | null;
             /**
              * Top Pressure Bar G
              * @description Top pressure, bar g
@@ -13202,6 +13900,105 @@ export interface components {
              */
             trigger: "schedule" | "user";
         };
+        /** SiBand */
+        SiBand: {
+            /**
+             * Fact
+             * @description Fact of the process fact register
+             */
+            fact: string;
+            /**
+             * Hi
+             * @description Upper edge, % Si
+             */
+            hi: number;
+            /**
+             * Lo
+             * @description Lower edge, % Si
+             */
+            lo: number;
+        };
+        /** SiBandPoint */
+        SiBandPoint: {
+            /**
+             * At
+             * Format: date-time
+             * @description Instant, UTC
+             */
+            at: string;
+            /**
+             * Hi
+             * @description Mean + 1σ of a tap, % Si
+             */
+            hi: number;
+            /**
+             * Lo
+             * @description Mean − 1σ of a tap, % Si
+             */
+            lo: number;
+            /**
+             * Value
+             * @description Forecast mean, % Si
+             */
+            value: number;
+        };
+        /**
+         * SiCheck
+         * @description The newest Si analysis against what the filter expected before it.
+         */
+        SiCheck: {
+            /**
+             * Expected
+             * @description Expected Si of the tap, %
+             */
+            expected?: number | null;
+            /**
+             * Rule
+             * @description single: beyond 2σ; pair: two beyond 1σ
+             */
+            rule?: ("single" | "pair") | null;
+            /**
+             * Sd
+             * @description 1σ of the expectation, % Si
+             */
+            sd?: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "watch" | "unknown";
+            /** Text */
+            text: string;
+            /**
+             * Value
+             * @description The tap, % Si
+             */
+            value?: number | null;
+            /**
+             * Z
+             * @description (tap − expected) / σ
+             */
+            z?: number | null;
+        };
+        /** SiEstimate */
+        SiEstimate: {
+            /**
+             * At
+             * Format: date-time
+             * @description Instant of the estimate, UTC
+             */
+            at: string;
+            /**
+             * Sd
+             * @description 1σ of the estimate, % Si
+             */
+            sd?: number | null;
+            /**
+             * Value
+             * @description Hot-metal Si, %
+             */
+            value: number;
+        };
         /**
          * SiForecastData
          * @description One attempt of the hot-metal Si forecast at a new origin (``services.forecasts.issue_si``, SV-1.5). Usable
@@ -13298,6 +14095,170 @@ export interface components {
              * @description Upper end of the 90 % range, mass %
              */
             upper_pct?: number | null;
+        };
+        /**
+         * SiScore
+         * @description The Si forecast against the taps, next to the last tap held and to the forecast without the fuel input.
+         */
+        SiScore: {
+            /**
+             * Bias Model Pct
+             * @description Mean forecast − measured, % Si
+             */
+            bias_model_pct?: number | null;
+            /** Days */
+            days: number;
+            /**
+             * Horizon H
+             * @description Lead of the forecast, h
+             */
+            horizon_h: number;
+            /**
+             * N
+             * @description Taps scored
+             */
+            n: number;
+            /**
+             * Ratio
+             * @description RMSE forecast / RMSE last tap held
+             */
+            ratio?: number | null;
+            /**
+             * Rmse Model Pct
+             * @description RMSE of the forecast, % Si
+             */
+            rmse_model_pct?: number | null;
+            /**
+             * Rmse No Input Pct
+             * @description RMSE of the forecast without the fuel input, % Si
+             */
+            rmse_no_input_pct?: number | null;
+            /**
+             * Rmse Persistence Pct
+             * @description RMSE of the last published tap held, % Si
+             */
+            rmse_persistence_pct?: number | null;
+            /** Text */
+            text: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "better" | "worse" | "insufficient";
+            /**
+             * Within 1Sd
+             * @description Share of the taps inside ±1σ, fraction
+             */
+            within_1sd?: number | null;
+            /**
+             * Within 2Sd
+             * @description Share of the taps inside ±2σ, fraction
+             */
+            within_2sd?: number | null;
+        };
+        /** SiTap */
+        SiTap: {
+            /**
+             * At
+             * Format: date-time
+             * @description Tap time, UTC
+             */
+            at: string;
+            /**
+             * Received
+             * @description When the analysis was published, UTC
+             */
+            received?: string | null;
+            /**
+             * Value
+             * @description Hot-metal Si, %
+             */
+            value: number;
+        };
+        /**
+         * SiView
+         * @description Hot-metal Si: taps, the filter's estimate and its forecast band with the fuel delivered as an input.
+         */
+        SiView: {
+            /** @description A tap horizon_h from now (σ of a tap) */
+            ahead?: components["schemas"]["SiEstimate"] | null;
+            /**
+             * Available
+             * @description False with fewer taps than the filter needs, or when switched off
+             */
+            available: boolean;
+            /**
+             * Band
+             * @description Forecast from the newest tap to the horizon
+             */
+            band?: components["schemas"]["SiBandPoint"][];
+            check: components["schemas"]["SiCheck"];
+            /**
+             * Estimate
+             * @description Estimate after each tap of the hours
+             */
+            estimate?: components["schemas"]["SiEstimate"][];
+            /** @description The fuel input of the next tap; None when the input is off */
+            fuel?: components["schemas"]["FuelInput"] | null;
+            /**
+             * Fuel Effect Pct
+             * @description What the fuel input adds to the next tap, % Si
+             */
+            fuel_effect_pct?: number | null;
+            /**
+             * Fuel Gain Pct Per Kg Thm
+             * @description Effect of the fuel input, % Si per kg/tHM
+             * @default 0
+             */
+            fuel_gain_pct_per_kg_thm: number;
+            /** Horizon H */
+            horizon_h: number;
+            last_tap?: components["schemas"]["SiTap"] | null;
+            /**
+             * Low Pct
+             * @description A tap below it is low, % Si: the lower edge of BAND-03 unless configured
+             */
+            low_pct: number;
+            /** @description The next tap, at its expected time (σ of a tap) */
+            next_tap?: components["schemas"]["SiEstimate"] | null;
+            /** @description Si of the thermal state now (σ of the state) */
+            now?: components["schemas"]["SiEstimate"] | null;
+            /**
+             * P Low Next
+             * @description Probability of the next tap below low_pct, fraction
+             */
+            p_low_next?: number | null;
+            /** @description Plausibility band of the Si (BAND-03) */
+            plant_band?: components["schemas"]["SiBand"] | null;
+            /** Scores */
+            scores?: components["schemas"]["SiScore"][];
+            /**
+             * Stale
+             * @description No tap within stale_after_h: the estimate is the level alone
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Tap Age H
+             * @description Now minus the newest tap, h
+             */
+            tap_age_h?: number | null;
+            /**
+             * Tap Interval H
+             * @description Median interval of the recent taps, h
+             */
+            tap_interval_h?: number | null;
+            /**
+             * Taps
+             * @description Measured Si per tap over the hours
+             */
+            taps?: components["schemas"]["SiTap"][];
+            /**
+             * Taps Used
+             * @description Taps the filter ran over, count
+             * @default 0
+             */
+            taps_used: number;
         };
         /**
          * SlagBalanceRow
@@ -14471,7 +15432,7 @@ export interface components {
             forced: boolean;
             /**
              * Fuel Rate Kg Thm
-             * @description Coke as charged + nut coke + PCI, kg/tHM
+             * @description Coke and nut coke as charged + PCI as injected, kg/tHM
              */
             fuel_rate_kg_thm?: number | null;
             /**
@@ -19360,6 +20321,44 @@ export interface operations {
             };
         };
     };
+    optimiser_recent_controls_now: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentControlsNow"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     optimiser_reference: {
         parameters: {
             query?: never;
@@ -19920,6 +20919,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShiftRecordDetail"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    status_charge_balance: {
+        parameters: {
+            query?: {
+                /** @description Hours of the charge record, h (default 24) */
+                hours?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChargeBalanceView"];
                 };
             };
             /** @description Client error (problem+json) */

@@ -1,10 +1,11 @@
 <!--
 @component
 The run form of the Burden & Fuel Optimiser (page 11's "Optimise" section): what to optimise, shaft efficiency and its
-STRATA-ω options, calibration and yard, the Step 2 production target, thermal target and fixed fuels, the controls held
-for a Step 2 plan and the day limits. An empty field keeps the configured default at run time; the hint under each field
-gives the value the shown run used and, for the blast and gas limits, today's median. Supervisors start the run
-(`optimiser.run`, progress on the stream).
+STRATA-ω options, calibration and yard, the Step 2 production target, thermal target and fixed fuels, the controls every
+mode holds (user decision 1 Dec 2026) and the day limits, blast and gas included in every mode. An empty field keeps the
+default at run time: a held control its recent value (last 1 h, else 3 h, 8 h, 14-day median; `GET
+/api/optimiser/recent-controls`, shown in its hint), a limit the register's. Supervisors start the run (`optimiser.run`,
+progress on the stream).
 -->
 <script lang="ts">
 	import Play from '@lucide/svelte/icons/play';
@@ -18,6 +19,7 @@ gives the value the shown run used and, for the blast and gas limits, today's me
 	import type { Column } from '../components/table.ts';
 	import { toasts } from '../components/toast.svelte.ts';
 	import { formatQuantity } from '../format/number.ts';
+	import { istTime } from '../time/format.ts';
 	import { jobErrorText } from '../live/jobs.svelte.ts';
 	import type { Schemas } from '../api/client.ts';
 	import { runProgress } from '../twin/live-twin.ts';
@@ -25,7 +27,9 @@ gives the value the shown run used and, for the blast and gas limits, today's me
 	import type { OptimiserPage } from './optimiser.svelte.ts';
 	import {
 		caseValue,
+		cascadeNote,
 		CONTROL_FIELDS,
+		controlHint,
 		countSet,
 		defaultForm,
 		DUST_FIELDS,
@@ -39,6 +43,8 @@ gives the value the shown run used and, for the blast and gas limits, today's me
 		MODES,
 		PROCESS_LIMIT_FIELDS,
 		PRODUCTION_FIELD,
+		RECENT_KEYS,
+		recentControl,
 		SLAG_LIMIT_FIELDS,
 		THERMAL_FIELDS,
 		type DustRow,
@@ -51,9 +57,12 @@ gives the value the shown run used and, for the blast and gas limits, today's me
 		/** The shown run: its values are the hints when it is of the form's mode. */
 		shown: OptimiserResult | null;
 		canRun: boolean;
+		/** Administrators see the advanced settings (shaft efficiency, certainty filter, risk aversion); every other
+		 * role runs STRATA-ω with its defaults (issue #336). */
+		admin?: boolean;
 	}
 
-	let { page, shown, canRun }: Props = $props();
+	let { page, shown, canRun, admin = false }: Props = $props();
 
 	const form = $derived(page.form);
 	const process = $derived(form.mode !== 'step2');
@@ -80,10 +89,29 @@ gives the value the shown run used and, for the blast and gas limits, today's me
 		page.form.limits[key] = value;
 	}
 
+	const recent = $derived(page.recent.data);
+	const recentRead = $derived(
+		recent
+			? recent.error
+				? `Recent values not read from InfluxDB (${recent.error}): empty controls take the 14-day median.`
+				: recent.newest
+					? `Recent values read up to ${istTime(new Date(Date.parse(recent.newest)))} IST; read again every minute.`
+					: ''
+			: page.recent.error
+				? 'Recent values not loaded: the run reads them when it starts.'
+				: ''
+	);
+
 	function hint(spec: FieldSpec, group: 'settings' | 'limits', todayValue?: number | null): string {
 		const set = group === 'settings' ? hintCase?.settings_set : hintCase?.limits_set;
-		return fieldHint(spec, caseValue(hintCase, spec.key), (set ?? []).includes(spec.key), todayValue);
+		const used = caseValue(hintCase, spec.key);
+		const isSet = (set ?? []).includes(spec.key);
+		if (group === 'settings' && RECENT_KEYS.includes(spec.key)) return controlHint(spec, recent, used, isSet);
+		return fieldHint(spec, used, isSet, todayValue);
 	}
+
+	const heldCount = $derived(countSet(form.settings, CONTROL_FIELDS));
+	const limitFields = [...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS];
 
 	function reset(): void {
 		const next = defaultForm(form.mode);
@@ -194,48 +222,50 @@ gives the value the shown run used and, for the blast and gas limits, today's me
 		</fieldset>
 		<p class="muted">{modeNote}</p>
 
-		<details>
-			<summary>
-				Advanced settings
-				<span class="count">{strata ? 'STRATA-ω' : 'Fixed-ω'}</span>
-			</summary>
-			<fieldset class="choice">
-				<legend>Shaft efficiency</legend>
-				<label class={['option', !strata && 'on']}>
-					<input type="radio" name="omega" value="fixed" bind:group={page.form.omega_mode} />
-					<span>Fixed-ω (calibration, ASM-01; the default)</span>
-				</label>
-				<label class={['option', strata && 'on']}>
-					<input type="radio" name="omega" value="strata" bind:group={page.form.omega_mode} />
-					<span>STRATA-ω (blend-dependent, ASM-18)</span>
-				</label>
-			</fieldset>
-			{#if strata}
-				<div class="grid">
-					<label class="select">
-						<span>Certainty filter</span>
-						<select bind:value={page.form.certainty}>
-							<option value="low">All but Investigate</option>
-							<option value="medium">Medium and High</option>
-							<option value="high">High only</option>
-							<option value="any">Any, Investigate included</option>
-						</select>
+		{#if admin}
+			<details>
+				<summary>
+					Advanced settings
+					<span class="count">{strata ? 'STRATA-ω' : 'Fixed-ω'}</span>
+				</summary>
+				<fieldset class="choice">
+					<legend>Shaft efficiency</legend>
+					<label class={['option', strata && 'on']}>
+						<input type="radio" name="omega" value="strata" bind:group={page.form.omega_mode} />
+						<span>STRATA-ω (blend-dependent, ASM-18; the default)</span>
 					</label>
-					<NumberInput
-						label="Risk aversion k"
-						bind:value={page.form.risk_k}
-						min={0}
-						max={3}
-						step={0.1}
-						digits={1}
-						required
-						width="100%"
-						hint="Objective = cost + k × σ(cost)"
-						bind:valid={riskValid}
-					/>
-				</div>
-			{/if}
-		</details>
+					<label class={['option', !strata && 'on']}>
+						<input type="radio" name="omega" value="fixed" bind:group={page.form.omega_mode} />
+						<span>Fixed-ω (calibration, ASM-01)</span>
+					</label>
+				</fieldset>
+				{#if strata}
+					<div class="grid">
+						<label class="select">
+							<span>Certainty filter</span>
+							<select bind:value={page.form.certainty}>
+								<option value="low">All but Investigate</option>
+								<option value="medium">Medium and High</option>
+								<option value="high">High only</option>
+								<option value="any">Any, Investigate included</option>
+							</select>
+						</label>
+						<NumberInput
+							label="Risk aversion k"
+							bind:value={page.form.risk_k}
+							min={0}
+							max={3}
+							step={0.1}
+							digits={1}
+							required
+							width="100%"
+							hint="Objective = cost + k × σ(cost)"
+							bind:valid={riskValid}
+						/>
+					</div>
+				{/if}
+			</details>
+		{/if}
 
 		<div class="grid">
 			<label class="select">
@@ -355,14 +385,21 @@ gives the value the shown run used and, for the blast and gas limits, today's me
 			{/if}
 		</details>
 
-		{#if !process}
-			<details>
-				<summary>
-					Controls held for the plan
-					<span class="count">{countSet(form.settings, CONTROL_FIELDS)} set</span>
-				</summary>
-				<div class="grid">
-					{#each CONTROL_FIELDS as f (f.key)}
+		<details>
+			<summary>
+				Controls held by the plan
+				<span class="count">{heldCount} set</span>
+			</summary>
+			<p class="muted">
+				Every mode holds these at the furnace’s recent values: the median of the 10-min means of the last hour
+				when the furnace ran steadily inside the bands, else of the last 3 h, the last 8 h or the 14-day
+				median. PCI is under the fixed fuels. The run reports each value with the highest it could be pushed
+				to; hot-blast pressure, hot blast and oxygen flow follow from the plan and are held to the blast
+				limits.
+			</p>
+			<div class="grid">
+				{#each CONTROL_FIELDS as f (f.key)}
+					<div title={cascadeNote(recentControl(recent, f.key)) || undefined}>
 						<OverrideField
 							spec={f}
 							value={form.settings[f.key] ?? null}
@@ -370,21 +407,16 @@ gives the value the shown run used and, for the blast and gas limits, today's me
 							onchange={setting}
 							{onvalid}
 						/>
-					{/each}
-				</div>
-			</details>
-		{/if}
+					</div>
+				{/each}
+			</div>
+			{#if recentRead}<p class="muted">{recentRead}</p>{/if}
+		</details>
 
 		<details>
 			<summary>
 				Day limits
-				<span class="count"
-					>{countSet(
-						form.limits,
-						process ? [...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS] : SLAG_LIMIT_FIELDS
-					)}
-					set</span
-				>
+				<span class="count">{countSet(form.limits, limitFields)} set</span>
 			</summary>
 			<h3>Charging and slag</h3>
 			<div class="grid">
@@ -398,20 +430,23 @@ gives the value the shown run used and, for the blast and gas limits, today's me
 					/>
 				{/each}
 			</div>
-			{#if process}
-				<h3>Blast and gas</h3>
-				<div class="grid">
-					{#each PROCESS_LIMIT_FIELDS as f (f.key)}
-						<OverrideField
-							spec={f}
-							value={form.limits[f.key] ?? null}
-							hint={hint(f, 'limits', f.today ? (today?.[f.today] as number | null | undefined) : null)}
-							onchange={limit}
-							{onvalid}
-						/>
-					{/each}
-				</div>
-			{/if}
+			<h3>Blast and gas</h3>
+			<p class="muted">
+				Every mode, a fixed production included, keeps hot blast, oxygen flow, hot-blast pressure and the
+				pressure drop within these limits; the temperature, enrichment and top-pressure limits set how far
+				each held control could be pushed.
+			</p>
+			<div class="grid">
+				{#each PROCESS_LIMIT_FIELDS as f (f.key)}
+					<OverrideField
+						spec={f}
+						value={form.limits[f.key] ?? null}
+						hint={hint(f, 'limits', f.today ? (today?.[f.today] as number | null | undefined) : null)}
+						onchange={limit}
+						{onvalid}
+					/>
+				{/each}
+			</div>
 			<p class="muted">The fuel-rate band (BAND-01) is the fact register’s and cannot be changed here.</p>
 		</details>
 	</form>

@@ -2,8 +2,9 @@
  * Live model tab of the Blend & Fuel Optimiser (user decisions 12 Nov 2026): the energy model against the furnace,
  * from `GET /api/optimiser/live-model`. Pure builders: the data clock (age of the process tags, the charge record
  * and the taps), fuel and blast now (followed on `live.status`), the coke balance (charged coke of the last charges,
- * burnt and modelled coke of the newest 8-hour window), the hot-metal temperature from the tap filter (tiles, taps,
- * estimate and the forecast band, score and check), the coke lines of the hourly twin windows, the measured and
+ * burnt and modelled coke of the newest 8-hour window), the hot-metal temperature and the hot-metal Si from the tap
+ * filter (tiles, taps, estimate and the forecast band, score and check, and the fuel delivered by the charges as an
+ * input of both forecasts; user decision 30 Nov 2026), the coke lines of the hourly twin windows, the measured and
  * modelled ηCO and top-gas temperature, page 11's model check per shift, and the lines the plan panel shows beside a
  * result. Nothing is computed beyond formatting; every number comes from the API.
  */
@@ -18,6 +19,8 @@ export type LiveModelView = Schemas['LiveModelView'];
 export type LiveModelWindow = Schemas['LiveModelWindow'];
 export type HmtView = Schemas['HmtView'];
 export type HmtScore = Schemas['HmtScore'];
+export type SiView = Schemas['SiView'];
+export type FuelInput = Schemas['FuelInput'];
 export type CokeBalance = Schemas['CokeBalance'];
 export type ProcessNow = Schemas['ProcessNow'];
 export type ShiftCheck = Schemas['ShiftCheck'];
@@ -89,43 +92,76 @@ export function cokeSeries(view: LiveModelView | null | undefined, options: Coke
 	return out.filter(hasValue);
 }
 
-/** Hot-metal temperature in its one colour: the taps as points, the filter's estimate after each tap as a line and
- * its forecast from the newest tap to the horizon, dashed, with the ±1σ band of a tap; °C. */
-export function hmtSeries(view: LiveModelView | null | undefined): TimeSeries[] {
-	const hmt = view?.hmt;
-	const taps: TimePoint[] = (view?.taps ?? []).map((s) => [t(s.at), s.value]);
-	const estimate: TimePoint[] = (hmt?.estimate ?? []).map((e) => [t(e.at), e.value]);
-	const band = hmt?.band ?? [];
+interface TapPoint {
+	at: string;
+	value: number;
+}
+
+interface TapBandPoint extends TapPoint {
+	lo: number;
+	hi: number;
+}
+
+/** A tap quantity in its one colour: the taps as points, the filter's estimate after each tap as a line and its
+ * forecast from the newest tap to the horizon, dashed, with the ±1σ band of a tap. */
+function tapSeries(
+	id: string,
+	colour: 'series-hmt' | 'series-si',
+	taps: readonly TapPoint[],
+	estimate: readonly TapPoint[],
+	band: readonly TapBandPoint[]
+): TimeSeries[] {
 	const out: TimeSeries[] = [
 		{
-			id: 'hmt',
+			id,
 			label: 'Tap (measured)',
 			short: 'Tap',
-			colour: 'series-hmt',
+			colour,
 			marksOnly: true,
-			points: taps
+			points: taps.map((s) => [t(s.at), s.value])
 		},
 		{
-			id: 'hmt_estimate',
+			id: `${id}_estimate`,
 			label: 'Estimate after each tap',
 			short: 'Estimate',
-			colour: 'series-hmt',
-			points: estimate
+			colour,
+			points: estimate.map((e) => [t(e.at), e.value])
 		},
 		{
-			id: 'hmt_forecast',
+			id: `${id}_forecast`,
 			label: 'Forecast',
-			colour: 'series-hmt',
+			colour,
 			dashed: true,
 			points: band.map((b) => [t(b.at), b.value]),
 			band: {
 				label: '±1σ of a tap',
-				fill: 'series-hmt-band',
+				fill: `${colour}-band`,
 				points: band.map((b) => [t(b.at), b.lo, b.hi])
 			}
 		}
 	];
 	return out.filter(hasValue);
+}
+
+/** Hot-metal temperature in its one colour: the taps as points, the filter's estimate after each tap as a line and
+ * its forecast from the newest tap to the horizon, dashed, with the ±1σ band of a tap; °C. */
+export function hmtSeries(view: LiveModelView | null | undefined): TimeSeries[] {
+	const hmt = view?.hmt;
+	return tapSeries('hmt', 'series-hmt', view?.taps ?? [], hmt?.estimate ?? [], hmt?.band ?? []);
+}
+
+/** Hot-metal Si in its one colour, as the temperature: taps, estimate and the dashed forecast with its band; %. */
+export function siSeries(view: LiveModelView | null | undefined): TimeSeries[] {
+	const si = view?.si;
+	return tapSeries('si', 'series-si', si?.taps ?? [], si?.estimate ?? [], si?.band ?? []);
+}
+
+/** BAND-03 of the fact register, shaded across the Si chart. */
+export function siPlantBand(view: LiveModelView | null | undefined): PlantBand | undefined {
+	const b = view?.si?.plant_band;
+	return b
+		? { lo: b.lo, hi: b.hi, label: `${b.fact} ${formatNumber(b.lo, 2)}–${formatNumber(b.hi, 2)} %` }
+		: undefined;
 }
 
 /** BAND-02 of the fact register, shaded across the HMT chart. */
@@ -229,19 +265,6 @@ export function clockItems(
 	});
 }
 
-/** One line for the plan panel: `Live inputs as of: process tags 13:22 · charge record to 12:56 (received 12:59) ·
- * taps to 12:39 (received 13:08), IST.` */
-export function asOfLine(view: LiveModelView | null | undefined): string {
-	const parts = (view?.clock?.sources ?? []).map((s) => {
-		const newest = date(s.newest);
-		if (!newest) return `${s.label.toLowerCase()}: no record`;
-		const received = date(s.received);
-		const name = s.key === 'process' ? 'process tags' : s.key === 'charges' ? 'charge record to' : 'taps to';
-		return `${name} ${istTime(newest)}${received ? ` (received ${istTime(received)})` : ''}`;
-	});
-	return parts.length ? `Live inputs as of: ${parts.join(' · ')}, IST.` : '';
-}
-
 // ------------------------------------------------------------------------------------------------ tiles
 /** A readout of the tab: value with unit, an optional ± spread, a note and a status with icon and word. */
 export interface LiveTile {
@@ -256,7 +279,7 @@ export interface LiveTile {
 	note?: string;
 	status?: StatusKind;
 	statusLabel?: string;
-	series?: 'trace' | 'forge' | 'charged' | 'hmt';
+	series?: 'trace' | 'forge' | 'charged' | 'hmt' | 'si';
 }
 
 /** The process readings with the newer values of a `live.status` event laid over them (PCI in t/h re-derived). */
@@ -386,8 +409,35 @@ export function cokeTiles(view: LiveModelView | null | undefined): LiveTile[] {
 	];
 }
 
-/** Hot-metal temperature: the newest tap, the estimate now, the next tap with the chance of a cold tap, and the
- * temperature one horizon ahead; °C with ±1σ. */
+/** The fuel delivered by the charges that reach the lower furnace by the next tap, against the charges before them,
+ * with what it adds to that tap. No tile when the forecast has no fuel input. */
+export function fuelTile(
+	fuel: FuelInput | null | undefined,
+	effect: number | null | undefined,
+	unit: string,
+	digits: number
+): LiveTile | null {
+	if (!fuel) return null;
+	const d = fuel.deviation_kg_thm;
+	const band = `charges ${formatNumber(fuel.lo_h, 0)}–${formatNumber(fuel.hi_h, 0)}${UNIT_SPACE}h before it against the ${formatNumber(fuel.ref_h, 0)}${UNIT_SPACE}h before`;
+	return {
+		key: 'fuel',
+		label: 'Fuel delivered',
+		value: d ?? null,
+		unit: 'kg/tHM',
+		digits: 1,
+		note: isNumber(d)
+			? `${isNumber(effect) ? `${formatSigned(effect, digits)}${UNIT_SPACE}${unit} on the next tap · ` : ''}${band}`
+			: 'too few charges before the band'
+	};
+}
+
+function withFuel(tiles: LiveTile[], fuel: LiveTile | null): LiveTile[] {
+	return fuel ? [...tiles, fuel] : tiles;
+}
+
+/** Hot-metal temperature: the newest tap, the estimate now, the next tap with the chance of a cold tap, the
+ * temperature one horizon ahead and, with the fuel input, the fuel delivered; °C with ±1σ. */
 export function hmtTiles(view: LiveModelView | null | undefined): LiveTile[] {
 	const h = view?.hmt;
 	const tap = h?.last_tap ?? null;
@@ -397,7 +447,7 @@ export function hmtTiles(view: LiveModelView | null | undefined): LiveTile[] {
 		h && isNumber(h.p_cold_next)
 			? `below ${formatQuantity(h.cold_tap_c, 0, '°C')}: ${h.p_cold_next < 0.005 ? `<1${UNIT_SPACE}%` : formatQuantity(100 * h.p_cold_next, 0, '%')}`
 			: '';
-	return [
+	const tiles: LiveTile[] = [
 		{
 			key: 'tap',
 			label: 'Last tap',
@@ -437,10 +487,65 @@ export function hmtTiles(view: LiveModelView | null | undefined): LiveTile[] {
 			note: 'what a tap would read'
 		}
 	];
+	return withFuel(tiles, fuelTile(h?.fuel, h?.fuel_effect_c, '°C', 1));
+}
+
+/** Hot-metal Si: the newest analysis, the estimate now, the next tap with the chance of a low Si, the Si one horizon
+ * ahead and, with the fuel input, the fuel delivered; % with ±1σ. Empty when the view carries no Si. */
+export function siTiles(view: LiveModelView | null | undefined): LiveTile[] {
+	const s = view?.si;
+	if (!s) return [];
+	const tap = s.last_tap ?? null;
+	const received = date(tap?.received);
+	const next = date(s.next_tap?.at);
+	const low = isNumber(s.p_low_next)
+		? `below ${formatQuantity(s.low_pct, 2, '%')}: ${s.p_low_next < 0.005 ? `<1${UNIT_SPACE}%` : formatQuantity(100 * s.p_low_next, 0, '%')}`
+		: '';
+	const tiles: LiveTile[] = [
+		{
+			key: 'tap',
+			label: 'Last tap',
+			value: tap?.value ?? null,
+			unit: '%',
+			digits: 2,
+			series: 'si',
+			note: tap
+				? `${istTime(new Date(t(tap.at)))} IST${received ? `, received ${istTime(received)}` : ''}`
+				: 'no analysis'
+		},
+		{
+			key: 'now',
+			label: 'Estimate now',
+			value: s.now?.value ?? null,
+			unit: '%',
+			digits: 2,
+			spread: s.now?.sd ?? null,
+			note: s.stale ? 'no recent tap: the long-run level' : 'from the analyses of the taps'
+		},
+		{
+			key: 'next',
+			label: 'Next tap',
+			value: s.next_tap?.value ?? null,
+			unit: '%',
+			digits: 2,
+			spread: s.next_tap?.sd ?? null,
+			note: [next ? `about ${istTime(next)} IST` : '', low].filter(Boolean).join(' · ')
+		},
+		{
+			key: 'ahead',
+			label: `In ${formatNumber(s.horizon_h, 0)} h`,
+			value: s.ahead?.value ?? null,
+			unit: '%',
+			digits: 2,
+			spread: s.ahead?.sd ?? null,
+			note: 'what a tap would read'
+		}
+	];
+	return withFuel(tiles, fuelTile(s.fuel, s.fuel_effect_pct, '%', 3));
 }
 
 /** The forecast's score against the last tap held, as a chip with icon and word (the first scored lead). */
-export function scoreChip(scores: readonly HmtScore[] | null | undefined): Chip {
+export function scoreChip(scores: readonly Pick<HmtScore, 'verdict'>[] | null | undefined): Chip {
 	const s = (scores ?? []).find((x) => x.verdict !== 'insufficient');
 	if (!s) return { kind: 'info', label: 'Forecast not yet scored' };
 	return s.verdict === 'better'
@@ -449,7 +554,7 @@ export function scoreChip(scores: readonly HmtScore[] | null | undefined): Chip 
 }
 
 /** The newest tap against the band, as a chip with icon and word. */
-export function checkChip(check: HmtView['check'] | null | undefined): Chip {
+export function checkChip(check: Pick<HmtView['check'], 'state' | 'rule'> | null | undefined): Chip {
 	if (!check || check.state === 'unknown') return { kind: 'info', label: 'No tap to check' };
 	if (check.state === 'ok') return { kind: 'ok', label: 'Newest tap inside the band' };
 	return {
@@ -464,27 +569,6 @@ export function modelStatusLine(view: LiveModelView | null | undefined): string 
 	const check = view?.shifts;
 	if (!check) return 'No shift record yet.';
 	return `Energy model over the last ${check.days} days: ${statsLine(check.energy)}.`;
-}
-
-/** The plan's coke next to the furnace now: plan (dry), charged now, burnt and modelled over the newest window. */
-export function planAgainstNow(
-	planCokeDry: number | null | undefined,
-	view: LiveModelView | null | undefined
-): LiveTile[] {
-	const [charged, burnt, model] = cokeTiles(view);
-	return [
-		{
-			key: 'plan',
-			label: 'Plan coke',
-			value: planCokeDry ?? null,
-			unit: 'kg/tHM',
-			digits: 1,
-			note: 'dry, two-zone energy balance'
-		},
-		charged!,
-		burnt!,
-		model!
-	];
 }
 
 /** When the first charge of a plan charged from `from` reaches the cohesive zone and the raceways (the newest

@@ -363,9 +363,9 @@ def test_the_llm_client_is_page_7s_with_a_time_limit_and_no_sdk_retries() -> Non
 @pytest.mark.parametrize(
     ("slot", "closed", "running"),
     [
-        ("2026-10-27 06:20", "2026-10-26_C", "2026-10-27_A"),
-        ("2026-10-27 14:20", "2026-10-27_A", "2026-10-27_B"),
-        ("2026-10-27 22:20", "2026-10-27_B", "2026-10-27_C"),
+        ("2026-10-27 06:05", "2026-10-26_C", "2026-10-27_A"),
+        ("2026-10-27 14:05", "2026-10-27_A", "2026-10-27_B"),
+        ("2026-10-27 22:05", "2026-10-27_B", "2026-10-27_C"),
         ("2026-10-28 02:00", "2026-10-27_B", "2026-10-27_C"),
     ],
 )
@@ -376,7 +376,7 @@ def test_the_shift_of_each_slot(slot: str, closed: str, running: str) -> None:
 
 def test_the_report_kinds_are_catalogued() -> None:
     shift, live = CATALOG["report.shift"], CATALOG["report.live"]
-    assert shift.schedule == ({6, 14, 22}, {20}) and shift.max_tries == 2 and shift.params is ShiftReportParams
+    assert shift.schedule == ({6, 14, 22}, {5}) and shift.max_tries == 2  # issue #335: 5 min after the shift and shift.params is ShiftReportParams
     assert live.schedule is None and live.role == "user" and live.params is LiveReportParams
     budget = reports.LLM_TRIES * reports.LLM_TIMEOUT_S + reports.LLM_RETRY_DELAY_S
     assert shift.timeout_s >= budget + 120 and live.timeout_s >= budget + 120  # LLM calls and the data fetch fit
@@ -418,7 +418,7 @@ def context(kind: str, rec: JobRecord | None, attempt: int = 1) -> JobContext:
 def test_the_scheduled_job_stores_the_closed_shift_without_narrative_when_the_llm_fails(store, monkeypatch) -> None:
     failing = FlakyLLM(failures=99)
     monkeypatch.setattr(reports, "narrative_client", failing)
-    slot = pd.Timestamp("2026-10-26 22:20", tz=IST).tz_convert("UTC").to_pydatetime()
+    slot = pd.Timestamp("2026-10-26 22:05", tz=IST).tz_convert("UTC").to_pydatetime()
     rec = job_record("report.shift", slot=slot)
     out = asyncio.run(report_kinds.shift(context("report.shift", rec), ShiftReportParams()))
     assert out["shift_key"] == "2026-10-26_B" and out["kind"] == "closed" and out["stored"]

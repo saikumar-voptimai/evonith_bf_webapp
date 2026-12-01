@@ -122,23 +122,51 @@ def test_the_decks_other_effects_are_reproduced(deck, base) -> None:
     assert round(d("o2_per_air", "top_gas_c")) == -6
 
 
+SHIPPED_CAL = os.path.join(os.path.dirname(__file__), "..", "src", "assets", "burden_engine")
+SHIPPED_CAL = os.path.join(SHIPPED_CAL, "cal_2z_jul_oct_2026.json")
+
+
+@pytest.fixture(scope="module")
+def register_levers():
+    """The register's COKE facts (v1.10, dry fuel basis): two-zone what-ifs on the shipped Jul-Oct 2026 calibration.
+    PCI and nut coke +10 kg/tHM dry (the service's levers are the masses injected and charged, so +10 dry is
+    +10 / (1 - moisture) of the calibration case); O2 +1 point of the hot blast; coke ash +1 % at fixed carbon -1 %."""
+    with open(SHIPPED_CAL, encoding="utf-8") as fh:
+        cal = json.load(fh)
+    b = whatif.forge_compute(cal, [])["base"]["inputs"]
+    case = cal["case"]
+    wet = {k: 1 - float(case[k]["moist_pct"]) / 100 for k in ("pci", "nut")}
+    o2 = b["o2_per_air"] / (1 + b["o2_per_air"])
+    levers = {
+        "COKE-01": {"pci_kg_thm": b["pci_kg_thm"] + 10 / wet["pci"]},
+        "COKE-02": {"nut_coke_kg_thm": b["nut_coke_kg_thm"] + 10 / wet["nut"]},
+        "COKE-03": {"hm_si_pct": b["hm_si_pct"] + 0.1},
+        "COKE-04": {"hmt_c": b["hmt_c"] + 10},
+        "COKE-05": {"hbt_c": b["hbt_c"] + 50},
+        "COKE-06": {"blast_moisture_g_nm3": b["blast_moisture_g_nm3"] + 5},
+        "COKE-07": {"o2_per_air": (o2 + 0.01) / (1 - o2 - 0.01)},
+        "COKE-08": {"production_t_h": b["production_t_h"] * 1.05},
+        "COKE-10": {"coke_ash_pct": b["coke_ash_pct"] + 1, "coke_fc_pct": b["coke_fc_pct"] - 1},
+        "COKE-14": {"shaft_efficiency": b["shaft_efficiency"] + 0.01},
+    }
+    out = whatif.forge_compute(cal, [{"name": k, "levers": v} for k, v in levers.items()])
+    return {c["name"]: c for c in out["cases"]}
+
+
 @pytest.mark.parametrize(
-    "name,fact",
-    [
-        ("pci_kg_thm", "COKE-01"),
-        ("nut_coke_kg_thm", "COKE-02"),
-        ("hm_si_pct", "COKE-03"),
-        ("hmt_c", "COKE-04"),
-        ("hbt_c", "COKE-05"),
-        ("blast_moisture_g_nm3", "COKE-06"),
-        ("production_t_h", "COKE-08"),
-        ("shaft_efficiency", "COKE-14"),
-    ],
+    "fact",
+    ["COKE-01", "COKE-02", "COKE-03", "COKE-04", "COKE-05", "COKE-06", "COKE-07", "COKE-08", "COKE-10", "COKE-14"],
 )
-def test_the_registers_coke_responses_are_reproduced(deck, name, fact) -> None:
-    """The register's COKE facts are the deck's two-zone what-ifs on the Jul-Oct 2026 calibration."""
-    value = load_register()[fact].value
-    assert deck[name]["two_zone"]["d_coke_kg_thm"] == pytest.approx(value, abs=0.06)
+def test_the_registers_coke_responses_are_reproduced(register_levers, fact) -> None:
+    case = register_levers[fact]
+    assert case["status"] == "ok" and not case["warnings"]
+    assert case["two_zone"]["d_coke_kg_thm"] == pytest.approx(load_register()[fact].value, abs=0.06)
+
+
+def test_the_registers_fuel_responses_are_per_dry_kilogram(register_levers) -> None:
+    """COKE-01 / COKE-02: replacement ratios of 0.88 and 1.00 kg dry coke per kg dry coal and dry nut coke."""
+    assert register_levers["COKE-01"]["two_zone"]["d_coke_kg_thm"] == pytest.approx(-8.79, abs=0.02)
+    assert register_levers["COKE-02"]["two_zone"]["d_coke_kg_thm"] == pytest.approx(-9.99, abs=0.02)
 
 
 def test_each_lever_reaches_its_model_only(deck) -> None:
@@ -153,12 +181,12 @@ def test_each_lever_reaches_its_model_only(deck) -> None:
 def test_the_register_version_and_its_bands_are_those_in_force(cal, monkeypatch) -> None:
     monkeypatch.setattr(register, "_source", None)  # the file alone
     out = whatif.forge_compute(cal, [{"name": "hot", "levers": {"hmt_c": 1530.0}}])
-    assert out["facts_version"] == load_register().label == "1.8"
+    assert out["facts_version"] == load_register().label == "1.10"
     assert out["cases"][0]["warnings"] == ["HMT 1,530 °C is outside BAND-02 (1,440–1,520 °C)."]
-    approved = ApprovedOverlay(3, "1.8", {"BAND-02": {"band": [1440, 1540]}}, "h3")
+    approved = ApprovedOverlay(3, "1.10", {"BAND-02": {"band": [1440, 1540]}}, "h3")
     monkeypatch.setattr(register, "_source", lambda: approved)  # an approved overlay in force (SV-4.2)
     out = whatif.forge_compute(cal, [{"name": "hot", "levers": {"hmt_c": 1530.0}}])
-    assert out["facts_version"] == "1.8 + overlay 3" and out["cases"][0]["warnings"] == []
+    assert out["facts_version"] == "1.10 + overlay 3" and out["cases"][0]["warnings"] == []
 
 
 def test_eta_and_coke_chemistry_levers(cal) -> None:
@@ -210,7 +238,9 @@ def test_strata_forced_blends_reproduce_the_case_report(cal, strata_inputs) -> N
     assert {b["id"]: round(b["share_pct"], 6) for b in jul_oct["blend"]} == {
         "sinter_sp_02": 64.0, "lloyds_clo": 25.0, "lloyds_pellet": 11.0}  # fmt: skip
     assert jul_oct["status"] == "ok" and jul_oct["settings"]["pci_kg_thm"] == 190.0
-    assert pci["settings"]["pci_kg_thm"] == 200.0 and pci["coke_kg_thm"] < cheapest["coke_kg_thm"] - 7
+    # a case's PCI is the plant's coal rate, dry: the plan holds it as injected (the settings a result states)
+    assert pci["settings"]["pci_kg_thm"] == pytest.approx(200.0 / (1 - cal["case"]["pci"]["moist_pct"] / 100))
+    assert pci["settings"]["pci_kg_thm"] > 202.0 and pci["coke_kg_thm"] < cheapest["coke_kg_thm"] - 7
     assert unknown["status"] == "infeasible" and "foo" in unknown["error"]
     assert {r.get("facts_version") for r in (cheapest, forced, jul_oct, pci)} == {load_register().label}
     assert cheapest["certainty"] == "Held" and cheapest["coke_sd_kg_thm"] is None
@@ -354,9 +384,9 @@ def test_the_forge_job_stores_each_result_with_its_case(twin, monkeypatch, cal) 
         job_id="j7", kind=CATALOG["whatif.forge"], attempt=1, store=Jobs(), bus=MemoryEventBus(), pool=None
     )
     out = asyncio.run(HANDLERS["whatif.forge"](job, params))
-    assert out["stored"] == [a["id"]] and out["facts_version"] == "1.8" and out["kind"] == "forge"
+    assert out["stored"] == [a["id"]] and out["facts_version"] == "1.10" and out["kind"] == "forge"
     (case,) = whatif.list_cases(twin, "alice")
     run = whatif.ForgeCaseRun.model_validate(case["forge_run"])
-    assert run.job_id == "j7" and run.facts_version == "1.8" and run.basis.calibration == "reference"
+    assert run.job_id == "j7" and run.facts_version == "1.10" and run.basis.calibration == "reference"
     assert run.result.two_zone.d_coke_kg_thm == pytest.approx(-8.7, abs=0.05)
     assert run.base.two_zone.coke_kg_thm == pytest.approx(305.5, abs=0.05)

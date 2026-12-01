@@ -49,23 +49,48 @@ class SelfTestParams(BaseModel):
 
 
 class OptimiserSettings(BaseModel):
-    """Furnace controls and thermal targets of a run that replace page 11's defaults (the regime's medians, the page
-    config's targets, the regime's PCI and nut coke, today's Open-Meteo blast moisture). Unset fields keep the
-    default."""
+    """Furnace controls and thermal targets of a run that replace the defaults (the recent controls of
+    ``services.recent_controls``: last 1 h, else 3 h, else 8 h, else the 14-day median; the page config's targets, the
+    configured nut-coke rate, today's Open-Meteo blast moisture). Unset fields keep the default."""
 
     model_config = {"extra": "forbid"}
 
     hmt_c: float | None = Field(None, ge=1400, le=1600, description="Hot-metal temperature target (BAND-02), °C")
     hm_si_pct: float | None = Field(None, ge=0.1, le=1.5, description="Hot-metal Si target (BAND-03), %")
-    pci_kg_thm: float | None = Field(None, ge=0, le=260, description="PCI as injected (fixed input), kg/tHM")
-    nut_coke_kg_thm: float | None = Field(None, ge=0, le=150, description="Nut coke as charged (fixed input), kg/tHM")
+    pci_kg_thm: float | None = Field(
+        None,
+        ge=0,
+        le=260,
+        description="PCI, dry (fixed input: the plant's coal rate, which the bound applies to; the engine injects it "
+        "at the coal moisture of the calibration), kg/tHM",
+    )
+    nut_coke_kg_thm: float | None = Field(
+        None,
+        ge=0,
+        le=150,
+        description="Nut coke, dry (fixed input: the plant's nut-coke rate; the engine charges it at the nut-coke "
+        "moisture of the calibration), kg/tHM",
+    )
     blast_moisture_g_nm3: float | None = Field(None, ge=0, le=40, description="Blast moisture (DATA-11), g/Nm³")
     hbt_c: float | None = Field(None, ge=900, le=1300, description="Hot-blast temperature, °C")
     o2_per_air: float | None = Field(
         None, ge=0, le=0.12, description="Oxygen enrichment on the model basis, Nm³ O₂ per Nm³ air"
     )
-    hot_blast_pressure_bar_g: float | None = Field(None, ge=1, le=4, description="Hot-blast pressure, bar g")
+    hot_blast_pressure_bar_g: float | None = Field(
+        None,
+        ge=1,
+        le=4,
+        description="Hot-blast pressure ceiling of a run with controls 'limits' (with held controls the plan computes "
+        "the pressure its blast needs within hot_blast_pressure_max_bar_g and top pressure + dp_max_bar), bar g",
+    )
     top_pressure_bar_g: float | None = Field(None, ge=0.5, le=2.5, description="Top pressure, bar g")
+    steam_t_h: float | None = Field(
+        None,
+        ge=0,
+        le=20,
+        description="Steam injected into the cold blast (held in the plan as g per Nm³ of hot blast at the recent "
+        "hot blast; enters the balance and RAFT as blast moisture), t/h",
+    )
 
 
 class OptimiserLimits(BaseModel):
@@ -149,6 +174,13 @@ class OptimiserRunParams(BaseModel):
         0.0, ge=0, le=3, description="STRATA-ω risk aversion: objective = cost + k × σ(cost), dimensionless"
     )
     auto: bool = Field(False, description="Also run the three decision settings of auto mode (STRATA-ω)")
+    controls: Literal["held", "limits"] = Field(
+        "held",
+        description="held (default, user decision 1 Dec 2026): every mode holds hot-blast temperature, O₂ per air, "
+        "top pressure, PCI and steam at the recent values or the request's, and a fixed production is held to the "
+        "blast limits; limits: the case report's search (Step 1 and maximum production push hot-blast temperature "
+        "and the pressures to their limits and search oxygen; Step 2 without blast rows)",
+    )
     calibration: Literal["day", "live", "reference"] = Field(
         "day",
         description=(
@@ -220,7 +252,7 @@ class ShiftReportParams(BaseModel):
         pattern=r"^\d{4}-\d{2}-\d{2}_[ABC]$",
         description=(
             "Shift to report, YYYY-MM-DD_A|B|C (IST date of its start); default: the shift that ended before the "
-            "schedule slot (C at 06:20, A at 14:20, B at 22:20), else before now"
+            "schedule slot (C at 06:05, A at 14:05, B at 22:05), else before now"
         ),
     )
     narrative: bool = Field(True, description="Also write the LLM narrative (one retry on failure)")
@@ -714,7 +746,9 @@ register(
         max_tries=2,  # data sources unavailable: once more 5 min later (an LLM failure does not fail the job)
         retry_delay_s=300,
         params=ShiftReportParams,
-        schedule=({6, 14, 22}, {20}),
+        # 5 min after the shift ends (issue #335; was HH:20): data published later (the last hour's charge record,
+        # late taps) is in a regenerated report only
+        schedule=({6, 14, 22}, {5}),
         description=(
             "The FurnaceMind Reports tab's report of the shift that has just closed (C, A, B) with the LLM narrative "
             "(one retry; stored without narrative when the LLM fails) into twin.shift_report (SV-2.3)."

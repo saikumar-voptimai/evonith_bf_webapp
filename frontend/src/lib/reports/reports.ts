@@ -23,7 +23,7 @@ export type { ShiftLetter };
 export const REPORT_JOB_KINDS = ['report.shift', 'report.live'] as const;
 export const SHIFT_LETTERS: readonly ShiftLetter[] = ['A', 'B', 'C'];
 /** Schedule of `report.shift` (IST): the shift that closed 20 min earlier. */
-export const REPORT_SLOTS = '06:20, 14:20 and 22:20';
+export const REPORT_SLOTS = '06:05, 14:05 and 22:05';
 /** The newest report is delayed past one missed slot (8 h + 30 min) and stale past two. */
 export const LIST_WARN_MIN = 8 * 60 + 30;
 export const LIST_STALE_MIN = 16 * 60 + 30;

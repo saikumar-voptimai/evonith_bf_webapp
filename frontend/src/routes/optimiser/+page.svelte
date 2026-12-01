@@ -31,6 +31,7 @@
 	import { jobErrorText } from '#lib/live/jobs.svelte.ts';
 	import BlendPanel from '#lib/optimiser/BlendPanel.svelte';
 	import CommentaryPanel from '#lib/optimiser/CommentaryPanel.svelte';
+	import ControlsPanel from '#lib/optimiser/ControlsPanel.svelte';
 	import DetailsPanel from '#lib/optimiser/DetailsPanel.svelte';
 	import FrontierPanel from '#lib/optimiser/FrontierPanel.svelte';
 	import LiveModelPanel from '#lib/optimiser/LiveModelPanel.svelte';
@@ -88,6 +89,8 @@
 				: (result.plan ?? null)
 			: null
 	);
+
+	const main = $derived(!!result && plan === result.plan);
 
 	// ------------------------------------------------------------------------- the yard inputs (page 9)
 	const inputs = new PlanPage();
@@ -150,12 +153,19 @@
 		if (!resultTabs.some((t) => t.id === tab)) tab = 'blend';
 	});
 	const links = legacyLinks();
+
+	// A fixed production the blast limits do not allow: its attainable production as the form's target (supervisors).
+	function useTarget(t: number): void {
+		opt.form.mode = 'step2';
+		opt.form.production_t_d = t;
+		toasts.ok('Target set', `Fixed production at ${t.toLocaleString('en-IN')} t/d; run the optimiser above.`);
+	}
 </script>
 
 <div class="optimiser">
 	<ConstraintsPanel page={inputs} {result} canEdit={supervisor} {admin} />
 
-	<RunPanel page={opt} shown={result} canRun={supervisor} />
+	<RunPanel page={opt} shown={result} canRun={supervisor} {admin} />
 
 	<section class="results" aria-label="Result of the shown run">
 		<div class="bar">
@@ -184,7 +194,7 @@
 			<Panel title="Result" icon={Lightbulb} tone="cream">
 				<EmptyState
 					title="No optimiser run stored yet"
-					message="Set the inputs and run the optimiser. Fixed production with Fixed-ω takes seconds; the cheapest production level and maximum production search output and oxygen and take minutes."
+					message="Set the inputs and run the optimiser. A fixed production takes about a minute with STRATA-ω; the cheapest production level and maximum production search the output and take several minutes."
 				/>
 			</Panel>
 			<LiveModelPanel model={liveModel} />
@@ -204,6 +214,9 @@
 					message={`${result.error ?? 'No plan was stored.'} Finished ${finished ? istDateTime(finished) : '—'} IST. Relax a limit or a share bound and run again.`}
 				/>
 			</Panel>
+			{#if result.controls?.length || result.attainable}
+				<ControlsPanel {result} updatedAt={finished} onuse={supervisor ? useTarget : undefined} />
+			{/if}
 		{:else}
 			<PlanPanels
 				{result}
@@ -251,6 +264,9 @@
 					</div>
 				{/snippet}
 			</PlanPanels>
+			{#if main}
+				<ControlsPanel {result} updatedAt={finished} />
+			{/if}
 			<Tabs label="Result sections" tabs={resultTabs} bind:value={tab}>
 				{#snippet panel(id)}
 					<div class="tab-body">

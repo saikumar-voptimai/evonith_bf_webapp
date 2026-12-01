@@ -89,6 +89,7 @@ def world():
         mp.setattr(sources, "fetch_10min", lambda start, end, fields, cache_dir, refresh_minutes: m10.copy())
         mp.setattr(sources, "fetch_hm_slag", lambda start, end: hm.copy())
         mp.setattr(sources, "fetch_dpr_daily", lambda start, end: dpr.copy())
+        mp.setattr(sources, "fetch_fuel_moisture", lambda start: pd.DataFrame())  # a database read: none in a test
         mp.setattr(svc, "fetch_offline_samples", lambda start: (lab.copy(), charged.copy()))
         mp.setattr(svc, "material_names", lambda: dict(NAMES))
         clear_all()
