@@ -139,7 +139,7 @@ describe('OptimiserPage', () => {
 		await vi.waitFor(() => expect(page.result.data?.run_id).toBe(step2.run_id));
 		expect(page.selected).toBe(step2.run_id);
 		expect(page.form.mode).toBe('step2');
-		expect(page.form.omega_mode).toBe('fixed');
+		expect(page.form.omega_mode).toBe('strata'); // the default since issue #336
 		expect(page.reference.data?.facts_version).toBe(fixture.reference.facts_version);
 		expect(page.inputs.data?.source).toBe('yaml');
 		expect(page.commentary.data).toBeNull();
@@ -156,14 +156,14 @@ describe('OptimiserPage', () => {
 		await vi.waitFor(() => expect(page.result.data?.run_id).toBe(step1.run_id));
 		// the form keeps Fixed production whatever run is shown (user decision 12 Nov 2026)
 		expect(page.form.mode).toBe('step2');
-		expect(page.form.omega_mode).toBe('fixed');
+		expect(page.form.omega_mode).toBe('strata'); // the default since issue #336
 		page.form.production_t_d = 2300;
 		page.form.settings['hmt_c'] = 1480;
 		await page.run();
 		expect(api.startRun).toHaveBeenCalledWith({
 			mode: 'step2',
-			omega_mode: 'fixed',
-			certainty: 'any',
+			omega_mode: 'strata',
+			certainty: 'low',
 			risk_k: 0,
 			auto: false,
 			calibration: 'day',

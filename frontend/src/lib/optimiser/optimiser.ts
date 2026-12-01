@@ -362,7 +362,7 @@ export function dustRowWithOverrides(row: DustRow, over: DustOverride | undefine
 export function defaultForm(mode: Mode = 'step2'): RunForm {
 	return {
 		mode,
-		omega_mode: 'fixed', // Fixed-ω is the default (user decision 11 Nov 2026)
+		omega_mode: 'strata', // STRATA-ω is the default (issue #336; Fixed-ω from 11 Nov 2026), Fixed-ω for admins
 		certainty: 'low',
 		risk_k: 0,
 		calibration: 'day',
@@ -653,6 +653,8 @@ export interface Tile {
 	band?: { lo: number; hi: number };
 	status?: StatusKind;
 	statusLabel?: string;
+	/** ± after the value (σ of a STRATA-ω coke). */
+	spread?: number | null;
 }
 
 const delta = (a: number | null | undefined, b: number | null | undefined): number | null =>
@@ -700,6 +702,17 @@ export function overviewTiles(result: OptimiserResult, plan: PlanView): Tile[] {
 			unit: '%',
 			digits: 1,
 			note: `Wet; ${formatQuantity(plan.ferrous_kg_thm, 0, 'kg/tHM')} ferrous`
+		},
+		// the coke the blend needs: the one coke of the plan panel (issue #336; charged, burnt and modelled coke are
+		// on the Live model tab)
+		{
+			label: 'Plan coke, dry',
+			value: plan.fuel.coke_dry_kg_thm,
+			unit: 'kg/tHM',
+			digits: 1,
+			spread: plan.fuel.coke_sigma_kg_thm ?? null,
+			delta: vsToday(delta(plan.fuel.coke_dry_kg_thm, today?.fuel.coke_dry_kg_thm), 0.005),
+			note: `Required by the blend, two-zone energy balance; ${formatQuantity(plan.fuel.coke_wet_kg_thm, 1, 'kg/tHM')} as charged`
 		}
 	];
 	const s = saving(plan, today);
@@ -719,14 +732,6 @@ export function overviewTiles(result: OptimiserResult, plan: PlanView): Tile[] {
 			unit: '%',
 			digits: 1,
 			note: `${formatSigned0(plan.production_t_d - todayT)} t/d (${formatNumber(todayT, 0)} to ${formatNumber(plan.production_t_d, 0)})`
-		});
-	} else {
-		tiles.push({
-			label: 'Coke rate, dry',
-			value: plan.fuel.coke_dry_kg_thm,
-			unit: 'kg/tHM',
-			digits: 2,
-			note: `${formatQuantity(plan.fuel.coke_wet_kg_thm, 2, 'kg/tHM')} as charged`
 		});
 	}
 	return tiles;

@@ -1,7 +1,7 @@
 """Shift reports (SV-2.3, #295): the FurnaceMind Reports tab's report of a shift, its data, tables and LLM narrative.
 
 Reports are written by the worker into ``twin.shift_report``: ``report.shift`` reports the shift that has just closed
-at 06:20, 14:20 and 22:20 IST; ``POST /api/reports/live`` queues ``report.live`` for the running shift and answers 202
+at 06:05, 14:05 and 22:05 IST; ``POST /api/reports/live`` queues ``report.live`` for the running shift and answers 202
 with the job, whose result names the report (``report_id``) once it is done. A report whose narrative failed after its
 retry is stored without it (``status`` no_narrative, ``narrative_status`` failed). Times are UTC unless named ``_ist``.
 

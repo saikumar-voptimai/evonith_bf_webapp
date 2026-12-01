@@ -252,7 +252,7 @@ class ShiftReportParams(BaseModel):
         pattern=r"^\d{4}-\d{2}-\d{2}_[ABC]$",
         description=(
             "Shift to report, YYYY-MM-DD_A|B|C (IST date of its start); default: the shift that ended before the "
-            "schedule slot (C at 06:20, A at 14:20, B at 22:20), else before now"
+            "schedule slot (C at 06:05, A at 14:05, B at 22:05), else before now"
         ),
     )
     narrative: bool = Field(True, description="Also write the LLM narrative (one retry on failure)")
@@ -746,7 +746,9 @@ register(
         max_tries=2,  # data sources unavailable: once more 5 min later (an LLM failure does not fail the job)
         retry_delay_s=300,
         params=ShiftReportParams,
-        schedule=({6, 14, 22}, {20}),
+        # 5 min after the shift ends (issue #335; was HH:20): data published later (the last hour's charge record,
+        # late taps) is in a regenerated report only
+        schedule=({6, 14, 22}, {5}),
         description=(
             "The FurnaceMind Reports tab's report of the shift that has just closed (C, A, B) with the LLM narrative "
             "(one retry; stored without narrative when the LLM fails) into twin.shift_report (SV-2.3)."

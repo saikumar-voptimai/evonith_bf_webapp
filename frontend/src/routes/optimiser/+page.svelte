@@ -165,7 +165,7 @@
 <div class="optimiser">
 	<ConstraintsPanel page={inputs} {result} canEdit={supervisor} {admin} />
 
-	<RunPanel page={opt} shown={result} canRun={supervisor} />
+	<RunPanel page={opt} shown={result} canRun={supervisor} {admin} />
 
 	<section class="results" aria-label="Result of the shown run">
 		<div class="bar">
@@ -194,7 +194,7 @@
 			<Panel title="Result" icon={Lightbulb} tone="cream">
 				<EmptyState
 					title="No optimiser run stored yet"
-					message="Set the inputs and run the optimiser. Fixed production with Fixed-ω takes seconds; the cheapest production level and maximum production search output and oxygen and take minutes."
+					message="Set the inputs and run the optimiser. A fixed production takes about a minute with STRATA-ω; the cheapest production level and maximum production search the output and take several minutes."
 				/>
 			</Panel>
 			<LiveModelPanel model={liveModel} />
