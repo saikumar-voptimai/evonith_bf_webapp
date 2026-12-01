@@ -228,7 +228,7 @@ Read from the environment or `.env` at the repo root (`scripts/dev.py` passes it
 | LLM | `LLM_PROVIDER`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (+ `_LOW_`/`_MEDIUM_`/`_HIGH_MODEL` and reasoning efforts), `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_API_MODE`, `LLM_MAX_TOKENS`, `MEMORY_*`, `SEMANTIC_MEMORY_*` |
 | Embeddings | `LOCAL_EMBEDDING_{PROVIDER,MODEL,DEVICE,DIM}`, `CLOUD_EMBEDDING_{PROVIDER,MODEL,API_KEY,DIM}` (`VOYAGE_API_KEY` fallback) |
 | Qdrant | `QDRANT_ENDPOINT` + `QDRANT_API_KEY` (cloud) or `QDRANT_URL` (local), `SHIFT_QDRANT_COLLECTION`, `KNOWLEDGE_QDRANT_COLLECTION`, `SKILL_QDRANT_COLLECTION`, `SEMANTIC_MEMORY_QDRANT_COLLECTION`, `FEEDBACK_QDRANT_COLLECTION` |
-| Models | `COKE_ENERGY_WEATHER_LIVE` (`0`: no Open-Meteo request), `COKE_ENERGY_TODAY` (fix the plan day), `BF_LIVE_PCI` (`0`: no live PCI default) |
+| Models | `COKE_ENERGY_WEATHER_LIVE` (`0`: no Open-Meteo request), `COKE_ENERGY_TODAY` (fix the plan day), `BF_LIVE_PCI` (`0`: no live PCI default), `BF_RECENT_CONTROLS` (`0`: no InfluxDB read of the optimiser's recent controls) |
 | Caddy (production) | `BF_SITE`, `BF_TLS`, `BF_HSTS`, `BF_SPA_ROOT`, `BF_API_UPSTREAM`, `BF_LEGACY_UPSTREAM`, `BF_HTTP_PORT`, `BF_HTTPS_PORT` |
 | Tests | `BURDEN_ENGINE_FAST`, `BF_TEST_REQUIRE_SERVICES`, `BF_TEST_DATABASE_URL` |
 

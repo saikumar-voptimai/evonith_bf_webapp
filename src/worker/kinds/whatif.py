@@ -86,6 +86,7 @@ def _strata_case(params: WhatIfStrataParams, cal: dict[str, Any], basis: dict[st
         settings=settings,
         plan_day=None if reference else basis["day"],
         calibration_info=(info, chosen),
+        controls="limits",  # the deck's columns: the day's controls as given, no blast rows (case report, COKE-01..)
     )
 
 

@@ -15,6 +15,27 @@ import type { OptimiserResult, RunSummary } from './optimiser.ts';
 const step2 = fixture.step2 as unknown as OptimiserResult;
 const step1 = fixture.step1 as unknown as OptimiserResult;
 const NEW_RUN = '5d0e2b7c-1a3f-4e6d-8b9a-0c1d2e3f4a5b';
+const recentNow: Schemas['RecentControlsNow'] = {
+	read_at: '2026-12-01T15:40:00Z',
+	newest: '2026-12-01T15:30:00Z',
+	error: null,
+	regime_period: ['2026-11-17', '2026-11-30'],
+	steam_g_per_nm3: 0,
+	calibration: 'day',
+	controls: {
+		hbt_c: {
+			key: 'hbt_c',
+			label: 'Hot-blast temperature',
+			unit: '°C',
+			held: true,
+			value: 1182,
+			source: 'last 1 h',
+			window_start: '2026-12-01T14:40:00Z',
+			window_end: '2026-12-01T15:40:00Z',
+			levels: [{ level: 'last 1 h', value: 1182, n: 6, expected: 6 }]
+		}
+	}
+};
 
 const summary = (id: string, mode: RunSummary['mode'], status: RunSummary['status'] = 'ok'): RunSummary => ({
 	id,
@@ -74,7 +95,8 @@ function fakeApi() {
 		})),
 		startRun: vi.fn(async () => ({ job: job('run-job', 'optimiser.run'), duplicate: false })),
 		commentary: vi.fn(async () => commentary),
-		startCommentary: vi.fn(async () => ({ job: job('c-job', 'optimiser.commentary'), duplicate: false }))
+		startCommentary: vi.fn(async () => ({ job: job('c-job', 'optimiser.commentary'), duplicate: false })),
+		recentControls: vi.fn(async () => recentNow)
 	} satisfies OptimiserApi;
 	return {
 		api,
@@ -121,6 +143,8 @@ describe('OptimiserPage', () => {
 		expect(page.reference.data?.facts_version).toBe(fixture.reference.facts_version);
 		expect(page.inputs.data?.source).toBe('yaml');
 		expect(page.commentary.data).toBeNull();
+		await vi.waitFor(() => expect(page.recent.data?.controls.hbt_c?.value).toBe(1182));
+		expect(api.recentControls).toHaveBeenCalledTimes(1);
 		stop();
 		expect(FakeSource.last().closed).toBe(true);
 	});
@@ -144,6 +168,7 @@ describe('OptimiserPage', () => {
 			auto: false,
 			calibration: 'day',
 			yard: 'live',
+			controls: 'held',
 			production_t_d: 2300,
 			settings: { hmt_c: 1480 }
 		});

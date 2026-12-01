@@ -92,6 +92,30 @@ burden_optimiser:
     # (docs/bmo_fuel_slag_si_findings.md). Used in the burnt-against-charged-coke tab's text only.
     descent_time_h: 6.5
 
+  recent_controls:
+    # The controls a plan holds (user decision 1 Dec 2026: recent values, every mode): the median of the 10-min means
+    # of the last 1 h; when that hour is not usable, of the last 3 h; then of the last 8 h; then the 14-day median of
+    # the stable shifts (the calibration's regime). The 1-h and 3-h levels need the furnace running in every 10-min
+    # bin, every value inside its band, the span steady (max - min of the 10-min means within `steady`) and
+    # `min_coverage` of the bins present; the 8-h level takes the running bins inside the band when they cover
+    # `min_coverage_8h` of the window. Hot-blast pressure is reported, not held: the plan computes the pressure its
+    # blast needs and keeps it within the hot-blast pressure and pressure-drop limits.
+    levels_h: [1, 3, 8]
+    bin_minutes: 10
+    min_coverage: 0.8
+    min_coverage_8h: 0.5
+    max_age_minutes: 30          # newest 10-min bin older than this: the InfluxDB levels are skipped
+    running_min_nm3h: 60000      # hot blast at or above this in a bin = the furnace running at production
+    tags:                        # key: [process_params field, band low, band high, steady (max - min), scale]
+                                 # band and steady in the control's unit = tag x scale (default 1)
+      hbt: [hot_blast_temp, 1000, 1300, 15]
+      hot_blast: [hot_blast_vol_nm3h, 60000, 140000, 5000]
+      o2_flow: [oxygen_flow, 0, 9000, 500]
+      pb: [hot_blast_press, 1.5, 3.5, 0.10]
+      pt: [top_press_avg, 0.8, 2.0, 0.08]
+      steam: [steam_injection, 0, 20, 0.5, 0.001]   # tag in kg/h, held in t/h
+      pci: [coal_rate_actual_value, 80, 320, 30]
+
   calibration:
     # Two-zone calibration (shaft efficiency, lower/upper-zone losses, r_H): medians over the stable shifts of the
     # previous N days from the Coke Energy pipeline; the shipped Jul-Oct 2026 calibration when there are too few.

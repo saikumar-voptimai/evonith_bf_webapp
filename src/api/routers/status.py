@@ -18,8 +18,10 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from api.auth import require_role
 from api.errors import ApiError
+from services import charge_balance as charge_balance_service
 from services import live_status
 from services import status as status_service
+from services.charge_balance import ChargeBalanceView
 from services.status import StatusSettings, StatusSnapshotView, StatusTrend
 
 log = logging.getLogger("api.status")
@@ -27,6 +29,20 @@ log = logging.getLogger("api.status")
 router = APIRouter(prefix="/api/status", tags=["status"], dependencies=[Depends(require_role("user"))])
 
 TrendInterval = Literal[status_service.TREND_INTERVALS]  # type: ignore[valid-type]  # 1h ... 24h from the catalogue
+
+
+@router.get(
+    "/charge-balance", response_model=ChargeBalanceView, summary="Hourly charge balance: burden Fe, hot metal, slag"
+)
+def charge_balance(
+    hours: Annotated[
+        int, Query(ge=1, le=charge_balance_service.MAX_HOURS, description="Hours of the charge record, h (default 24)")
+    ] = charge_balance_service.DEFAULT_HOURS,
+) -> ChargeBalanceView:
+    """Each hour of the charge record through the Blend Mix Optimiser's ledger (page 9's conventions, no DPR): burden
+    Fe (dry), Fe charged, model hot metal and slag per hour and per charge, beside the production tag and the tap
+    analyses (user decision 1 Dec 2026). Read from the hourly dataset, memoised on its write time."""
+    return charge_balance_service.read_view(hours)
 
 
 @router.get("/settings", response_model=StatusSettings, summary="Furnace status display rules")

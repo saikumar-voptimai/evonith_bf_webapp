@@ -18,8 +18,18 @@ any coefficient.
     objective) and, with the live yard, next to **today's charged blend** (last 24 h of `charge_data`) priced at the
     same output, HMT / Si target and controls.
   * Maximum production: the ceiling, the blend and controls that reach it, and what binds.
+* **Controls held (decision of 1 Dec 2026; SPA, API and worker runs).** Every mode holds hot-blast temperature,
+  O₂ per air, top pressure, PCI and steam at the furnace's recent values: the median of the last hour when the
+  furnace ran steadily inside the bands, else of the last 3 h, else the running hours of the last 8 h, else the
+  14-day median. The production modes do not push them to their limits; a fixed production is held to the blast
+  limits (hot-blast pressure within its maximum and top pressure + pressure-drop maximum, hot blast, oxygen flow) and,
+  when the target breaks them, the result gives the highest production the limits allow at the same controls. Each
+  run lists the controls it held with the highest value each could be pushed to and the limit that sets it; quote
+  these as "held at X (max pushable Y, set by Z)" rather than as recommendations to move a control. Steam adds to the
+  blast moisture of the balance and RAFT. Runs marked controls "limits" (the case report, page 11) push hot-blast
+  temperature and the pressures to their limits and search oxygen.
 * **Fixed inputs.** PCI and nut coke rates are inputs, not choices. Unless the operator overrides them, PCI is the
-  live tag's 1-h mean (else the regime median) and nut coke 70 kg/tHM (decision of 7 Nov 2026). Both inputs are the
+  recent coal rate (the cascade above; page 11: the live tag's 1-h mean; else the regime median) and nut coke 70 kg/tHM (decision of 7 Nov 2026). Both inputs are the
   plant's rates, dry: nut coke is charged at the nut-coke moisture of the calibration (70 dry is about 74 as
   charged) and PCI is injected with the coal's moisture (about 1.5 %). HMT and Si are targets the coke is solved for. Raw-material chemistry is each material's latest valid lab sample, not a window
   average (`yard.chemistry_mode: latest`).

@@ -117,11 +117,43 @@ def o2_levels(eng: Engine, s: Settings, L: Limits, n: int = 9) -> list[float]:
 
 
 # ---------------------------------------------------------------------------------------------- modes
+BLAST_ROWS = ("blast pressure", "blast volume", "oxygen flow")
+
+
+def blast_breaches(plan: Mapping[str, Any] | None, tol: float = 1e-3) -> list[str]:
+    """The blast rows a plan breaks (``Engine.violation`` keys with a breach above ``tol``)."""
+    viol = dict((plan or {}).get("viol") or {})
+    return [k for k in BLAST_ROWS if float(viol.get(k) or 0.0) > tol]
+
+
 def run_fixed(eng: Engine, prod_t_day: float, s: Settings, L: Limits) -> dict[str, Any]:
-    """Step 2: cheapest blend at a fixed production with fuel in the objective, and the ore + flux answer."""
+    """Step 2: cheapest blend at a fixed production with fuel in the objective, and the ore + flux answer.
+
+    With ``L.blast_limits`` (user decision 1 Dec 2026) the plan is held to the blast limits at the held controls
+    (``Engine.held_settings``). When the target breaks a blast limit, ``attainable`` is the maximum production the
+    limits allow with the same controls and blend options (``attainable_production``)."""
+    if L.blast_limits:
+        s = eng.held_settings(L, None, s)
     with_fuel = eng.min_cost(prod_t_day=prod_t_day, s=s, L=L, fuel=True)
     ore_only = eng.min_cost(prod_t_day=prod_t_day, s=s, L=L, fuel=False, z0=with_fuel["z"])
-    return dict(mode="fixed", with_fuel=with_fuel, ore_only=ore_only)
+    out = dict(mode="fixed", with_fuel=with_fuel, ore_only=ore_only, attainable=None)
+    breaks = blast_breaches(with_fuel) if L.blast_limits and not with_fuel["feasible"] else []
+    if breaks:
+        out["attainable"] = attainable_production(eng, s, L, breaks)
+    return out
+
+
+def attainable_production(eng: Engine, s: Settings, L: Limits, breaks: Sequence[str] = ()) -> dict[str, Any]:
+    """The highest production the limits allow with the controls of ``s`` held (maximum production at one oxygen
+    level, ``Engine.max_production``): t/d, the limits that bind there and that plan; ``P_tday`` None when no
+    production is feasible. The plan itself is not kept: its production, cost, coke and blast are."""
+    top = eng.max_production(replace(L, process=True, hold_controls=True), base=s, o2_grid=[s.O2_per_air])
+    if top is None:
+        return dict(P_tday=None, binding=[], breaks=list(breaks))
+    binding = [b for b in top.get("binding", []) if not b.startswith(("min share", "max share"))]
+    return dict(P_tday=float(top["P_tday"]), binding=binding, breaks=list(breaks), cost_total=float(top["cost"]["total"]),
+                coke_kg_thm=float(top["out"]["K"]), blast_nm3h=float(top["blast_nm3h"]),
+                Pb_needed=float(top["Pb_needed"]), O2_nm3h=float(top["O2_nm3h"]), feasible=bool(top["feasible"]))
 
 
 def run_today(inputs: Mapping[str, Any], cal: Mapping[str, Any], shares_wet: Mapping[str, float], prod_t_day: float,
@@ -141,7 +173,7 @@ def run_today(inputs: Mapping[str, Any], cal: Mapping[str, Any], shares_wet: Map
                fluxes=[dict(f, max_t_day=None) for f in inputs["fluxes"]])
     eng = Engine(inp, cal, facts=facts, materials=ids, bounds=bounds)
     Lt = replace(L, slag_max=1000.0, Al2O3_max=100.0, MgO_min=0.0, MgO_Al2O3_min=0.0, charges_per_h=99.0,
-                 process=False)
+                 process=False, blast_limits=False)
     return eng._try(s, prod_t_day / 24, Lt, True)
 
 
@@ -161,7 +193,9 @@ def run_cheapest_level(eng: Engine, s: Settings, L: Limits, *, search_o2: bool =
 
 
 def run_max(eng: Engine, s: Settings, L: Limits) -> dict[str, Any]:
-    r = eng.max_production(replace(L, process=True), base=s)
+    """Maximum production; with ``L.hold_controls`` at the held oxygen level only (no oxygen search)."""
+    grid = [s.O2_per_air] if L.hold_controls else None
+    r = eng.max_production(replace(L, process=True), base=s, o2_grid=grid)
     return dict(mode="max", result=r)
 
 
@@ -627,6 +661,13 @@ def relax_steps(eng: Engine, L: Limits, s: Settings) -> list[tuple[str, dict[str
         ("Charge mass +0.5 t", dict(L=dict(charge_t=L.charge_t + 0.5))),
         ("Hot blast +40 °C", dict(S=dict(HBT=s.HBT + 40.0))),
     ]
+    if L.blast_limits:   # the blast limits of a fixed production (user decision 1 Dec 2026)
+        steps += [
+            ("Hot-blast pressure limit +0.05 bar", dict(L=dict(Pb_max=L.Pb_max + 0.05))),
+            ("Pressure-drop limit +0.05 bar", dict(L=dict(dP_max=L.dP_max + 0.05))),
+            ("Hot-blast limit +2,000 Nm³/h", dict(L=dict(V_max=L.V_max + 2000.0))),
+            ("Oxygen-flow limit +200 Nm³/h", dict(L=dict(O2_flow_max=L.O2_flow_max + 200.0))),
+        ]
     for v in eng.fer:
         if v.lo > 0:
             steps.append((f"{v.name} floor −2 pt", dict(bounds={v.id: (max(0.0, v.lo - 2), v.hi)})))
@@ -642,7 +683,10 @@ def _relaxed(eng: Engine, s: Settings, prod_t_day: float, L: Limits, ch: Mapping
         e = Engine(eng.inp, eng.cal, facts=eng.facts, materials=[v.id for v in eng.fer],
                    prices={v.id: v.price for v in eng.vars},
                    bounds={**{v.id: (v.lo, v.hi) for v in eng.fer}, **ch["bounds"]})
-    return e._try(replace(s, **ch.get("S", {})), prod_t_day / 24, replace(L, **ch.get("L", {})), True, z0=z0)
+    L2, s2 = replace(L, **ch.get("L", {})), replace(s, **ch.get("S", {}))
+    if L2.blast_limits:   # the blast-pressure ceiling follows the relaxed pressure limits
+        s2 = e.held_settings(L2, None, s2)
+    return e._try(s2, prod_t_day / 24, L2, True, z0=z0)
 
 
 def value_of_limits(eng: Engine, prod_t_day: float, s: Settings, L: Limits,

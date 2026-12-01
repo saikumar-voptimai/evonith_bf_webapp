@@ -404,6 +404,7 @@ def optimiser_fixture() -> dict[str, Any]:
         yard_basis="reference",
         settings=CASE_SETTINGS,
         cfg=cfg,
+        controls="limits",  # the case report's controls as given, Step 2 without blast rows (reproduced to 1e-6)
     )
     args = list(case.args)
     args[10] = svc.as_json(TODAY_SHARES)

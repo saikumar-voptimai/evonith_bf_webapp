@@ -5,14 +5,19 @@
  */
 import { describe, expect, it } from 'vitest';
 import openapi from '../api/openapi.json';
+import { formatRange } from '../format/number.ts';
 import { inlineParts } from '../reports/reports.ts';
 import fixture from './fixtures/result.json';
 import {
 	asCharged,
 	assumptionEffect,
 	blendTable,
+	attainableText,
+	cascadeText,
 	caseValue,
 	certaintyStatus,
+	controlHint,
+	controlRows,
 	chargingCells,
 	comparisons,
 	CONTROL_FIELDS,
@@ -391,7 +396,7 @@ describe('statuses and labels', () => {
 });
 
 describe('run form', () => {
-	it('sends only the values set; controls in Step 2, process limits in the production modes', () => {
+	it('sends only the values set; controls held and blast limits checked in every mode', () => {
 		const form = defaultForm('step2');
 		expect(runParams(form)).toEqual({
 			mode: 'step2',
@@ -400,22 +405,26 @@ describe('run form', () => {
 			risk_k: 0,
 			auto: false,
 			calibration: 'day',
-			yard: 'live'
+			yard: 'live',
+			controls: 'held' // user decision 1 Dec 2026
 		});
 		form.production_t_d = 2300;
-		form.settings = { hmt_c: 1480, hbt_c: 1200, hm_si_pct: null };
+		form.settings = { hmt_c: 1480, hbt_c: 1200, steam_t_h: 1.5, hm_si_pct: null };
 		form.limits = { slag_max_kg_thm: 345, blast_max_nm3h: 118000 };
 		expect(runParams(form)).toMatchObject({
 			production_t_d: 2300,
-			settings: { hmt_c: 1480, hbt_c: 1200 },
-			limits: { slag_max_kg_thm: 345 }
+			settings: { hmt_c: 1480, hbt_c: 1200, steam_t_h: 1.5 },
+			limits: { slag_max_kg_thm: 345, blast_max_nm3h: 118000 }
 		});
 		const p1 = runParams({ ...form, mode: 'step1', omega_mode: 'fixed' });
 		expect(p1.production_t_d).toBeUndefined();
-		expect(p1.settings).toEqual({ hmt_c: 1480 });
+		expect(p1.settings).toEqual({ hmt_c: 1480, hbt_c: 1200, steam_t_h: 1.5 });
 		expect(p1.limits).toEqual({ slag_max_kg_thm: 345, blast_max_nm3h: 118000 });
-		expect([p1.certainty, p1.risk_k]).toEqual(['any', 0]);
+		expect([p1.certainty, p1.risk_k, p1.controls]).toEqual(['any', 0, 'held']);
 		expect(countSet(form.settings, THERMAL_FIELDS)).toBe(1);
+		expect(countSet(form.settings, CONTROL_FIELDS)).toBe(2);
+		// the hot-blast pressure is computed by the plan, not held
+		expect(CONTROL_FIELDS.map((f) => f.key)).not.toContain('hot_blast_pressure_bar_g');
 	});
 
 	it('hints carry the shown run’s values and today’s medians', () => {
@@ -446,6 +455,91 @@ describe('run form', () => {
 		expect([PRODUCTION_FIELD.min, PRODUCTION_FIELD.max]).toEqual(
 			bounds('OptimiserRunParams', 'production_t_d')
 		);
+	});
+});
+
+describe('controls used (user decision 1 Dec 2026)', () => {
+	it('each held control with its max pushable value and source; computed blast against its limit', () => {
+		const rows = controlRows(step2.controls);
+		const by = Object.fromEntries(rows.map((r) => [r.key, r]));
+		expect(rows.map((r) => r.kind)).toEqual([...Array(5).fill('held'), ...Array(4).fill('computed')]);
+		expect(by.hbt_c!.used).toBe('1,188\u00a0°C (max 1,230\u00a0°C)');
+		expect(by.hbt_c!.by).toBe('Hot-blast temperature max');
+		expect(by.hbt_c!.source).toBe('set for this run');
+		expect(by.hbt_c!.cascade).toBe(''); // a value set for the run lists no spans
+		expect(by.steam_t_h!.used).toBe('0.00\u00a0t/h (max 1.81\u00a0t/h)');
+		expect(by.steam_t_h!.by).toBe('RAFT min');
+		expect(by.steam_t_h!.cascade).toBe(
+			'last 1 h, last 3 h, last 8 h: not read for the reference yard; 14-day median: not in the 14-day record'
+		);
+		expect(by.o2_per_air!.note).toMatch(/^enrichment tag 4\.16 %/);
+		expect(by.raft_c!.used).toBe(`2,212\u00a0°C (band ${formatRange(2100, 2350)}\u00a0°C)`);
+		expect(by.raft_c!.state).toBe('ok');
+		// the case report's Step 2 (controls as given, no blast rows) needs more blast than the pressure allows
+		expect(by.hot_blast_nm3h!.state).toBe('over');
+		expect(by.hot_blast_pressure_bar_g!.source).toBe('computed by the plan');
+		expect(step2.controls_mode).toBe('limits');
+	});
+
+	it('spans with one reason are listed together, only those before the span used', () => {
+		const spans = [
+			{ level: 'last 1 h', reason: 'not steady (PCI range 41 > 30 kg/tHM)' },
+			{ level: 'last 3 h', reason: 'not steady (PCI range 41 > 30 kg/tHM)' },
+			{ level: 'last 8 h', reason: null },
+			{ level: '14-day median', reason: null }
+		];
+		expect(cascadeText(spans, 'last 8 h')).toBe('last 1 h, last 3 h: not steady (PCI range 41 > 30 kg/tHM)');
+		expect(cascadeText(spans, 'last 1 h')).toBe('');
+		expect(cascadeText(spans, 'set for this run')).toBe('');
+	});
+
+	it('the form hint gives the recent value and its span, then the shown run’s', () => {
+		const spec = CONTROL_FIELDS[0]!;
+		const recent = {
+			read_at: '2026-12-01T15:40:00Z',
+			controls: {
+				hbt_c: {
+					key: 'hbt_c',
+					label: 'Hot-blast temperature',
+					unit: '°C',
+					held: true,
+					value: 1182,
+					source: 'last 1 h',
+					window_start: '2026-12-01T14:40:00Z',
+					window_end: '2026-12-01T15:40:00Z',
+					levels: []
+				}
+			}
+		} as unknown as Parameters<typeof controlHint>[1];
+		expect(controlHint(spec, recent, 1188.4, true)).toBe(
+			'Now 1,182\u00a0°C (last 1 h, 20:10–21:10 IST); set in the shown run 1,188\u00a0°C'
+		);
+		expect(controlHint(spec, null, null, false)).toBe('Empty: the recent value at run time');
+	});
+
+	it('a fixed production beyond the blast limits gives the production they allow', () => {
+		const r = {
+			...step2,
+			plan: null,
+			status: 'infeasible',
+			production_target_t_d: 2400,
+			attainable: {
+				production_t_d: 2365.4,
+				breaks: ['Hot-blast pressure', 'Hot blast'],
+				limited_by: ['blast pressure', 'blast volume', 'CaO/SiO₂ max'],
+				cost_rs_thm: 30412.2,
+				coke_dry_kg_thm: 296.81,
+				blast_nm3h: 117800,
+				hot_blast_pressure_needed_bar_g: 2.85
+			}
+		} as unknown as OptimiserResult;
+		const t = attainableText(r)!;
+		expect(t.title).toBe('2,400\u00a0t/d breaks the hot-blast pressure, hot blast limits');
+		expect(t.lines[0]).toBe(
+			'With the same controls the limits allow 2,365\u00a0t/d, limited by blast pressure, blast volume, CaO/SiO₂ max.'
+		);
+		expect(t.lines[1]).toMatch(/^There: cost 30,412\u00a0Rs\/tHM, coke 296\.8\u00a0kg\/tHM dry/);
+		expect(attainableText(step2)).toBeNull();
 	});
 });
 

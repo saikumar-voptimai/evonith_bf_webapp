@@ -250,7 +250,8 @@ def test_a_run_can_deduct_its_own_dust(api) -> None:
 
 @slow
 def test_step1_reproduces_case_4_of_the_case_report(api) -> None:
-    res = run_through_api(api, {"mode": "step1", **CASE})
+    # the case report's search: controls pushed to their limits, oxygen searched (controls "limits")
+    res = run_through_api(api, {"mode": "step1", **CASE, "controls": "limits"})
     assert res["plan"]["production_t_d"] == pytest.approx(2283, abs=3)
     assert res["plan"]["cost"]["total_rs_thm"] == pytest.approx(29900, abs=10)
     assert res["plan"]["process"]["hbt_c"] == pytest.approx(1230.0)
@@ -260,12 +261,55 @@ def test_step1_reproduces_case_4_of_the_case_report(api) -> None:
 
 @slow
 def test_maximum_production_reproduces_case_3_of_the_case_report(api) -> None:
-    res = run_through_api(api, {"mode": "max_production", **CASE})
+    res = run_through_api(api, {"mode": "max_production", **CASE, "controls": "limits"})
     plan = res["plan"]
     assert plan["production_t_d"] == pytest.approx(2404, abs=3)
     assert plan["cost"]["total_rs_thm"] == pytest.approx(30758, abs=10)
     assert "charging" in {b["limit"] for b in plan["binding"]}
     assert shares(plan)["lloyds_pellet"] == pytest.approx(19.5, abs=0.3)
+
+
+# ----------------------------------------------------------------------- held controls (user decision 1 Dec 2026)
+def test_step2_holds_the_controls_within_the_blast_limits(api) -> None:
+    """Every mode holds the controls; a fixed production is held to the blast limits. The case report's Step 2 needs
+    2.83 bar g, inside min(hot-blast pressure max, top pressure + pressure-drop max): the same plan, each held control
+    reported with its source and how far it could be pushed, the computed blast against its limits."""
+    res = run_through_api(api, {"mode": "step2", "production_t_d": 2270, **CASE})
+    assert res["status"] == "ok" and res["controls_mode"] == "held" and res["attainable"] is None
+    assert res["plan"]["cost"]["total_rs_thm"] == pytest.approx(30092, abs=10)
+    assert res["case"]["limits"]["blast_limits"] is True and res["case"]["limits"]["hold_controls"] is True
+    ctl = {c["key"]: c for c in res["controls"]}
+    assert [c["key"] for c in res["controls"] if c["kind"] == "held"] == [
+        "hbt_c", "o2_per_air", "top_pressure_bar_g", "pci_kg_thm", "steam_t_h"
+    ]  # fmt: skip
+    assert ctl["hbt_c"]["value"] == pytest.approx(1188.4) and ctl["hbt_c"]["source"] == "set for this run"
+    assert ctl["hbt_c"]["max_value"] == pytest.approx(1230.0) and ctl["hbt_c"]["max_by"] == "hot-blast temperature max"
+    assert ctl["steam_t_h"]["value"] == 0.0 and ctl["steam_t_h"]["max_by"] == "RAFT min"
+    pb = ctl["hot_blast_pressure_bar_g"]
+    assert pb["kind"] == "computed"
+    assert pb["value"] == pytest.approx(res["plan"]["process"]["hot_blast_pressure_needed_bar_g"])
+    assert pb["value"] <= pb["max_value"] + 1e-6
+
+
+def test_step2_beyond_the_blast_limits_gives_the_attainable_production(api) -> None:
+    res = run_through_api(api, {"mode": "step2", "production_t_d": 2450, **CASE})
+    assert res["status"] == "infeasible" and not res["plan"]["feasible"]  # the best infeasible blend, with its breaches
+    assert {v["limit"] for v in res["plan"]["violations"]} & {"blast pressure", "blast volume", "oxygen flow"}
+    a = res["attainable"]
+    assert a["breaks"] and set(a["breaks"]) <= {"Hot-blast pressure", "Hot blast", "Oxygen flow"}
+    assert 2200 < a["production_t_d"] < 2450 and a["hot_blast_pressure_needed_bar_g"] <= 2.85 + 1e-3
+    assert {c["key"] for c in res["controls"] if c["kind"] == "held"} >= {"hbt_c", "steam_t_h"}
+
+
+def test_steam_enters_the_blast_moisture_and_raft(api) -> None:
+    dry = run_through_api(api, {"mode": "step2", "production_t_d": 2270, **CASE})["plan"]
+    wet = run_through_api(
+        api, {"mode": "step2", "production_t_d": 2270, **CASE, "settings": CASE_SETTINGS | {"steam_t_h": 1.5}}
+    )["plan"]
+    g = wet["process"]["steam_g_nm3"]
+    assert wet["process"]["steam_t_h"] == pytest.approx(1.5, rel=0.05) and 10 < g < 16
+    assert wet["process"]["raft_c"] < dry["process"]["raft_c"] - 50
+    assert wet["fuel"]["coke_dry_kg_thm"] > dry["fuel"]["coke_dry_kg_thm"] + 5
 
 
 # ------------------------------------------------------------------------------------------------- requests
@@ -387,7 +431,7 @@ def test_a_failed_run_and_the_critical_assumptions_validate() -> None:
 
 UNITS = ("kg/tHM", "t/d", "t/h", "Rs/tHM", "Rs/t", "lakh Rs/d", "°C", "%", "count", "dimensionless", "charges/h",
          "t", "kg", "s", "bar g", "bar", "Nm³/h", "g/Nm³", "Nm³ O₂ per Nm³ air", "in the limit's unit",
-         "in the band's unit", "in the fact's unit")  # fmt: skip
+         "in the band's unit", "in the fact's unit", "in the control's unit")  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -396,7 +440,8 @@ UNITS = ("kg/tHM", "t/d", "t/h", "Rs/tHM", "Rs/t", "lakh Rs/d", "°C", "%", "cou
      "ShaftEfficiency", "NetworkSolves", "FrontierPoint", "ValueOfLimit", "CriticalAssumption", "BlendRow", "FluxRow",
      "BindingLimit", "Violation", "OptimiserSettings", "OptimiserLimits", "CommentaryView", "PlanLimits",
      "RunSettings", "TodayPoint", "RunCase", "YardMaterial", "YardFlux", "YardFuel", "PlanLead", "OptimiserReference",
-     "SlagBand", "RegisterBand", "FactRow", "ModelFactRow"],
+     "SlagBand", "RegisterBand", "FactRow", "ModelFactRow", "ControlSpan", "Attainable", "RecentControlsNow",
+     "ControlLevel", "ControlUsed", "RecentControl"],
 )  # fmt: skip
 def test_every_numeric_field_states_its_unit(schema) -> None:
     spec = build().openapi()["components"]["schemas"][schema]
@@ -553,7 +598,9 @@ def test_the_case_and_yard_of_a_run_are_served_in_the_api_names(api) -> None:
     res = run_through_api(api, {"mode": "step2", "production_t_d": 2270, **CASE, "limits": {"slag_max_kg_thm": 345}})
     case = res["case"]
     # the request's values, in the request's names; the nut coke also as the engine charges it
-    assert case["settings"] == pytest.approx(CASE_SETTINGS | {"nut_coke_wet_kg_thm": 70.0, "pci_wet_kg_thm": 190.0})
+    assert case["settings"] == pytest.approx(
+        CASE_SETTINGS | {"nut_coke_wet_kg_thm": 70.0, "pci_wet_kg_thm": 190.0, "steam_t_h": 0.0}
+    )
     assert case["settings_set"] == sorted(CASE_SETTINGS) and case["limits_set"] == ["slag_max_kg_thm"]
     assert case["limits"]["slag_max_kg_thm"] == 345.0 and case["limits"]["fuel_max_kg_thm"] == 600.0
     assert case["limits"]["process"] is False and case["certainty_filter"] is None  # Fixed-ω
