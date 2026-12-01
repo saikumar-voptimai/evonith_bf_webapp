@@ -57,9 +57,12 @@ progress on the stream).
 		/** The shown run: its values are the hints when it is of the form's mode. */
 		shown: OptimiserResult | null;
 		canRun: boolean;
+		/** Administrators see the advanced settings (shaft efficiency, certainty filter, risk aversion); every other
+		 * role runs STRATA-ω with its defaults (issue #336). */
+		admin?: boolean;
 	}
 
-	let { page, shown, canRun }: Props = $props();
+	let { page, shown, canRun, admin = false }: Props = $props();
 
 	const form = $derived(page.form);
 	const process = $derived(form.mode !== 'step2');
@@ -219,48 +222,50 @@ progress on the stream).
 		</fieldset>
 		<p class="muted">{modeNote}</p>
 
-		<details>
-			<summary>
-				Advanced settings
-				<span class="count">{strata ? 'STRATA-ω' : 'Fixed-ω'}</span>
-			</summary>
-			<fieldset class="choice">
-				<legend>Shaft efficiency</legend>
-				<label class={['option', !strata && 'on']}>
-					<input type="radio" name="omega" value="fixed" bind:group={page.form.omega_mode} />
-					<span>Fixed-ω (calibration, ASM-01; the default)</span>
-				</label>
-				<label class={['option', strata && 'on']}>
-					<input type="radio" name="omega" value="strata" bind:group={page.form.omega_mode} />
-					<span>STRATA-ω (blend-dependent, ASM-18)</span>
-				</label>
-			</fieldset>
-			{#if strata}
-				<div class="grid">
-					<label class="select">
-						<span>Certainty filter</span>
-						<select bind:value={page.form.certainty}>
-							<option value="low">All but Investigate</option>
-							<option value="medium">Medium and High</option>
-							<option value="high">High only</option>
-							<option value="any">Any, Investigate included</option>
-						</select>
+		{#if admin}
+			<details>
+				<summary>
+					Advanced settings
+					<span class="count">{strata ? 'STRATA-ω' : 'Fixed-ω'}</span>
+				</summary>
+				<fieldset class="choice">
+					<legend>Shaft efficiency</legend>
+					<label class={['option', strata && 'on']}>
+						<input type="radio" name="omega" value="strata" bind:group={page.form.omega_mode} />
+						<span>STRATA-ω (blend-dependent, ASM-18; the default)</span>
 					</label>
-					<NumberInput
-						label="Risk aversion k"
-						bind:value={page.form.risk_k}
-						min={0}
-						max={3}
-						step={0.1}
-						digits={1}
-						required
-						width="100%"
-						hint="Objective = cost + k × σ(cost)"
-						bind:valid={riskValid}
-					/>
-				</div>
-			{/if}
-		</details>
+					<label class={['option', !strata && 'on']}>
+						<input type="radio" name="omega" value="fixed" bind:group={page.form.omega_mode} />
+						<span>Fixed-ω (calibration, ASM-01)</span>
+					</label>
+				</fieldset>
+				{#if strata}
+					<div class="grid">
+						<label class="select">
+							<span>Certainty filter</span>
+							<select bind:value={page.form.certainty}>
+								<option value="low">All but Investigate</option>
+								<option value="medium">Medium and High</option>
+								<option value="high">High only</option>
+								<option value="any">Any, Investigate included</option>
+							</select>
+						</label>
+						<NumberInput
+							label="Risk aversion k"
+							bind:value={page.form.risk_k}
+							min={0}
+							max={3}
+							step={0.1}
+							digits={1}
+							required
+							width="100%"
+							hint="Objective = cost + k × σ(cost)"
+							bind:valid={riskValid}
+						/>
+					</div>
+				{/if}
+			</details>
+		{/if}
 
 		<div class="grid">
 			<label class="select">

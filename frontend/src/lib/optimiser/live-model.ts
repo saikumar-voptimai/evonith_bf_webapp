@@ -265,19 +265,6 @@ export function clockItems(
 	});
 }
 
-/** One line for the plan panel: `Live inputs as of: process tags 13:22 · charge record to 12:56 (received 12:59) ·
- * taps to 12:39 (received 13:08), IST.` */
-export function asOfLine(view: LiveModelView | null | undefined): string {
-	const parts = (view?.clock?.sources ?? []).map((s) => {
-		const newest = date(s.newest);
-		if (!newest) return `${s.label.toLowerCase()}: no record`;
-		const received = date(s.received);
-		const name = s.key === 'process' ? 'process tags' : s.key === 'charges' ? 'charge record to' : 'taps to';
-		return `${name} ${istTime(newest)}${received ? ` (received ${istTime(received)})` : ''}`;
-	});
-	return parts.length ? `Live inputs as of: ${parts.join(' · ')}, IST.` : '';
-}
-
 // ------------------------------------------------------------------------------------------------ tiles
 /** A readout of the tab: value with unit, an optional ± spread, a note and a status with icon and word. */
 export interface LiveTile {
@@ -582,27 +569,6 @@ export function modelStatusLine(view: LiveModelView | null | undefined): string 
 	const check = view?.shifts;
 	if (!check) return 'No shift record yet.';
 	return `Energy model over the last ${check.days} days: ${statsLine(check.energy)}.`;
-}
-
-/** The plan's coke next to the furnace now: plan (dry), charged now, burnt and modelled over the newest window. */
-export function planAgainstNow(
-	planCokeDry: number | null | undefined,
-	view: LiveModelView | null | undefined
-): LiveTile[] {
-	const [charged, burnt, model] = cokeTiles(view);
-	return [
-		{
-			key: 'plan',
-			label: 'Plan coke',
-			value: planCokeDry ?? null,
-			unit: 'kg/tHM',
-			digits: 1,
-			note: 'dry, two-zone energy balance'
-		},
-		charged!,
-		burnt!,
-		model!
-	];
 }
 
 /** When the first charge of a plan charged from `from` reaches the cohesive zone and the raceways (the newest

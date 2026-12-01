@@ -5,7 +5,6 @@ import { LiveModel, REFRESH_MS } from './live-model.svelte.ts';
 import {
 	annotations,
 	arrivalLine,
-	asOfLine,
 	checkChip,
 	clockItems,
 	cokeChip,
@@ -16,7 +15,6 @@ import {
 	hmtSeries,
 	hmtTiles,
 	modelStatusLine,
-	planAgainstNow,
 	processTiles,
 	scoreChip,
 	shiftSeries,
@@ -256,12 +254,6 @@ describe('data clock', () => {
 			clock: { ...VIEW.clock, sources: [{ ...VIEW.clock.sources[1]!, newest: null }] }
 		};
 		expect(clockItems(none, new Date(NOW))[0]).toMatchObject({ text: 'no record', kind: 'stale', age: '' });
-	});
-	it('states the time of each live input in one line', () => {
-		expect(asOfLine(VIEW)).toBe(
-			'Live inputs as of: process tags 14:29 · charge record to 14:06 (received 14:09) · taps to 13:00 (received 13:30), IST.'
-		);
-		expect(asOfLine(null)).toBe('');
 	});
 });
 
@@ -529,17 +521,11 @@ describe('chips', () => {
 });
 
 describe('plan panel', () => {
-	it('states the model record, the plan coke against the furnace now and the arrival of an accepted plan', () => {
+	it('states the model record and the arrival of an accepted plan', () => {
 		expect(modelStatusLine(VIEW)).toBe(
 			'Energy model over the last 14 days: bias +1.0, typical error ±5.0\u00a0kg/tHM over 20 stable shifts.'
 		);
 		expect(modelStatusLine({ ...VIEW, shifts: null })).toBe('No shift record yet.');
-		expect(planAgainstNow(302.2, VIEW).map((x) => [x.key, x.value])).toEqual([
-			['plan', 302.2],
-			['charged', 295.6],
-			['burnt', 307.2],
-			['model', 304.3]
-		]);
 		// accepted 14:00 IST: cohesive zone 2 h later, raceways 6 h later
 		expect(arrivalLine(VIEW, new Date(Date.parse(NOW) - 0.5 * H))).toBe(
 			'Charged from 12 Nov 14:00 IST, the plan’s first charge reaches the cohesive zone about 16:00 (2.0\u00a0h) and the raceways about 20:00 IST (6.0\u00a0h).'

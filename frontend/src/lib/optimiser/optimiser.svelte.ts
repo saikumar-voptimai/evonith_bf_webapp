@@ -177,7 +177,8 @@ export class OptimiserPage {
 	}
 
 	/** Show a run: its result and commentary. `adoptMode` sets the form's mode and shaft efficiency to the run's; the
-	 * page never asks for it (user decision 12 Nov 2026: the form opens on Fixed production and Fixed-ω). */
+	 * page never asks for it (user decision 12 Nov 2026: the form opens on Fixed production; with STRATA-ω since
+	 * issue #336). */
 	async select(id: string, options: { adoptMode?: boolean } = {}): Promise<void> {
 		this.selected = id;
 		this.notice = null;

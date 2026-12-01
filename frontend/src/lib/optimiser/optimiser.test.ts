@@ -94,8 +94,11 @@ describe('overview strip and panels equal page 11', () => {
 		close(tiles[2]!.value, t.fe_wet_pct);
 		expect(tiles[0]!.label).toBe('Ore + flux + fuel'); // no slag credit at the UAT prices
 		close(tiles[0]!.delta!.value, exp2.deltas.cost.total);
-		expect(tiles[3]!.label).toBe('Against today’s blend');
-		close(tiles[3]!.value, exp2.saving_lakh_rs_d);
+		expect(tiles[3]!.label).toBe('Plan coke, dry'); // the one coke of the plan panel (issue #336)
+		close(tiles[3]!.value, plan.fuel.coke_dry_kg_thm);
+		close(tiles[3]!.delta!.value, plan.fuel.coke_dry_kg_thm - today.fuel.coke_dry_kg_thm);
+		expect(tiles[4]!.label).toBe('Against today’s blend');
+		close(tiles[4]!.value, exp2.saving_lakh_rs_d);
 		close(saving(plan, today)!.rsThm, step2.saving_rs_thm);
 		close(saving(plan, today)!.lakhRsD, step2.saving_lakh_rs_d);
 	});
@@ -350,10 +353,14 @@ describe('Step 1 frontier and value of limits equal page 11', () => {
 		expect(v.series.map((s) => s.id)).toEqual(['frontier', 'best', 'top']);
 		expect(v.series[0]!.points).toHaveLength(3);
 		close(overviewTiles(step1, step1.plan!)[0]!.value, exp1.tiles.overview.total);
-		const coke = overviewTiles(step1, step1.plan!)[3]!; // no today's production on the shipped calibration
-		expect(coke.label).toBe('Coke rate, dry');
+		const step1Tiles = overviewTiles(step1, step1.plan!);
+		const coke = step1Tiles[3]!;
+		expect(coke.label).toBe('Plan coke, dry');
 		close(coke.value, step1.plan!.fuel.coke_dry_kg_thm);
-		expect(coke.note).toBe(`${step1.plan!.fuel.coke_wet_kg_thm.toFixed(2)}\u00a0kg/tHM as charged`);
+		expect(coke.note).toBe(
+			`Required by the blend, two-zone energy balance; ${step1.plan!.fuel.coke_wet_kg_thm.toFixed(1)}\u00a0kg/tHM as charged`
+		);
+		expect(step1Tiles).toHaveLength(4); // no today's production on the shipped calibration
 	});
 
 	it('value of limits: useful changes and the rest', () => {
@@ -400,8 +407,8 @@ describe('run form', () => {
 		const form = defaultForm('step2');
 		expect(runParams(form)).toEqual({
 			mode: 'step2',
-			omega_mode: 'fixed', // the default since 11 Nov 2026
-			certainty: 'any', // Fixed-ω: the STRATA filter does not apply
+			omega_mode: 'strata', // the default since issue #336 (Fixed-ω from 11 Nov 2026)
+			certainty: 'low', // all but Investigate
 			risk_k: 0,
 			auto: false,
 			calibration: 'day',
