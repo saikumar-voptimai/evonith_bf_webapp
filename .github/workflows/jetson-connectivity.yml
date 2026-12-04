@@ -1,0 +1,80 @@
+name: Jetson SSH connectivity
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  connectivity:
+    name: Verify public SSH connection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    env:
+      JETSON_HOST: ${{ vars.JETSON_VOPTD1_HOST }}
+      JETSON_PORT: ${{ vars.JETSON_VOPTD1_PORT }}
+      JETSON_USER: ${{ vars.JETSON_VOPTD1_USER }}
+
+    steps:
+      - name: Validate configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${JETSON_HOST:?JETSON_VOPTD1_HOST is missing}"
+          : "${JETSON_PORT:?JETSON_VOPTD1_PORT is missing}"
+          : "${JETSON_USER:?JETSON_VOPTD1_USER is missing}"
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.JETSON_VOPTD1_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.JETSON_VOPTD1_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${SSH_PRIVATE_KEY:?JETSON_VOPTD1_SSH_PRIVATE_KEY is missing}"
+          : "${SSH_KNOWN_HOSTS:?JETSON_VOPTD1_KNOWN_HOSTS is missing}"
+
+          umask 077
+          mkdir -p "$HOME/.ssh"
+
+          printf '%s\n' "$SSH_PRIVATE_KEY" \
+            | tr -d '\r' > "$HOME/.ssh/evonith_deploy"
+
+          printf '%s\n' "$SSH_KNOWN_HOSTS" \
+            | tr -d '\r' > "$HOME/.ssh/known_hosts"
+
+          chmod 600 \
+            "$HOME/.ssh/evonith_deploy" \
+            "$HOME/.ssh/known_hosts"
+
+      - name: Connect to the Jetson
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          result="$(
+            ssh \
+              -i "$HOME/.ssh/evonith_deploy" \
+              -o IdentitiesOnly=yes \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=15 \
+              -p "$JETSON_PORT" \
+              "$JETSON_USER@$JETSON_HOST" \
+              'printf "user=%s\nhost=%s\n" "$(whoami)" "$(hostname)"'
+          )"
+
+          printf '%s\n' "$result"
+
+          grep -qx "user=$JETSON_USER" <<< "$result"
+          grep -qx "host=voptimaise-desktop" <<< "$result"
+
+      - name: Remove temporary SSH files
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          rm -f \
+            "$HOME/.ssh/evonith_deploy" \
+            "$HOME/.ssh/known_hosts"
