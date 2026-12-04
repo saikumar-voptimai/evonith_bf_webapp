@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timezone
 import ast
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -23,7 +24,11 @@ from utils.bmo.si_forecast import deployments
 from utils.bmo.si_forecast.features import BLAST_FLOW_COLUMN, build_features
 from utils.bmo.si_forecast.ledger import SiliconForecastLedger
 from utils.bmo.si_forecast.model import SiliconExtraTreesPredictor
-from utils.bmo.si_forecast.service import SiliconForecastService, forecast_origin
+from utils.bmo.si_forecast.service import (
+    SiliconForecastService,
+    _frame_hash,
+    forecast_origin,
+)
 from utils.bmo.si_forecast.training import TrainingSettings, train, write_bundle
 from utils.bmo.snapshot import encode, results_state
 from ui.bmo.si_forecast import path_figure, trust_figure, trust_summary
@@ -31,6 +36,14 @@ from ui.bmo.si_forecast import path_figure, trust_figure, trust_summary
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "src/assets/models/bmo_si_forecast/20260924_initial"
 FIXTURE = ROOT / "tests/fixtures/bmo_si_forecast"
+
+
+def test_source_frame_hash_uses_lf_line_endings() -> None:
+    frame = pd.DataFrame({"value": [1, 2]})
+
+    assert _frame_hash(frame) == hashlib.sha256(
+        b",value\n0,1\n1,2\n"
+    ).hexdigest()
 
 
 @pytest.fixture(scope="module")

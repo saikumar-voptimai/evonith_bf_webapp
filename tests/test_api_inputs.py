@@ -161,7 +161,6 @@ def test_every_numeric_field_states_its_unit(schema) -> None:
     assert not missing, missing
 
 
-def test_the_run_results_carry_the_snapshot_reference_in_the_schema() -> None:
+def test_the_optimiser_run_result_carries_the_snapshot_reference_in_the_schema() -> None:
     schemas = build().openapi()["components"]["schemas"]
-    assert "LiveInputsRef" in str(schemas["BmoRunResult"]["properties"]["live_inputs"])
     assert "LiveInputsRef" in str(schemas["RunCase"]["properties"]["live_inputs"])

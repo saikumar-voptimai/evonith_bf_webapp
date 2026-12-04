@@ -310,6 +310,8 @@ def test_step2_runs_fixed_and_strata_at_the_configured_target_on_the_days_calibr
     """The scheduled Step 2 runs at the configured target (2,270 t/d), not the twin window's production
     (user decision 11 Nov 2026), Fixed-ω first; a stored twin window changes nothing."""
     monkeypatch.setattr(optimiser, "compute_mode", fake_compute)
+    monkeypatch.setattr(optimiser, "load_yard", lambda _cfg: (_ for _ in ()).throw(RuntimeError("no Neon")))
+    monkeypatch.setattr(optimiser.live_inputs, "snapshot_ref", lambda **_kw: (None, ""))
     day_calibration.save(shipped_info(), day_calibration.today(), made_at=datetime.now(UTC), job_id="cal-1")
     end = pd.Timestamp.now(tz="UTC").floor("h") - pd.Timedelta(hours=1)
     store.snapshots.upsert({"window_start": (end - pd.Timedelta(hours=8)).to_pydatetime(), "window_end":

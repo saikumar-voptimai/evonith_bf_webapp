@@ -119,7 +119,8 @@ def test_no_retired_page_is_past_its_deletion_date() -> None:
 
 
 def _route_exists(route: str) -> bool:
-    return (ROUTES / route.strip("/") / "+page.svelte").is_file()
+    folder = ROUTES / route.strip("/")
+    return any((folder / page).is_file() for page in ("+page.svelte", "+page.ts"))
 
 
 def test_every_page_file_exists_and_a_retired_page_names_existing_spa_routes() -> None:

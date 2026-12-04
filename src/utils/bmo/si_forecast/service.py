@@ -69,7 +69,11 @@ def _plant_to_utc(value: Any) -> str | None:
 
 
 def _frame_hash(frame: pd.DataFrame) -> str:
-    payload = frame.to_csv(index=True, date_format="%Y-%m-%dT%H:%M:%S.%f%z")
+    payload = frame.to_csv(
+        index=True,
+        date_format="%Y-%m-%dT%H:%M:%S.%f%z",
+        lineterminator="\n",
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

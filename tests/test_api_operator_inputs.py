@@ -18,6 +18,7 @@ from data.bmo import context_provider
 from data.twin.engine import build_engine, session_factory
 from data.twin.models import TwinBase
 from data.twin.repositories import Actor, TwinStore
+from services import live_inputs
 from services import operator_inputs as svc
 from services import store as store_service
 from tests.pg_server import fresh_database, needs_postgres, postgres_server
@@ -41,6 +42,7 @@ def _sqlite(tmp_path) -> TwinStore:
 def _use(store: TwinStore | None) -> None:
     store_service.use(store)
     svc.invalidate()
+    live_inputs.clear()
 
 
 @pytest.fixture()
@@ -51,6 +53,7 @@ def twin(tmp_path, monkeypatch):
     yield store
     store_service.reset()
     svc.invalidate()
+    live_inputs.clear()
     store.dispose()
 
 
@@ -321,6 +324,7 @@ def test_inputs_read_during_a_store_failure_are_not_cached_under_a_version(twin,
 
     # Page 11 (Streamlit cache, 30 min) and the worker's yard (memo, 30 min): the same.
     for reader in (pages.page11.yard, optimiser.yard):
+        live_inputs.clear()
         failures["left"] = 1
         price, source, warnings = yard_price(reader(cfg, 0, key))
         assert (price, source) == (8784.0, "yaml") and any("not reachable" in w for w in warnings)

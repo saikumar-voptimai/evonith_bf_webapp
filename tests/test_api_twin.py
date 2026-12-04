@@ -350,7 +350,7 @@ def test_a_run_started_through_the_api_is_stored_by_the_worker(twin, tmp_path, m
         app = build(redis_url=url)
         with TestClient(app, base_url="https://testserver") as client:
             users = Users(app, client)
-            body = {"mode": "step2", "omega_mode": "fixed"}
+            body = {"mode": "step2", "omega_mode": "fixed", "yard": "reference", "calibration": "reference"}
             assert users.post("op", "/api/optimiser/runs", json=body).status_code == 403
             assert users.post("sup", "/api/optimiser/runs", json={"mode": "step9"}).status_code == 422
             started = users.post("sup", "/api/optimiser/runs", json=body)

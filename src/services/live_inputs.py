@@ -738,6 +738,7 @@ def clear() -> None:
     """Empty every memo (tests, a manual refresh)."""
     for fn in (_stock_cached, _chemistry_cached, _operator_inputs_cached, _blast_moisture_cached, _bmo_defaults):
         fn.clear()
+    _shared_provider_class.cache_clear()
 
 
 __all__ = [
