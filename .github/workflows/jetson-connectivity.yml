@@ -2,6 +2,12 @@ name: Jetson SSH connectivity
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/jetson-connectivity
+    paths:
+      - .github/workflows/jetson-connectivity.yml
+
 permissions:
   contents: read
 
@@ -15,6 +21,7 @@ jobs:
       JETSON_HOST: ${{ vars.JETSON_VOPTD1_HOST }}
       JETSON_PORT: ${{ vars.JETSON_VOPTD1_PORT }}
       JETSON_USER: ${{ vars.JETSON_VOPTD1_USER }}
+      REMOTE_TEST_FILE: /opt/evonith-bf2/incoming/github-transfer-${{ github.run_id }}-${{ github.run_attempt }}.txt
 
     steps:
       - name: Validate configuration
@@ -69,6 +76,56 @@ jobs:
 
           grep -qx "user=$JETSON_USER" <<< "$result"
           grep -qx "host=voptimaise-desktop" <<< "$result"
+
+      - name: Upload and verify a test file
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          local_file="$RUNNER_TEMP/jetson-transfer-test.txt"
+          printf 'run_id=%s\ncommit=%s\n' \
+            "$GITHUB_RUN_ID" \
+            "$GITHUB_SHA" > "$local_file"
+          local_sha="$(sha256sum "$local_file" | awk '{print $1}')"
+
+          scp \
+            -i "$HOME/.ssh/evonith_deploy" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -P "$JETSON_PORT" \
+            "$local_file" \
+            "$JETSON_USER@$JETSON_HOST:$REMOTE_TEST_FILE"
+
+          remote_sha="$(
+            ssh \
+              -i "$HOME/.ssh/evonith_deploy" \
+              -o IdentitiesOnly=yes \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=15 \
+              -p "$JETSON_PORT" \
+              "$JETSON_USER@$JETSON_HOST" \
+              "sha256sum '$REMOTE_TEST_FILE' | awk '{print \$1}'"
+          )"
+
+          test "$remote_sha" = "$local_sha"
+          printf 'Verified upload: %s\n' "$REMOTE_TEST_FILE"
+
+      - name: Remove remote test file
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          ssh \
+            -i "$HOME/.ssh/evonith_deploy" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -p "$JETSON_PORT" \
+            "$JETSON_USER@$JETSON_HOST" \
+            "rm -f -- '$REMOTE_TEST_FILE'"
 
       - name: Remove temporary SSH files
         if: ${{ always() }}
