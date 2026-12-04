@@ -1,0 +1,156 @@
+name: Release candidate dry run
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/jetson-connectivity
+    paths:
+      - .github/workflows/release-candidate-dry-run.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-candidate-dry-run
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.28.0"
+
+jobs:
+  version:
+    name: Calculate candidate version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+
+    steps:
+      - name: Check out repository and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Calculate version without creating it
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(git tag --list | python3 scripts/ci/release_version.py)"
+          [[ "$version" =~ ^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]]
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'Candidate version: %s (tag v%s)\n' "$version" "$version"
+
+  ci:
+    name: Full CI
+    uses: ./.github/workflows/ci.yml
+    with:
+      full-suite: true
+
+  package:
+    name: Build and package candidate
+    needs:
+      - version
+      - ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: ${{ env.PNPM_VERSION }}
+          package_json_file: frontend/package.json
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build versioned frontend
+        working-directory: frontend
+        env:
+          BF_BUILD_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Package and verify candidate
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/release-$VERSION"
+          mkdir -p "$dist"
+
+          epoch="$(git log -1 --format=%ct)"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" -C frontend -cf - build \
+            | gzip -9 -n > "$dist/frontend-build.tar.gz"
+          git archive \
+            --format=tar.gz \
+            --prefix="evonith-bf2-$VERSION/" \
+            --output="$dist/source.tar.gz" \
+            "$GITHUB_SHA"
+          cp uv.lock "$dist/uv.lock"
+          cp frontend/pnpm-lock.yaml "$dist/pnpm-lock.yaml"
+
+          (
+            cd "$dist"
+            sha256sum \
+              source.tar.gz \
+              frontend-build.tar.gz \
+              uv.lock \
+              pnpm-lock.yaml > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+
+          tar -tzf "$dist/frontend-build.tar.gz" \
+            build/200.html \
+            build/_app/version.json > /dev/null
+          grep -Fq "\"version\":\"$VERSION\"" frontend/build/_app/version.json
+
+          printf 'VERSION=%s\n' "$VERSION" > "$dist/VERSION"
+          printf 'TAG=%s\n' "$TAG" >> "$dist/VERSION"
+          printf 'COMMIT=%s\n' "$GITHUB_SHA" >> "$dist/VERSION"
+          echo "DIST=$dist" >> "$GITHUB_ENV"
+
+      - name: Upload temporary candidate artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evonith-bf2-${{ needs.version.outputs.version }}
+          path: ${{ env.DIST }}
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+      - name: Candidate summary
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          {
+            echo '### Release candidate dry run'
+            echo
+            echo "- Version: \`$VERSION\`"
+            echo "- Git tag reserved for production: \`$TAG\`"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo '- Full CI: passed'
+            echo '- Git tag created: no'
+            echo '- GitHub Release created: no'
+            echo '- Jetson deployment: no'
+          } >> "$GITHUB_STEP_SUMMARY"
