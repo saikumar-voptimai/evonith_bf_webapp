@@ -2,11 +2,6 @@ name: Jetson SSH connectivity
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feature/jetson-connectivity
-    paths:
-      - .github/workflows/jetson-connectivity.yml
 
 permissions:
   contents: read
