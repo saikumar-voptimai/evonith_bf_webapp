@@ -27,6 +27,8 @@ from pydantic import BaseModel, Field
 from services.live_inputs import LiveInputsRef
 from utils.burden_engine.scenarios import (
     binding_table,
+    dust_table,
+    fuel_ash_table,
     limit_label,
     limit_labels,
     material_rows,
@@ -38,8 +40,6 @@ from utils.burden_engine.scenarios import (
     slag_detail_of,
     slag_removals_table,
     slag_rollup_table,
-    dust_table,
-    fuel_ash_table,
 )
 from utils.coke_energy.slag_basis import SLAG_KEYS
 
@@ -53,11 +53,15 @@ class BlendRow(BaseModel):
     dry_kg_thm: float | None = Field(None, description="Charged dry, kg/tHM")
     t_d: float | None = Field(None, description="Charged wet per day, t/d")
     price_rs_t: float | None = Field(None, description="Price of the wet material in the case's yard, Rs/t")
-    fe_kg_thm: float | None = Field(None, description="Fe charged with it (page 9's Fe (MT) per tHM: dry kg × total Fe %), kg/tHM")
+    fe_kg_thm: float | None = Field(
+        None, description="Fe charged with it (page 9's Fe (MT) per tHM: dry kg × total Fe %), kg/tHM"
+    )
     slag_kg_thm: float | None = Field(
         None,
-        description="Slag-forming oxides charged with it (page 9's Slag (MT) per tHM: SiO₂ + Al₂O₃ + CaO + MgO + TiO₂ + "
-        "MnO + Na₂O + K₂O on the dry mass; None on the calibration's own slag rule), kg/tHM",
+        description=(
+            "Slag-forming oxides charged with it (page 9's Slag (MT) per tHM: SiO₂ + Al₂O₃ + CaO + MgO + "
+            "TiO₂ + MnO + Na₂O + K₂O on the dry mass; None on the calibration's own slag rule), kg/tHM"
+        ),
     )
     kg_per_charge: float | None = Field(None, description="Wet mass per charge at the plan's hot metal per charge, kg")
     cost_rs_thm: float | None = Field(None, description="Wet kg/tHM × price, Rs/tHM")
@@ -69,13 +73,17 @@ class FluxRow(BaseModel):
     wet_kg_thm: float = Field(..., description="Charged wet, kg/tHM")
     t_d: float | None = Field(None, description="Charged wet per day, t/d")
     price_rs_t: float | None = Field(None, description="Price of the wet flux in the case's yard, Rs/t")
-    slag_kg_thm: float | None = Field(None, description="Slag-forming oxides charged with it (as the blend rows), kg/tHM")
+    slag_kg_thm: float | None = Field(
+        None, description="Slag-forming oxides charged with it (as the blend rows), kg/tHM"
+    )
     kg_per_charge: float | None = Field(None, description="Wet mass per charge at the plan's hot metal per charge, kg")
     cost_rs_thm: float | None = Field(None, description="Wet kg/tHM × price, Rs/tHM")
 
 
 class SlagComponent(BaseModel):
-    key: str = Field(..., description="CaO, SiO2, MgO, Al2O3, FeO, MnO, TiO2, S, alk (Na₂O + K₂O), CaF2 or Slag (the total)")
+    key: str = Field(
+        ..., description="CaO, SiO2, MgO, Al2O3, FeO, MnO, TiO2, S, alk (Na₂O + K₂O), CaF2 or Slag (the total)"
+    )
     label: str
     kg_thm: float = Field(..., description="In the slag, kg/tHM")
     pct: float | None = Field(None, description="Of the slag, %")
@@ -97,7 +105,8 @@ class SlagBalanceRow(BaseModel):
 class SlagRollupRow(BaseModel):
     source: str
     kg_thm: float = Field(
-        ..., description="Slag-forming oxides from this source (negative: taken away; the rows add up to the slag), kg/tHM"
+        ...,
+        description="Slag-forming oxides from this source (negative: taken away; the rows add up to the slag), kg/tHM",
     )
 
 
@@ -111,7 +120,9 @@ class FuelAshRow(BaseModel):
     """Page 9's fuel-ash inputs on the plan: one fuel's rate, ash and ash analysis, and the slag it brings."""
 
     fuel: str = Field(..., description="Coke, Nut coke or PCI")
-    wet_kg_thm: float = Field(..., description="As charged (coke the plan's, nut coke and PCI the fixed inputs), kg/tHM")
+    wet_kg_thm: float = Field(
+        ..., description="As charged (coke the plan's, nut coke and PCI the fixed inputs), kg/tHM"
+    )
     dry_kg_thm: float = Field(..., description="Dry, kg/tHM")
     moisture_pct: float = Field(..., description="Moisture of the fuel, %")
     ash_pct: float = Field(..., description="Ash of the dry fuel, %")
@@ -195,11 +206,21 @@ class SlagView(BaseModel):
         "the calibration's own slag rule, when the breakup below is empty",
     )
     dust_kg_thm: float | None = Field(None, description="Top-gas dust deducted, kg/tHM")
-    components: list[SlagComponent] = Field(default_factory=list, description="The slag's components, page 9's order, then the total")
-    balance: list[SlagBalanceRow] = Field(default_factory=list, description="Where each component goes (page 9's per-oxide balance)")
-    rollup: list[SlagRollupRow] = Field(default_factory=list, description="Slag-forming oxides per source, adding up to the slag")
-    removals: list[SlagRemoval] = Field(default_factory=list, description="What the hot metal and the gas take, with the rule")
-    fuel_ash: list[FuelAshRow] = Field(default_factory=list, description="Page 9's fuel-ash inputs on the plan (coke, nut coke, PCI)")
+    components: list[SlagComponent] = Field(
+        default_factory=list, description="The slag's components, page 9's order, then the total"
+    )
+    balance: list[SlagBalanceRow] = Field(
+        default_factory=list, description="Where each component goes (page 9's per-oxide balance)"
+    )
+    rollup: list[SlagRollupRow] = Field(
+        default_factory=list, description="Slag-forming oxides per source, adding up to the slag"
+    )
+    removals: list[SlagRemoval] = Field(
+        default_factory=list, description="What the hot metal and the gas take, with the rule"
+    )
+    fuel_ash: list[FuelAshRow] = Field(
+        default_factory=list, description="Page 9's fuel-ash inputs on the plan (coke, nut coke, PCI)"
+    )
     dust: list[DustStreamRow] = Field(default_factory=list, description="The top-gas dust streams deducted, per stream")
 
 
@@ -522,7 +543,9 @@ class RunYard(BaseModel):
     materials: list[YardMaterial] = Field(default_factory=list)
     fluxes: list[YardFlux] = Field(default_factory=list)
     fuel: YardFuel = Field(default_factory=YardFuel)
-    dust: list[YardDust] = Field(default_factory=list, description="Top-gas dust streams of the slag basis (empty on the calibration's rule)")
+    dust: list[YardDust] = Field(
+        default_factory=list, description="Top-gas dust streams of the slag basis (empty on the calibration's rule)"
+    )
 
 
 class ControlSpan(BaseModel):
@@ -912,7 +935,7 @@ def plan_view(
             dust_kg_thm=_num(detail.get("dust_kg")),
             components=[
                 SlagComponent(key=k, label=str(x.component), kg_thm=float(x.kg_per_thm), pct=_num(x.pct))
-                for k, x in zip(keys, comps.itertuples())
+                for k, x in zip(keys, comps.itertuples(), strict=True)
             ],
             balance=[
                 SlagBalanceRow(
@@ -927,23 +950,48 @@ def plan_view(
                 for x in bal.itertuples()
             ],
             rollup=[SlagRollupRow(source=str(x.source), kg_thm=float(x.kg_per_thm)) for x in roll.itertuples()],
-            removals=[SlagRemoval(removal=str(x.removal), rule=str(x.rule), kg_thm=float(x.kg_per_thm)) for x in rem.itertuples()],
+            removals=[
+                SlagRemoval(removal=str(x.removal), rule=str(x.rule), kg_thm=float(x.kg_per_thm))
+                for x in rem.itertuples()
+            ],
             fuel_ash=[
                 FuelAshRow(
-                    fuel=str(x.fuel), wet_kg_thm=float(x.wet_kg), dry_kg_thm=float(x.dry_kg), moisture_pct=float(x.moist_pct),
-                    ash_pct=float(x.ash_pct), ash_kg_thm=float(x.ash_kg), sio2_pct=float(x.sio2_pct), al2o3_pct=float(x.al2o3_pct),
-                    cao_pct=float(x.cao_pct), mgo_pct=float(x.mgo_pct), fe2o3_pct=float(x.fe2o3_pct), mno_pct=float(x.mno_pct),
-                    tio2_pct=float(x.tio2_pct), alkali_pct=float(x.alk_pct), s_pct=float(x.s_pct), p_pct=float(x.p_pct),
+                    fuel=str(x.fuel),
+                    wet_kg_thm=float(x.wet_kg),
+                    dry_kg_thm=float(x.dry_kg),
+                    moisture_pct=float(x.moist_pct),
+                    ash_pct=float(x.ash_pct),
+                    ash_kg_thm=float(x.ash_kg),
+                    sio2_pct=float(x.sio2_pct),
+                    al2o3_pct=float(x.al2o3_pct),
+                    cao_pct=float(x.cao_pct),
+                    mgo_pct=float(x.mgo_pct),
+                    fe2o3_pct=float(x.fe2o3_pct),
+                    mno_pct=float(x.mno_pct),
+                    tio2_pct=float(x.tio2_pct),
+                    alkali_pct=float(x.alk_pct),
+                    s_pct=float(x.s_pct),
+                    p_pct=float(x.p_pct),
                     slag_kg_thm=float(x.slag_kg),
                 )
                 for x in fuel_ash_table(r).itertuples()
             ],
             dust=[
                 DustStreamRow(
-                    id=str(x.id), stream=str(x.stream), kg_per_charge=_num(x.kg_per_charge), kg_thm=float(x.kg_per_thm),
-                    dry_kg_thm=float(x.dry_kg), moisture_pct=float(x.moist_pct), sio2_pct=float(x.sio2_pct),
-                    al2o3_pct=float(x.al2o3_pct), cao_pct=float(x.cao_pct), mgo_pct=float(x.mgo_pct), fe_pct=float(x.fe_pct),
-                    fe_kg_thm=float(x.fe_kg), slag_kg_thm=float(x.slag_kg), source=_text(x.source),
+                    id=str(x.id),
+                    stream=str(x.stream),
+                    kg_per_charge=_num(x.kg_per_charge),
+                    kg_thm=float(x.kg_per_thm),
+                    dry_kg_thm=float(x.dry_kg),
+                    moisture_pct=float(x.moist_pct),
+                    sio2_pct=float(x.sio2_pct),
+                    al2o3_pct=float(x.al2o3_pct),
+                    cao_pct=float(x.cao_pct),
+                    mgo_pct=float(x.mgo_pct),
+                    fe_pct=float(x.fe_pct),
+                    fe_kg_thm=float(x.fe_kg),
+                    slag_kg_thm=float(x.slag_kg),
+                    source=_text(x.source),
                 )
                 for x in dust_table(r).itertuples()
             ],
@@ -1131,9 +1179,7 @@ def _spans(c: Mapping[str, Any]) -> list[ControlSpan]:
     ]
 
 
-def controls_view(
-    ctl: Mapping[str, Any], plan: Mapping[str, Any] | None, push: Mapping[str, Any]
-) -> list[ControlUsed]:
+def controls_view(ctl: Mapping[str, Any], plan: Mapping[str, Any] | None, push: Mapping[str, Any]) -> list[ControlUsed]:
     """The plan's controls: the held ones (value as planned, its source from the recent-controls cascade or the
     request, the max pushable value of ``Engine.pushable``) and the computed blast quantities against their limits
     with today's value (``services.recent_controls``)."""
@@ -1204,8 +1250,17 @@ def controls_view(
             t, ts = today(tkey) if tkey else (None, None)
             rows.append(
                 ControlUsed(
-                    key=key, label=label, unit=unit, kind="computed", value=_num(value), source="plan", today=t,
-                    today_source=ts, min_value=_num(mn), max_value=_num(mx), max_by=by,
+                    key=key,
+                    label=label,
+                    unit=unit,
+                    kind="computed",
+                    value=_num(value),
+                    source="plan",
+                    today=t,
+                    today_source=ts,
+                    min_value=_num(mn),
+                    max_value=_num(mx),
+                    max_by=by,
                     spans=_spans(dict(recent.get(tkey) or {})) if tkey else [],
                 )  # fmt: skip
             )

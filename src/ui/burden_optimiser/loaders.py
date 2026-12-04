@@ -107,8 +107,14 @@ def run_mode(
 
 #: Expected run time, s, of (mode, ω mode) before a run of it has been timed in this process (the SPA's
 #: ``expectedSeconds``).
-EXPECTED_S = {("fixed", "fixed"): 10.0, ("max", "fixed"): 120.0, ("cheapest", "fixed"): 180.0,
-              ("fixed", "blend"): 75.0, ("max", "blend"): 300.0, ("cheapest", "blend"): 1200.0}
+EXPECTED_S = {
+    ("fixed", "fixed"): 10.0,
+    ("max", "fixed"): 120.0,
+    ("cheapest", "fixed"): 180.0,
+    ("fixed", "blend"): 75.0,
+    ("max", "blend"): 300.0,
+    ("cheapest", "blend"): 1200.0,
+}
 _TIMED: dict[tuple[str, str], float] = {}
 
 
@@ -153,8 +159,11 @@ def run_with_progress(*args: Any) -> dict[str, Any]:
             break
         elapsed = time.monotonic() - t0
         left = expected - elapsed
-        text = (f"Optimising · {_duration(elapsed)} elapsed, about {_duration(left)} left" if left > 0 else
-                f"Optimising · {_duration(elapsed)} elapsed, longer than the usual {_duration(expected)}")
+        text = (
+            f"Optimising · {_duration(elapsed)} elapsed, about {_duration(left)} left"
+            if left > 0
+            else f"Optimising · {_duration(elapsed)} elapsed, longer than the usual {_duration(expected)}"
+        )
         bar.progress(min(elapsed / expected, 0.99), text=text)
     bar.empty()
     if "error" in out:

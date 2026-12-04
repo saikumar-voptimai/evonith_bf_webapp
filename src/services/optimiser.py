@@ -268,7 +268,7 @@ def compute_mode(
     eng = Engine(json.loads(inputs_json), json.loads(cal_json))
     s, L = Settings(**settings), Limits(**limits)
     if mode == "fixed":
-        if getattr(L, "blast_limits", False):   # the held controls with the blast-pressure ceiling of the limits
+        if getattr(L, "blast_limits", False):  # the held controls with the blast-pressure ceiling of the limits
             s = eng.held_settings(L, None, s)
         out = run_fixed(eng, prod_t_day, s, L)
         out["value_of_limits"] = (
@@ -570,7 +570,7 @@ def controls_record(
     }
     for key, value in used.items():
         c = out["controls"].get(key)
-        if c is None or not c.get("held"):   # hot-blast pressure: the furnace's value, the plan computes its own
+        if c is None or not c.get("held"):  # hot-blast pressure: the furnace's value, the plan computes its own
             continue
         if key in given:
             c.update(value=value, source="set for this run", window_start=None, window_end=None)
@@ -711,16 +711,14 @@ def default_case(
     if plan_day is None and calibration_info is None and yard_basis == "live":
         recent = recent_controls.read(cfg, regime)
     else:
-        why = (
-            "a plan of another day" if plan_day is not None or calibration_info is not None else "the reference yard"
-        )
+        why = "a plan of another day" if plan_day is not None or calibration_info is not None else "the reference yard"
         recent = recent_controls.from_regime(regime, f"not read for {why}", cfg)
     engine_mode = MODES[mode]
     process = engine_mode in ("cheapest", "max")
     prod_cfg = dict(cfg.get("production", {}))
     target = float(prod_cfg.get("default_target_t_day", 2270.0))
     source = "configured default"
-    if engine_mode == "fixed" and production_t_d is not None:   # else the configured target (user decision 11 Nov 2026)
+    if engine_mode == "fixed" and production_t_d is not None:  # else the configured target (user decision 11 Nov 2026)
         target, source = float(production_t_d), production_source or "requested"
     humidity_g, _, _ = plan_blast_moisture(plan_day)
     thermal_cfg = cfg.get("thermal", {})

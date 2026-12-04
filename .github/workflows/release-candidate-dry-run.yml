@@ -7,6 +7,13 @@ on:
       - feature/jetson-connectivity
     paths:
       - .github/workflows/release-candidate-dry-run.yml
+      - .github/workflows/ci.yml
+      - frontend/**
+      - scripts/**
+      - src/**
+      - tests/**
+      - pyproject.toml
+      - uv.lock
 
 permissions:
   contents: read

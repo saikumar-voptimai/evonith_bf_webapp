@@ -53,8 +53,9 @@ def names() -> dict:
     return svc.load_names()
 
 
-_LOADERS = svc.Loaders(hourly=hourly_dataset, online=online_data, neon=neon_data, lab=lab_samples, names=names,
-                       moisture=fuel_moisture)
+_LOADERS = svc.Loaders(
+    hourly=hourly_dataset, online=online_data, neon=neon_data, lab=lab_samples, names=names, moisture=fuel_moisture
+)
 
 
 @st.cache_data(show_spinner="Balancing every shift and running both models…", max_entries=2)

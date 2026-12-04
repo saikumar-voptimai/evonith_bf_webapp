@@ -192,18 +192,25 @@ def test_step2_reproduces_cases_1_and_2_of_the_case_report(api) -> None:
     assert sum(b["share_wet_pct"] for b in plan["blend"]) == pytest.approx(100.0, abs=0.1)
     # page 9's blend-table columns and Slag Balance Details on the plan (the breakup of the slag rate)
     sinter = next(b for b in plan["blend"] if b["id"] == "sinter_sp_02")
-    assert sinter["fe_kg_thm"] == pytest.approx(sinter["dry_kg_thm"] * 0.5446, rel=1e-3)      # dry kg x total Fe %
-    assert sinter["slag_kg_thm"] == pytest.approx(sinter["dry_kg_thm"] * 0.2148, rel=2e-3)    # slag-forming oxides
-    assert sinter["kg_per_charge"] == pytest.approx(sinter["wet_kg_thm"] * plan["charging"]["hm_per_charge_t"], rel=1e-9)
+    assert sinter["fe_kg_thm"] == pytest.approx(sinter["dry_kg_thm"] * 0.5446, rel=1e-3)  # dry kg x total Fe %
+    assert sinter["slag_kg_thm"] == pytest.approx(sinter["dry_kg_thm"] * 0.2148, rel=2e-3)  # slag-forming oxides
+    assert sinter["kg_per_charge"] == pytest.approx(
+        sinter["wet_kg_thm"] * plan["charging"]["hm_per_charge_t"], rel=1e-9
+    )
     assert sinter["cost_rs_thm"] == pytest.approx(sinter["wet_kg_thm"] * sinter["price_rs_t"] / 1000, rel=1e-9)
     comps = {c["key"]: c for c in plan["slag"]["components"]}
     assert comps["Al2O3"]["pct"] == pytest.approx(plan["slag"]["al2o3_pct"], rel=1e-9)
     assert comps["TiO2"]["kg_thm"] == 0.0 and comps["FeO"]["kg_thm"] == pytest.approx(1.2, abs=0.1)  # TiO2 left out
     assert sum(c["kg_thm"] for k, c in comps.items() if k != "Slag") == pytest.approx(340.0, abs=0.1)
     rollup = {x["source"]: x["kg_thm"] for x in plan["slag"]["rollup"]}
-    assert rollup["Top-gas dust"] < 0 < rollup["Ore (slag-forming oxides)"] and rollup["Slag"] == pytest.approx(340.0, abs=0.1)
-    assert {x["removal"] for x in plan["slag"]["removals"]} >= {"SiO₂ reduced to hot-metal Si", "Fe to the hot metal",
-                                                               "TiO₂ left out of the slag"}
+    assert rollup["Top-gas dust"] < 0 < rollup["Ore (slag-forming oxides)"] and rollup["Slag"] == pytest.approx(
+        340.0, abs=0.1
+    )
+    assert {x["removal"] for x in plan["slag"]["removals"]} >= {
+        "SiO₂ reduced to hot-metal Si",
+        "Fe to the hot metal",
+        "TiO₂ left out of the slag",
+    }
     assert "Si 0.60 %" in plan["slag"]["basis"] and plan["slag"]["dust_kg_thm"] == pytest.approx(36.2, abs=0.2)
     # page 9's fuel-ash inputs and dust rows on the plan: the calibration's analyses, the burden sheet's dust row
     ash = {x["fuel"]: x for x in plan["slag"]["fuel_ash"]}
@@ -213,13 +220,18 @@ def test_step2_reproduces_cases_1_and_2_of_the_case_report(api) -> None:
     assert ash["Coke"]["wet_kg_thm"] == pytest.approx(plan["fuel"]["coke_wet_kg_thm"], rel=1e-6)
     assert ash["Nut coke"]["wet_kg_thm"] == pytest.approx(fuel["nut_coke_wet_kg_thm"], rel=1e-6)
     assert ash["Nut coke"]["dry_kg_thm"] == pytest.approx(fuel["nut_coke_kg_thm"], rel=1e-6)
-    assert ash["Coke"]["ash_kg_thm"] == pytest.approx(ash["Coke"]["dry_kg_thm"] * ash["Coke"]["ash_pct"] / 100, rel=1e-9)
+    assert ash["Coke"]["ash_kg_thm"] == pytest.approx(
+        ash["Coke"]["dry_kg_thm"] * ash["Coke"]["ash_pct"] / 100, rel=1e-9
+    )
     assert 50 < ash["Coke"]["sio2_pct"] < 60 and ash["Coke"]["slag_kg_thm"] > ash["Nut coke"]["slag_kg_thm"] > 0
     dust = plan["slag"]["dust"]
     assert [(x["id"], x["kg_per_charge"], x["cao_pct"]) for x in dust] == [("bf_gas_dust", 530.0, 5.63)]
     assert dust[0]["kg_thm"] == pytest.approx(plan["slag"]["dust_kg_thm"]) and "burden sheet" in dust[0]["source"]
     assert [(d["id"], d["enabled"], d["kg_per_charge"]) for d in res["yard"]["dust"]] == [
-        ("bf_gas_dust", True, 530.0), ("dust_catcher", False, 229.0), ("gcp_dust", False, 235.0)]
+        ("bf_gas_dust", True, 530.0),
+        ("dust_catcher", False, 229.0),
+        ("gcp_dust", False, 235.0),
+    ]
     assert res["ore_flux_plan"]["slag"]["components"]  # every plan of the run carries the breakup
     vol = {v["change"]: v["saving_rs_thm"] for v in res["value_of_limits"]}  # the case report's value of limits
     assert vol["Slag cap +10 kg/tHM"] == pytest.approx(43, abs=3)
@@ -231,18 +243,37 @@ def test_step2_reproduces_cases_1_and_2_of_the_case_report(api) -> None:
 def test_a_run_can_deduct_its_own_dust(api) -> None:
     """Page 11's *Top-gas dust and fuel ash* editor applied to the run (not saved): the request's kg per charge and
     analysis replace the operator inputs in force for the named streams; the case records what was set."""
-    res = run_through_api(api, {"mode": "step2", "production_t_d": 2270, **CASE,
-                                "dust": {"bf_gas_dust": {"kg_per_charge": 400, "cao_pct": 6.0}}})
+    res = run_through_api(
+        api,
+        {
+            "mode": "step2",
+            "production_t_d": 2270,
+            **CASE,
+            "dust": {"bf_gas_dust": {"kg_per_charge": 400, "cao_pct": 6.0}},
+        },
+    )
     assert res["status"] == "ok" and res["case"]["dust_set"] == ["bf_gas_dust"]
     yard = {d["id"]: d for d in res["yard"]["dust"]}
-    assert (yard["bf_gas_dust"]["kg_per_charge"], yard["bf_gas_dust"]["cao_pct"], yard["bf_gas_dust"]["mgo_pct"]) == (400.0, 6.0, 3.57)
+    assert (yard["bf_gas_dust"]["kg_per_charge"], yard["bf_gas_dust"]["cao_pct"], yard["bf_gas_dust"]["mgo_pct"]) == (
+        400.0,
+        6.0,
+        3.57,
+    )
     assert "this run" in yard["bf_gas_dust"]["source"] and yard["dust_catcher"]["kg_per_charge"] == 229.0
     plan = res["plan"]
     (stream,) = plan["slag"]["dust"]
     assert stream["kg_per_charge"] == 400.0 and stream["cao_pct"] == 6.0
-    assert plan["slag"]["dust_kg_thm"] == pytest.approx(36.2 * 400 / 530, abs=0.6)   # the blend's charges per tHM move a little
+    assert plan["slag"]["dust_kg_thm"] == pytest.approx(
+        36.2 * 400 / 530, abs=0.6
+    )  # the blend's charges per tHM move a little
     # an unknown stream is refused before the engine runs
-    started = call(api, "POST", "sup", "/api/optimiser/runs", json={"mode": "step2", **CASE, "dust": {"nope": {"kg_per_charge": 1}}})
+    started = call(
+        api,
+        "POST",
+        "sup",
+        "/api/optimiser/runs",
+        json={"mode": "step2", **CASE, "dust": {"nope": {"kg_per_charge": 1}}},
+    )
     assert started.status_code == 202
     with pytest.raises(Exception, match="unknown dust stream"):
         work(api, started.json()["job"]["id"])
@@ -322,8 +353,11 @@ def test_settings_and_limits_of_a_request_replace_the_defaults(api) -> None:
     assert settings["HBT"] == 1201.0 and limits["slag_max"] == 350.0 and limits["charges_per_h"] == 6.35
     assert limits["fuel_min"] == 520.0 and limits["fuel_max"] == 600.0  # BAND-01 from the register
     summary = case.summary()
-    assert summary["overrides"] == {"settings": {"hbt_c": 1201.0}, "limits": {"slag_max_kg_thm": 350.0,
-                                                                            "charges_per_h": 6.35}, "dust": {}}  # fmt: skip
+    assert summary["overrides"] == {
+        "settings": {"hbt_c": 1201.0},
+        "limits": {"slag_max_kg_thm": 350.0, "charges_per_h": 6.35},
+        "dust": {},
+    }
     assert summary["calibration"]["source"] == "fallback" and summary["yard"]["fuel"]["coke_price"] > 0
     with pytest.raises(ValueError, match="unknown limit"):
         svc.default_case("step2", calibration_basis="reference", yard_basis="reference", limits={"fuel_max": 650})
@@ -569,26 +603,32 @@ def test_the_recorded_result_equals_page_11() -> None:
     rows = {m["id"]: m for m in exp["material_rows"]}
     for b in [*plan["blend"], *plan["flux"]]:
         m = rows[b["id"]]
-        for key, mine in (("fe_kg", "fe_kg_thm"), ("slag_kg", "slag_kg_thm"), ("kg_per_charge", "kg_per_charge"),
-                          ("cost_rs_thm", "cost_rs_thm")):
+        for key, mine in (
+            ("fe_kg", "fe_kg_thm"),
+            ("slag_kg", "slag_kg_thm"),
+            ("kg_per_charge", "kg_per_charge"),
+            ("cost_rs_thm", "cost_rs_thm"),
+        ):
             if mine in b:
                 _close(b[mine], m[key])
     comps = plan["slag"]["components"]
     assert [c["label"] for c in comps] == [c["component"] for c in exp["slag_components"]]
-    for c, e in zip(comps, exp["slag_components"]):
+    for c, e in zip(comps, exp["slag_components"], strict=True):
         _close(c["kg_thm"], e["kg_per_thm"])
         _close(c["pct"], e["pct"])
     assert comps[-1]["key"] == "Slag" and _close(comps[-1]["kg_thm"], plan["slag"]["rate_kg_thm"]) is None
     assert sum(c["kg_thm"] for c in comps[:-1]) == pytest.approx(plan["slag"]["rate_kg_thm"], rel=1e-9)
-    for x, e in zip(plan["slag"]["balance"], exp["slag_balance"]):
+    for x, e in zip(plan["slag"]["balance"], exp["slag_balance"], strict=True):
         assert x["component"] == e["component"]
         for key in ("ore", "flux", "fuel_ash", "dust", "hot_metal_gas", "slag"):
             _close(x[f"{key}_kg_thm"], e[key])
-    for x, e in zip(plan["slag"]["rollup"], exp["slag_rollup"]):
+    for x, e in zip(plan["slag"]["rollup"], exp["slag_rollup"], strict=True):
         assert x["source"] == e["source"] and _close(x["kg_thm"], e["kg_per_thm"]) is None
     assert sum(x["kg_thm"] for x in plan["slag"]["rollup"][:-1]) == pytest.approx(plan["slag"]["rate_kg_thm"], rel=1e-9)
     assert [x["removal"] for x in plan["slag"]["removals"]] == [x["removal"] for x in exp["slag_removals"]]
-    assert plan["slag"]["basis"].startswith("Slag on the Blend Mix Optimiser's basis") and plan["slag"]["dust_kg_thm"] > 0
+    assert (
+        plan["slag"]["basis"].startswith("Slag on the Blend Mix Optimiser's basis") and plan["slag"]["dust_kg_thm"] > 0
+    )
     assert [res["lead"]["kind"], res["lead"]["text"]] == exp["lead"]
     bands = {b["key"]: b for b in data["reference"]["slag_bands"]}
     assert {k: (b["lo"], b["hi"]) for k, b in bands.items()} == {k: tuple(v) for k, v in PLANT_SLAG_BANDS.items()}

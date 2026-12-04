@@ -164,7 +164,9 @@ class OptimiserRunParams(BaseModel):
         "STRATA-ω (blend-dependent, ASM-18)",
     )
     production_t_d: float | None = Field(
-        None, ge=1500, le=3000,
+        None,
+        ge=1500,
+        le=3000,
         description="Step 2 hot-metal target (default: the configured target of 2,270 t/d), t/d",
     )
     certainty: Literal["low", "any", "medium", "high"] = Field(

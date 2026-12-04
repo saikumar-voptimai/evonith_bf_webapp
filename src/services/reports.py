@@ -10,10 +10,10 @@ retries) and is tried once more after a failure or an empty answer (``LLM_TRIES`
 the second try fails as well the report is kept without narrative (``narrative_status`` failed, with the errors). The
 tab instead shows the report without analysis after one failed call.
 
-Kinds of report: ``closed``, the shift that ended before the schedule slot (``report.shift`` at 06:05, 14:05 and 22:05
-IST: shifts C, A and B; issue #335), or a shift named by the request; ``live``, the running shift on demand (``report.live``). The
-window of a live report is the whole shift, so its data run to the time of the request and its theoretical production
-is the mean rate × 8 h, as the tab shows a running shift.
+Kinds of report: ``closed``, the shift that ended before the schedule slot (``report.shift`` at 06:05, 14:05 and
+22:05 IST: shifts C, A and B; issue #335), or a shift named by the request; ``live``, the running shift on demand
+(``report.live``). The window of a live report is the whole shift, so its data run to the time of the request and its
+theoretical production is the mean rate × 8 h, as the tab shows a running shift.
 
 Building blocks (``generate``, ``write_narrative``, ``report_data``, ``document_data``, ``store_values``) and views of
 stored rows (``summary_data``, ``detail_data``) for the worker and the API. No Streamlit or ``ui`` import.

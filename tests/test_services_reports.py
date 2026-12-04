@@ -376,7 +376,9 @@ def test_the_shift_of_each_slot(slot: str, closed: str, running: str) -> None:
 
 def test_the_report_kinds_are_catalogued() -> None:
     shift, live = CATALOG["report.shift"], CATALOG["report.live"]
-    assert shift.schedule == ({6, 14, 22}, {5}) and shift.max_tries == 2  # issue #335: 5 min after the shift and shift.params is ShiftReportParams
+    assert (
+        shift.schedule == ({6, 14, 22}, {5}) and shift.max_tries == 2
+    )  # issue #335: 5 min after the shift and shift.params is ShiftReportParams
     assert live.schedule is None and live.role == "user" and live.params is LiveReportParams
     budget = reports.LLM_TRIES * reports.LLM_TIMEOUT_S + reports.LLM_RETRY_DELAY_S
     assert shift.timeout_s >= budget + 120 and live.timeout_s >= budget + 120  # LLM calls and the data fetch fit
