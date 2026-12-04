@@ -1702,7 +1702,10 @@ def control_rows(recommendation: Any) -> list[dict[str, Any]]:
                 "Control": key.replace("_", " ").title(),
                 "Current": getattr(recommendation.current, key),
                 "Recommended": getattr(recommendation.settings, key),
-                "Change": delta,
+                # The page displays changes to two decimals.  Keeping the raw
+                # subtraction here exposes insignificant SLSQP/BLAS platform
+                # drift after subtracting two large control values.
+                "Change": round(float(delta), 2),
                 "Role": "optimised" if key in optimised else "pass-through",
             }
         )

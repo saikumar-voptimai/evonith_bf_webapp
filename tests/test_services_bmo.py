@@ -12,6 +12,7 @@ import ast
 import copy
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -360,6 +361,21 @@ def test_control_basis_names_why_it_cannot_run() -> None:
     assert basis.pci_note is not None and "180 kg/THM" in basis.pci_note
     box = bmo.control_basis(blend, snapshot={"hot_blast_vol_nm3h": 113000.0}, live_pci=0.0)
     assert box.pci_now == 160.0 and box.pci_note is None
+
+
+def test_control_rows_round_changes_to_the_precision_shown_on_the_page() -> None:
+    def recommendation(delta: float) -> SimpleNamespace:
+        return SimpleNamespace(
+            current=SimpleNamespace(blast_volume_nm3_per_hr=111490.91428571426),
+            settings=SimpleNamespace(blast_volume_nm3_per_hr=111491.08106835287),
+            diagnostics={"optimised_controls": ["blast_volume_nm3_per_hr"]},
+            deltas=lambda: {"blast_volume_nm3_per_hr": delta},
+        )
+
+    windows = bmo.control_rows(recommendation(0.16678263861103915))
+    linux = bmo.control_rows(recommendation(0.16638687477097847))
+
+    assert windows[0]["Change"] == linux[0]["Change"] == 0.17
 
 
 # ---------------------------------------------------------------------------- snapshots
