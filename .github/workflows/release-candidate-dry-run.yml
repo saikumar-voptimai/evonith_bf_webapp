@@ -2,9 +2,15 @@ name: Release candidate dry run
 
 on:
   workflow_dispatch:
+    inputs:
+      stage_on_jetson:
+        description: Stage the verified candidate on VOPTD1 without activating it
+        required: true
+        default: false
+        type: boolean
   push:
     branches:
-      - feature/jetson-connectivity
+      - jetson-staging
     paths:
       - .github/workflows/release-candidate-dry-run.yml
       - .github/workflows/ci.yml
@@ -160,5 +166,156 @@ jobs:
             echo '- Full CI: passed'
             echo '- Git tag created: no'
             echo '- GitHub Release created: no'
-            echo '- Jetson deployment: no'
+            echo '- Jetson activation: no'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  stage:
+    name: Stage candidate on Jetson (manual)
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.stage_on_jetson) || (github.event_name == 'push' && github.ref == 'refs/heads/jetson-staging') }}
+    needs:
+      - version
+      - package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    concurrency:
+      group: evonith-bf2-staging
+      cancel-in-progress: false
+
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARTIFACT_NAME: evonith-bf2-${{ needs.version.outputs.version }}
+      DIST: ${{ runner.temp }}/jetson-release
+      JETSON_HOST: ${{ vars.JETSON_VOPTD1_HOST }}
+      JETSON_PORT: ${{ vars.JETSON_VOPTD1_PORT }}
+      JETSON_USER: ${{ vars.JETSON_VOPTD1_USER }}
+      REMOTE_UPLOAD_DIR: /opt/evonith-bf2/incoming/.upload-${{ needs.version.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
+      REMOTE_RELEASE_DIR: /opt/evonith-bf2/incoming/${{ needs.version.outputs.version }}
+
+    steps:
+      - name: Download the candidate from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.DIST }}
+
+      - name: Verify the downloaded candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]]
+          test -f "$DIST/source.tar.gz"
+          test -f "$DIST/frontend-build.tar.gz"
+          test -f "$DIST/uv.lock"
+          test -f "$DIST/pnpm-lock.yaml"
+          test -f "$DIST/SHA256SUMS"
+          test -f "$DIST/VERSION"
+          (cd "$DIST" && sha256sum --check --strict SHA256SUMS)
+          grep -Fxq "VERSION=$VERSION" "$DIST/VERSION"
+          grep -Fxq "TAG=v$VERSION" "$DIST/VERSION"
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.JETSON_VOPTD1_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.JETSON_VOPTD1_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${JETSON_HOST:?JETSON_VOPTD1_HOST is missing}"
+          : "${JETSON_PORT:?JETSON_VOPTD1_PORT is missing}"
+          : "${JETSON_USER:?JETSON_VOPTD1_USER is missing}"
+          : "${SSH_PRIVATE_KEY:?JETSON_VOPTD1_SSH_PRIVATE_KEY is missing}"
+          : "${SSH_KNOWN_HOSTS:?JETSON_VOPTD1_KNOWN_HOSTS is missing}"
+
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$HOME/.ssh/evonith_deploy"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/evonith_deploy" "$HOME/.ssh/known_hosts"
+
+      - name: Create an isolated upload directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh \
+            -i "$HOME/.ssh/evonith_deploy" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=20 \
+            -p "$JETSON_PORT" \
+            "$JETSON_USER@$JETSON_HOST" \
+            "set -eu; umask 027; test ! -e '$REMOTE_UPLOAD_DIR'; test ! -e '$REMOTE_RELEASE_DIR'; mkdir '$REMOTE_UPLOAD_DIR'"
+
+      - name: Upload the verified candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          scp \
+            -i "$HOME/.ssh/evonith_deploy" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=20 \
+            -P "$JETSON_PORT" \
+            "$DIST/source.tar.gz" \
+            "$DIST/frontend-build.tar.gz" \
+            "$DIST/uv.lock" \
+            "$DIST/pnpm-lock.yaml" \
+            "$DIST/SHA256SUMS" \
+            "$DIST/VERSION" \
+            "$JETSON_USER@$JETSON_HOST:$REMOTE_UPLOAD_DIR/"
+
+      - name: Publish the upload and stage the release
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh \
+            -i "$HOME/.ssh/evonith_deploy" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=20 \
+            -p "$JETSON_PORT" \
+            "$JETSON_USER@$JETSON_HOST" \
+            "set -eu; chmod 750 '$REMOTE_UPLOAD_DIR'; chmod 640 '$REMOTE_UPLOAD_DIR/source.tar.gz' '$REMOTE_UPLOAD_DIR/frontend-build.tar.gz' '$REMOTE_UPLOAD_DIR/uv.lock' '$REMOTE_UPLOAD_DIR/pnpm-lock.yaml' '$REMOTE_UPLOAD_DIR/SHA256SUMS' '$REMOTE_UPLOAD_DIR/VERSION'; mv '$REMOTE_UPLOAD_DIR' '$REMOTE_RELEASE_DIR'; sudo -n /usr/local/sbin/evonith-bf2-stage '$VERSION'"
+
+      - name: Candidate staging summary
+        shell: bash
+        run: |
+          {
+            echo '### Jetson staging completed'
+            echo
+            echo "- Version: \`$VERSION\`"
+            echo "- Path: \`/opt/evonith-bf2/releases/$VERSION\`"
+            echo '- `current` changed: no'
+            echo '- Services changed: no'
+            echo '- Production activated: no'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove an incomplete upload directory
+        if: ${{ always() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          test -f "$HOME/.ssh/evonith_deploy" || exit 0
+          ssh \
+            -i "$HOME/.ssh/evonith_deploy" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -p "$JETSON_PORT" \
+            "$JETSON_USER@$JETSON_HOST" \
+            "rm -f -- '$REMOTE_UPLOAD_DIR/source.tar.gz' '$REMOTE_UPLOAD_DIR/frontend-build.tar.gz' '$REMOTE_UPLOAD_DIR/uv.lock' '$REMOTE_UPLOAD_DIR/pnpm-lock.yaml' '$REMOTE_UPLOAD_DIR/SHA256SUMS' '$REMOTE_UPLOAD_DIR/VERSION'; rmdir -- '$REMOTE_UPLOAD_DIR' 2>/dev/null || true"
+
+      - name: Remove temporary SSH files
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          rm -f "$HOME/.ssh/evonith_deploy" "$HOME/.ssh/known_hosts"

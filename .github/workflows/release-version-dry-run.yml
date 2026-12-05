@@ -2,13 +2,6 @@ name: Release version dry run
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - feature/jetson-connectivity
-    paths:
-      - .github/workflows/release-version-dry-run.yml
-      - scripts/ci/release_version.py
-      - tests/test_release_version.py
 
 permissions:
   contents: read

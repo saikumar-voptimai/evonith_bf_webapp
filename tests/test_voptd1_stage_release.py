@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PROFILE = ROOT / "deploy" / "jetson" / "voptd1"
 STAGE = PROFILE / "stage-release.sh"
 UNITS = PROFILE / "systemd"
+WORKFLOW = ROOT / ".github" / "workflows" / "release-candidate-dry-run.yml"
+VERSION_WORKFLOW = ROOT / ".github" / "workflows" / "release-version-dry-run.yml"
 pytestmark = pytest.mark.requires_service(BASH is not None, "bash is not installed")
 
 
@@ -76,3 +78,21 @@ def test_profile_units_match_the_existing_server_contract() -> None:
         assert "/opt/bf-webapp" not in unit and "bfapp" not in unit
     assert "--workers 1" in api
     assert "-m arq worker.settings.WorkerSettings" in worker
+
+
+def test_jetson_staging_is_manual_and_cannot_activate() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert "stage_on_jetson:" in workflow
+    assert "- jetson-staging" in workflow
+    assert "- feature/jetson-connectivity" not in workflow
+    assert "github.event_name == 'workflow_dispatch' && inputs.stage_on_jetson" in workflow
+    assert "github.event_name == 'push' && github.ref == 'refs/heads/jetson-staging'" in workflow
+    assert "sudo -n /usr/local/sbin/evonith-bf2-stage '$VERSION'" in workflow
+    assert "systemctl" not in workflow
+    assert "Production activated: no" in workflow
+
+
+def test_version_dry_run_has_no_automatic_push_trigger() -> None:
+    workflow = VERSION_WORKFLOW.read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in workflow
+    assert "\n  push:" not in workflow
