@@ -1,0 +1,22 @@
+[Unit]
+Description=Evonith BF2 Background Worker
+After=network-online.target redis-server.service
+Wants=network-online.target
+Requires=redis-server.service
+ConditionPathExists=/opt/evonith-bf2/current/.venv/bin/python
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=v-optimaise
+Group=v-optimaise
+WorkingDirectory=/opt/evonith-bf2/current
+EnvironmentFile=/etc/evonith-bf2/env
+Environment=PYTHONPATH=/opt/evonith-bf2/current/src:/opt/evonith-bf2/current/furnace_data
+ExecStart=/opt/evonith-bf2/current/.venv/bin/python -m arq worker.settings.WorkerSettings
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

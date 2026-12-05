@@ -1,0 +1,24 @@
+[Unit]
+Description=Evonith BF2 Twin API
+After=network-online.target redis-server.service
+Wants=network-online.target redis-server.service
+ConditionPathExists=/opt/evonith-bf2/current/.venv/bin/python
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=v-optimaise
+Group=v-optimaise
+WorkingDirectory=/opt/evonith-bf2/current
+EnvironmentFile=/etc/evonith-bf2/env
+Environment=PYTHONPATH=/opt/evonith-bf2/current/src:/opt/evonith-bf2/current/furnace_data
+Environment=BF_API_ENVIRONMENT=prod
+Environment=BF_API_COOKIE_SECURE=true
+Environment=BF_API_FM_WARM_UP=false
+ExecStart=/opt/evonith-bf2/current/.venv/bin/python -m uvicorn api.main:app --app-dir src --host 127.0.0.1 --port 8100 --workers 1
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
