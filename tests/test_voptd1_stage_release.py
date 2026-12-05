@@ -87,6 +87,8 @@ def test_jetson_staging_is_manual_and_cannot_activate() -> None:
     assert "- feature/jetson-connectivity" not in workflow
     assert "github.event_name == 'workflow_dispatch' && inputs.stage_on_jetson" in workflow
     assert "github.event_name == 'push' && github.ref == 'refs/heads/jetson-staging'" in workflow
+    assert "      DIST: ${{ runner.temp }}/jetson-release" not in workflow
+    assert "path: ${{ runner.temp }}/jetson-release" in workflow
     assert "sudo -n /usr/local/sbin/evonith-bf2-stage '$VERSION'" in workflow
     assert "systemctl" not in workflow
     assert "Production activated: no" in workflow

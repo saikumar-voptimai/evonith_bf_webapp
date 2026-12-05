@@ -184,7 +184,6 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARTIFACT_NAME: evonith-bf2-${{ needs.version.outputs.version }}
-      DIST: ${{ runner.temp }}/jetson-release
       JETSON_HOST: ${{ vars.JETSON_VOPTD1_HOST }}
       JETSON_PORT: ${{ vars.JETSON_VOPTD1_PORT }}
       JETSON_USER: ${{ vars.JETSON_VOPTD1_USER }}
@@ -196,12 +195,13 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ env.ARTIFACT_NAME }}
-          path: ${{ env.DIST }}
+          path: ${{ runner.temp }}/jetson-release
 
       - name: Verify the downloaded candidate
         shell: bash
         run: |
           set -euo pipefail
+          DIST="$RUNNER_TEMP/jetson-release"
           [[ "$VERSION" =~ ^[0-9]{2}\.[0-9]{2}\.[0-9]{2}$ ]]
           test -f "$DIST/source.tar.gz"
           test -f "$DIST/frontend-build.tar.gz"
@@ -252,6 +252,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          DIST="$RUNNER_TEMP/jetson-release"
           scp \
             -i "$HOME/.ssh/evonith_deploy" \
             -o IdentitiesOnly=yes \
