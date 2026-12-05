@@ -25,7 +25,7 @@ manifest_has_exact_files() {
 	local expected name
 	expected=$(printf '%s\n' "${REQUIRED_ARTIFACTS[@]}" | LC_ALL=C sort)
 	awk '
-		NF == 2 && $1 ~ /^[0-9a-fA-F]{64}$/ {
+		NF == 2 && length($1) == 64 && $1 !~ /[^[:xdigit:]]/ {
 			name = $2
 			sub(/^\*/, "", name)
 			print name

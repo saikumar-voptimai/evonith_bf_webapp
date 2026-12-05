@@ -66,6 +66,13 @@ def test_manifest_must_name_each_expected_file_once() -> None:
     assert _bash("manifest_has_exact_files", stdin=manifest + f"{'b' * 64}  ../outside\n").returncode != 0
 
 
+def test_manifest_hash_check_is_portable_to_jetson_awk() -> None:
+    stage = STAGE.read_text(encoding="utf-8")
+    assert "length($1) == 64" in stage
+    assert "$1 !~ /[^[:xdigit:]]/" in stage
+    assert "{64}" not in stage
+
+
 def test_profile_units_match_the_existing_server_contract() -> None:
     api = (UNITS / "bf-twin-api.service").read_text(encoding="utf-8")
     worker = (UNITS / "bf-twin-worker.service").read_text(encoding="utf-8")
