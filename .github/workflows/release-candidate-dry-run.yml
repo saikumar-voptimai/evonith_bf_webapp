@@ -1,3 +1,4 @@
+# jetson-staging is the intentional release staging gate.
 name: Release candidate dry run
 
 on:
