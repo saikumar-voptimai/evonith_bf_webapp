@@ -101,18 +101,22 @@ def test_profile_units_match_the_existing_server_contract() -> None:
     assert "-m arq worker.settings.WorkerSettings" in worker
 
 
-def test_jetson_staging_is_manual_and_cannot_activate() -> None:
+def test_jetson_release_is_intentional_retry_safe_and_can_activate() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
-    assert "stage_on_jetson:" in workflow
-    assert "- jetson-staging" in workflow
+    assert "deploy_on_jetson:" in workflow
+    assert "- release" in workflow
+    assert "- jetson-staging" not in workflow
     assert "- feature/jetson-connectivity" not in workflow
-    assert "github.event_name == 'push' || inputs.stage_on_jetson" in workflow
+    assert "github.event_name == 'push' || inputs.deploy_on_jetson" in workflow
     assert "actions/upload-artifact@" not in workflow
     assert "actions/download-artifact@" not in workflow
     assert "GitHub artifact stored: no" in workflow
     assert "sudo -n /usr/local/sbin/evonith-bf2-stage '$VERSION'" in workflow
-    assert "systemctl" not in workflow
-    assert "Production activated: no" in workflow
+    assert "steps.remote_release.outputs.staged != 'true'" in workflow
+    assert "grep -Fxq 'COMMIT=$GITHUB_SHA'" in workflow
+    assert "sudo -n /usr/local/sbin/evonith-bf2-activate '$VERSION'" in workflow
+    assert '"repos/$GITHUB_REPOSITORY/git/refs"' in workflow
+    assert "Production activated: yes" in workflow
 
 
 def test_version_dry_run_has_no_automatic_push_trigger() -> None:

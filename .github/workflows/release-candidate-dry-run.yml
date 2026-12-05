@@ -1,17 +1,17 @@
-# jetson-staging is the intentional release staging gate.
-name: Release candidate dry run
+# The release branch is the intentional production gate for VOPTD1.
+name: Jetson release deploy
 
 on:
   workflow_dispatch:
     inputs:
-      stage_on_jetson:
-        description: Stage the verified candidate on VOPTD1 without activating it
+      deploy_on_jetson:
+        description: Build, stage, and activate the verified candidate on VOPTD1
         required: true
         default: false
         type: boolean
   push:
     branches:
-      - jetson-staging
+      - release
     paths:
       - .github/workflows/release-candidate-dry-run.yml
       - .github/workflows/ci.yml
@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-candidate-dry-run
+  group: evonith-bf2-release
   cancel-in-progress: false
 
 env:
@@ -77,6 +77,8 @@ jobs:
     concurrency:
       group: evonith-bf2-staging
       cancel-in-progress: false
+    permissions:
+      contents: write
 
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -153,23 +155,21 @@ jobs:
           printf 'COMMIT=%s\n' "$GITHUB_SHA" >> "$dist/VERSION"
           echo "DIST=$dist" >> "$GITHUB_ENV"
 
-      - name: Candidate summary
+      - name: Candidate build summary
         run: |
           {
-            echo '### Release candidate dry run'
+            echo '### Release candidate built'
             echo
             echo "- Version: \`$VERSION\`"
-            echo "- Git tag reserved for production: \`$TAG\`"
+            echo "- Git tag to record after deployment: \`$TAG\`"
             echo "- Commit: \`$GITHUB_SHA\`"
             echo '- Full CI: passed'
-            echo '- Git tag created: no'
             echo '- GitHub Release created: no'
             echo '- GitHub artifact stored: no'
-            echo '- Jetson activation: no'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Configure SSH
-        if: ${{ github.event_name == 'push' || inputs.stage_on_jetson }}
+        if: ${{ github.event_name == 'push' || inputs.deploy_on_jetson }}
         shell: bash
         env:
           SSH_PRIVATE_KEY: ${{ secrets.JETSON_VOPTD1_SSH_PRIVATE_KEY }}
@@ -188,8 +188,32 @@ jobs:
           printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/evonith_deploy" "$HOME/.ssh/known_hosts"
 
+      - name: Inspect the remote release
+        id: remote_release
+        if: ${{ github.event_name == 'push' || inputs.deploy_on_jetson }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$({
+            ssh \
+              -i "$HOME/.ssh/evonith_deploy" \
+              -o IdentitiesOnly=yes \
+              -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=15 \
+              -o ServerAliveInterval=30 \
+              -o ServerAliveCountMax=20 \
+              -p "$JETSON_PORT" \
+              "$JETSON_USER@$JETSON_HOST" \
+              "set -eu; release='/opt/evonith-bf2/releases/$VERSION'; if test -e \"\$release\"; then test -d \"\$release\" && test ! -L \"\$release\"; grep -Fxq 'VERSION=$VERSION' \"\$release/RELEASE\"; grep -Fxq 'COMMIT=$GITHUB_SHA' \"\$release/RELEASE\"; echo true; else echo false; fi"
+          })"
+          case "$state" in
+            true|false) printf 'staged=%s\n' "$state" >> "$GITHUB_OUTPUT" ;;
+            *) printf 'Unexpected remote release state: %s\n' "$state" >&2; exit 1 ;;
+          esac
+
       - name: Create an isolated upload directory
-        if: ${{ github.event_name == 'push' || inputs.stage_on_jetson }}
+        if: ${{ (github.event_name == 'push' || inputs.deploy_on_jetson) && steps.remote_release.outputs.staged != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -206,7 +230,7 @@ jobs:
             "set -eu; umask 027; test ! -e '$REMOTE_UPLOAD_DIR'; test ! -e '$REMOTE_RELEASE_DIR'; mkdir '$REMOTE_UPLOAD_DIR'"
 
       - name: Upload the verified candidate
-        if: ${{ github.event_name == 'push' || inputs.stage_on_jetson }}
+        if: ${{ (github.event_name == 'push' || inputs.deploy_on_jetson) && steps.remote_release.outputs.staged != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -228,7 +252,7 @@ jobs:
             "$JETSON_USER@$JETSON_HOST:$REMOTE_UPLOAD_DIR/"
 
       - name: Publish the upload and stage the release
-        if: ${{ github.event_name == 'push' || inputs.stage_on_jetson }}
+        if: ${{ (github.event_name == 'push' || inputs.deploy_on_jetson) && steps.remote_release.outputs.staged != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -244,22 +268,65 @@ jobs:
             "$JETSON_USER@$JETSON_HOST" \
             "set -eu; chmod 750 '$REMOTE_UPLOAD_DIR'; chmod 640 '$REMOTE_UPLOAD_DIR/source.tar.gz' '$REMOTE_UPLOAD_DIR/frontend-build.tar.gz' '$REMOTE_UPLOAD_DIR/uv.lock' '$REMOTE_UPLOAD_DIR/pnpm-lock.yaml' '$REMOTE_UPLOAD_DIR/SHA256SUMS' '$REMOTE_UPLOAD_DIR/VERSION'; mv '$REMOTE_UPLOAD_DIR' '$REMOTE_RELEASE_DIR'; sudo -n /usr/local/sbin/evonith-bf2-stage '$VERSION'"
 
-      - name: Candidate staging summary
-        if: ${{ github.event_name == 'push' || inputs.stage_on_jetson }}
+      - name: Activate and verify production
+        if: ${{ github.event_name == 'push' || inputs.deploy_on_jetson }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh \
+            -i "$HOME/.ssh/evonith_deploy" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=20 \
+            -p "$JETSON_PORT" \
+            "$JETSON_USER@$JETSON_HOST" \
+            "sudo -n /usr/local/sbin/evonith-bf2-activate '$VERSION'"
+
+      - name: Record the deployed Git tag
+        if: ${{ github.event_name == 'push' || inputs.deploy_on_jetson }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing="$({
+            gh api \
+              "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" \
+              --jq '.object.type + " " + .object.sha' 2>/dev/null || true
+          })"
+          if [[ -n "$existing" ]]; then
+            [[ "$existing" == "commit $GITHUB_SHA" ]] || {
+              printf 'Tag %s already exists at %s, expected commit %s\n' "$TAG" "$existing" "$GITHUB_SHA" >&2
+              exit 1
+            }
+          else
+            gh api \
+              --method POST \
+              "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$TAG" \
+              -f "sha=$GITHUB_SHA" > /dev/null
+          fi
+
+      - name: Deployment summary
+        if: ${{ github.event_name == 'push' || inputs.deploy_on_jetson }}
         shell: bash
         run: |
           {
-            echo '### Jetson staging completed'
+            echo '### Jetson production deployment completed'
             echo
             echo "- Version: \`$VERSION\`"
             echo "- Path: \`/opt/evonith-bf2/releases/$VERSION\`"
-            echo '- `current` changed: no'
-            echo '- Services changed: no'
-            echo '- Production activated: no'
+            echo "- Git tag: \`$TAG\`"
+            echo '- Health checks: passed'
+            echo '- Production activated: yes'
+            echo '- Rollback target: `previous`'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Remove an incomplete upload directory
-        if: ${{ always() && (github.event_name == 'push' || inputs.stage_on_jetson) }}
+      - name: Remove temporary transfer directories
+        if: ${{ always() && (github.event_name == 'push' || inputs.deploy_on_jetson) }}
         continue-on-error: true
         shell: bash
         run: |
@@ -272,10 +339,10 @@ jobs:
             -o ConnectTimeout=15 \
             -p "$JETSON_PORT" \
             "$JETSON_USER@$JETSON_HOST" \
-            "rm -f -- '$REMOTE_UPLOAD_DIR/source.tar.gz' '$REMOTE_UPLOAD_DIR/frontend-build.tar.gz' '$REMOTE_UPLOAD_DIR/uv.lock' '$REMOTE_UPLOAD_DIR/pnpm-lock.yaml' '$REMOTE_UPLOAD_DIR/SHA256SUMS' '$REMOTE_UPLOAD_DIR/VERSION'; rmdir -- '$REMOTE_UPLOAD_DIR' 2>/dev/null || true"
+            "rm -f -- '$REMOTE_UPLOAD_DIR/source.tar.gz' '$REMOTE_UPLOAD_DIR/frontend-build.tar.gz' '$REMOTE_UPLOAD_DIR/uv.lock' '$REMOTE_UPLOAD_DIR/pnpm-lock.yaml' '$REMOTE_UPLOAD_DIR/SHA256SUMS' '$REMOTE_UPLOAD_DIR/VERSION'; rmdir -- '$REMOTE_UPLOAD_DIR' 2>/dev/null || true; rm -f -- '$REMOTE_RELEASE_DIR/source.tar.gz' '$REMOTE_RELEASE_DIR/frontend-build.tar.gz' '$REMOTE_RELEASE_DIR/uv.lock' '$REMOTE_RELEASE_DIR/pnpm-lock.yaml' '$REMOTE_RELEASE_DIR/SHA256SUMS' '$REMOTE_RELEASE_DIR/VERSION'; rmdir -- '$REMOTE_RELEASE_DIR' 2>/dev/null || true"
 
       - name: Remove temporary SSH files
-        if: ${{ always() && (github.event_name == 'push' || inputs.stage_on_jetson) }}
+        if: ${{ always() && (github.event_name == 'push' || inputs.deploy_on_jetson) }}
         shell: bash
         run: |
           rm -f "$HOME/.ssh/evonith_deploy" "$HOME/.ssh/known_hosts"
