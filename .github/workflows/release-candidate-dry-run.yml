@@ -12,16 +12,6 @@ on:
   push:
     branches:
       - release
-    paths:
-      - .github/workflows/release-candidate-dry-run.yml
-      - .github/workflows/ci.yml
-      - deploy/jetson/voptd1/**
-      - frontend/**
-      - scripts/**
-      - src/**
-      - tests/**
-      - pyproject.toml
-      - uv.lock
 
 permissions:
   contents: read

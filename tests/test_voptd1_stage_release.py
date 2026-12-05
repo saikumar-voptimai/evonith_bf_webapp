@@ -105,6 +105,7 @@ def test_jetson_release_is_intentional_retry_safe_and_can_activate() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     assert "deploy_on_jetson:" in workflow
     assert "- release" in workflow
+    assert "\n    paths:" not in workflow
     assert "- jetson-staging" not in workflow
     assert "- feature/jetson-connectivity" not in workflow
     assert "github.event_name == 'push' || inputs.deploy_on_jetson" in workflow
