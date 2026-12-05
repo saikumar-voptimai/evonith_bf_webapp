@@ -37,7 +37,7 @@ manifest_has_exact_files() {
 
 archive_members_are_below() { # archive prefix
 	local archive=$1 prefix=$2 member listing
-	listing=$(tar -tzf "$archive") || return 1
+	listing=$(as_app tar -tzf "$archive") || return 1
 	[[ -n $listing ]] || return 1
 	while IFS= read -r member; do
 		[[ -n $member ]] || return 1
@@ -50,7 +50,7 @@ archive_members_are_below() { # archive prefix
 }
 
 archive_contains_regular_files_and_directories_only() {
-	tar -tvzf "$1" | awk '
+	as_app tar -tvzf "$1" | awk '
 		substr($1, 1, 1) != "-" && substr($1, 1, 1) != "d" { bad = 1 }
 		END { exit bad }
 	'
@@ -81,12 +81,13 @@ verify_artifacts() {
 	for name in "${REQUIRED_ARTIFACTS[@]}" SHA256SUMS VERSION; do
 		[[ -f $ARTIFACT_DIR/$name && ! -L $ARTIFACT_DIR/$name ]] || die "$ARTIFACT_DIR/$name is missing or not a regular file"
 	done
-	manifest_has_exact_files <"$ARTIFACT_DIR/SHA256SUMS" ||
+	as_app cat "$ARTIFACT_DIR/SHA256SUMS" | manifest_has_exact_files ||
 		die "SHA256SUMS must list exactly: ${REQUIRED_ARTIFACTS[*]}"
-	(cd "$ARTIFACT_DIR" && sha256sum --check --strict SHA256SUMS) || die "artifact checksum verification failed"
-	version_file=$(sed -n 's/^VERSION=//p' "$ARTIFACT_DIR/VERSION")
+	(cd "$ARTIFACT_DIR" && as_app sha256sum --check --strict SHA256SUMS) ||
+		die "artifact checksum verification failed"
+	version_file=$(as_app sed -n 's/^VERSION=//p' "$ARTIFACT_DIR/VERSION")
 	[[ $version_file == "$VERSION" ]] || die "VERSION file names '${version_file:-nothing}', expected $VERSION"
-	grep -Fxq "TAG=v$VERSION" "$ARTIFACT_DIR/VERSION" || die "VERSION file has no TAG=v$VERSION"
+	as_app grep -Fxq "TAG=v$VERSION" "$ARTIFACT_DIR/VERSION" || die "VERSION file has no TAG=v$VERSION"
 	archive_members_are_below "$ARTIFACT_DIR/source.tar.gz" "evonith-bf2-$VERSION" ||
 		die "source archive has an unexpected path"
 	archive_members_are_below "$ARTIFACT_DIR/frontend-build.tar.gz" build ||
@@ -109,18 +110,18 @@ prepare_stage() {
 		--no-same-owner --no-same-permissions
 	[[ -f $STAGE_DIR/pyproject.toml && -f $STAGE_DIR/uv.lock && -f $STAGE_DIR/src/api/main.py ]] ||
 		die "source archive is not an Evonith BF2 release"
-	cmp -s "$STAGE_DIR/uv.lock" "$ARTIFACT_DIR/uv.lock" || die "source uv.lock differs from the built artifact"
-	cmp -s "$STAGE_DIR/frontend/pnpm-lock.yaml" "$ARTIFACT_DIR/pnpm-lock.yaml" ||
+	as_app cmp -s "$STAGE_DIR/uv.lock" "$ARTIFACT_DIR/uv.lock" ||
+		die "source uv.lock differs from the built artifact"
+	as_app cmp -s "$STAGE_DIR/frontend/pnpm-lock.yaml" "$ARTIFACT_DIR/pnpm-lock.yaml" ||
 		die "source pnpm-lock.yaml differs from the built artifact"
 	[[ -f $STAGE_DIR/frontend/build/200.html && -f $STAGE_DIR/frontend/build/_app/version.json ]] ||
 		die "frontend build is incomplete"
-	grep -Eq '"version"[[:space:]]*:[[:space:]]*"'"$VERSION"'"' \
+	as_app grep -Eq '"version"[[:space:]]*:[[:space:]]*"'"$VERSION"'"' \
 		"$STAGE_DIR/frontend/build/_app/version.json" || die "frontend build does not name version $VERSION"
 
 	# Runtime state is shared by releases and is never taken from a replaceable source directory.
 	as_app rm -rf -- "$STAGE_DIR/src/storage"
 	as_app ln -s "$DATA_DIR/storage" "$STAGE_DIR/src/storage"
-	chown -R "$APP_USER:$APP_USER" "$STAGE_DIR"
 }
 
 sync_python() {
@@ -133,8 +134,7 @@ sync_python() {
 }
 
 finish_stage() {
-	cp "$ARTIFACT_DIR/VERSION" "$STAGE_DIR/RELEASE"
-	chown "$APP_USER:$APP_USER" "$STAGE_DIR/RELEASE"
+	as_app cp "$ARTIFACT_DIR/VERSION" "$STAGE_DIR/RELEASE"
 	mv "$STAGE_DIR" "$RELEASE_DIR"
 	STAGE_DIR=""
 	printf 'STAGED_VERSION=%s\n' "$VERSION"
