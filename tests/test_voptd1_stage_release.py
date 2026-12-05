@@ -16,7 +16,6 @@ PROFILE = ROOT / "deploy" / "jetson" / "voptd1"
 STAGE = PROFILE / "stage-release.sh"
 UNITS = PROFILE / "systemd"
 WORKFLOW = ROOT / ".github" / "workflows" / "release-candidate-dry-run.yml"
-VERSION_WORKFLOW = ROOT / ".github" / "workflows" / "release-version-dry-run.yml"
 pytestmark = pytest.mark.requires_service(BASH is not None, "bash is not installed")
 
 
@@ -120,9 +119,3 @@ def test_jetson_release_is_intentional_retry_safe_and_can_activate() -> None:
     assert "--jq '.object.type + \" \" + .object.sha' 2>/dev/null || true" not in workflow
     assert '"repos/$GITHUB_REPOSITORY/git/refs"' in workflow
     assert "Production activated: yes" in workflow
-
-
-def test_version_dry_run_has_no_automatic_push_trigger() -> None:
-    workflow = VERSION_WORKFLOW.read_text(encoding="utf-8")
-    assert "workflow_dispatch:" in workflow
-    assert "\n  push:" not in workflow

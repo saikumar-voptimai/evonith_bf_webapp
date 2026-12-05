@@ -11,8 +11,8 @@
 #
 # Manual runs only (user decision 29 Oct 2026, to save GitHub Actions minutes): no run on pull requests or pushes.
 # Start it from the Actions tab or `gh workflow run ci.yml --ref <branch> -f full-suite=false`. The fast suite sets
-# BURDEN_ENGINE_FAST=1 (the production cases of the burden engine, 10-50 s each, are skipped). nightly.yml calls this
-# workflow with full-suite: true; release.yml calls it before it publishes the release artefacts. Action versions are
+# BURDEN_ENGINE_FAST=1 (the production cases of the burden engine, 10-50 s each, are skipped). The VOPTD1 production
+# workflow and release.yml call this workflow with full-suite: true before deployment or publication. Action versions are
 # pinned to commits (tag in the comment). The command steps run through scripts/ci/step.sh, which repeats the end of a
 # failing step's output as an error annotation.
 name: CI

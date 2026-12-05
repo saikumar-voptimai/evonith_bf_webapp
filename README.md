@@ -255,9 +255,10 @@ make audit-ui                              # axe-core, overflow, keyboard checks
 - Golden page-9 runs: `tests/test_bmo_golden.py` (5 plant days, about 4 min); rebuild with
   `python -m tests.bmo_golden --write`.
 
-**CI** (`.github/workflows/`): `ci.yml` (static, python-tests with PostgreSQL + Redis + Caddy, frontend),
-`nightly.yml` (full suite), `release.yml` (artifacts of a tag). All three run on `workflow_dispatch` only
-(`gh workflow run ci.yml --ref <branch>`); nothing runs on push, pull request or schedule.
+**CI and deployment** (`.github/workflows/`): `ci.yml` contains the reusable static, Python and frontend checks;
+`release-candidate-dry-run.yml` calls its full suite and deploys VOPTD1 on an intentional push to the exact
+`release` branch; `jetson-connectivity.yml` is a manual SSH diagnostic; and `release.yml` remains the manual
+artifact workflow for the generic `deploy/jetson/release.sh` path. Nothing runs on pull request or schedule.
 
 ## 10. Deployment
 
