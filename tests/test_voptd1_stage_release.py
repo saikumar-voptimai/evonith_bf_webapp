@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -71,6 +72,19 @@ def test_manifest_hash_check_is_portable_to_jetson_awk() -> None:
     assert "length($1) == 64" in stage
     assert "$1 !~ /[^[:xdigit:]]/" in stage
     assert "{64}" not in stage
+
+
+def test_release_record_matches_the_api_contract() -> None:
+    commit = "6aaefe0a7eee4ad95d80dea6c75bb76b509a1929"
+    installed_at = "2026-12-05T07:10:12Z"
+    rendered = _bash('render_release_json "v26.49.01" "$1" "$2"', commit, installed_at)
+    assert rendered.returncode == 0, rendered.stderr
+    assert json.loads(rendered.stdout) == {
+        "tag": "v26.49.01",
+        "commit": commit,
+        "installed_at": installed_at,
+    }
+    assert 'RELEASE_COMMIT =~ ^[0-9a-f]{40}$' in STAGE.read_text(encoding="utf-8")
 
 
 def test_profile_units_match_the_existing_server_contract() -> None:

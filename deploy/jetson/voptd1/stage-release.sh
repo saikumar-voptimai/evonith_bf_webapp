@@ -87,7 +87,10 @@ verify_artifacts() {
 		die "artifact checksum verification failed"
 	version_file=$(as_app sed -n 's/^VERSION=//p' "$ARTIFACT_DIR/VERSION")
 	[[ $version_file == "$VERSION" ]] || die "VERSION file names '${version_file:-nothing}', expected $VERSION"
-	as_app grep -Fxq "TAG=v$VERSION" "$ARTIFACT_DIR/VERSION" || die "VERSION file has no TAG=v$VERSION"
+	RELEASE_TAG=$(as_app sed -n 's/^TAG=//p' "$ARTIFACT_DIR/VERSION")
+	[[ $RELEASE_TAG == "v$VERSION" ]] || die "VERSION file has no TAG=v$VERSION"
+	RELEASE_COMMIT=$(as_app sed -n 's/^COMMIT=//p' "$ARTIFACT_DIR/VERSION")
+	[[ $RELEASE_COMMIT =~ ^[0-9a-f]{40}$ ]] || die "VERSION file has no full lowercase Git commit"
 	archive_members_are_below "$ARTIFACT_DIR/source.tar.gz" "evonith-bf2-$VERSION" ||
 		die "source archive has an unexpected path"
 	archive_members_are_below "$ARTIFACT_DIR/frontend-build.tar.gz" build ||
@@ -96,6 +99,10 @@ verify_artifacts() {
 		die "source archive contains a link or special file"
 	archive_contains_regular_files_and_directories_only "$ARTIFACT_DIR/frontend-build.tar.gz" ||
 		die "frontend archive contains a link or special file"
+}
+
+render_release_json() { # tag commit installed-at
+	printf '{"tag":"%s","commit":"%s","installed_at":"%s"}\n' "$1" "$2" "$3"
 }
 
 prepare_stage() {
@@ -134,7 +141,12 @@ sync_python() {
 }
 
 finish_stage() {
+	local installed_at
+	installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 	as_app cp "$ARTIFACT_DIR/VERSION" "$STAGE_DIR/RELEASE"
+	render_release_json "$RELEASE_TAG" "$RELEASE_COMMIT" "$installed_at" >"$STAGE_DIR/RELEASE.json"
+	chown "$APP_USER:$APP_USER" "$STAGE_DIR/RELEASE.json"
+	chmod 644 "$STAGE_DIR/RELEASE.json"
 	mv "$STAGE_DIR" "$RELEASE_DIR"
 	STAGE_DIR=""
 	printf 'STAGED_VERSION=%s\n' "$VERSION"
