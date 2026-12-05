@@ -116,6 +116,8 @@ def test_jetson_release_is_intentional_retry_safe_and_can_activate() -> None:
     assert "steps.remote_release.outputs.staged != 'true'" in workflow
     assert "grep -Fxq 'COMMIT=$GITHUB_SHA'" in workflow
     assert "sudo -n /usr/local/sbin/evonith-bf2-activate '$VERSION'" in workflow
+    assert 'if existing="$(' in workflow
+    assert "--jq '.object.type + \" \" + .object.sha' 2>/dev/null || true" not in workflow
     assert '"repos/$GITHUB_REPOSITORY/git/refs"' in workflow
     assert "Production activated: yes" in workflow
 
