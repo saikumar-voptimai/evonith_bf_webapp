@@ -56,6 +56,8 @@ burden_optimiser:
   charging:
     # Operator figure (Oct 2026): 26.46 t non-coke per charge, at most 6.5 charges/h (FLOW-12). The Blend Mix
     # Optimiser's saved UAT value is 6.35/h; the page shows both and uses the one the operator picks.
+    # Held controls (SPA, API, worker; user decision 8 Dec 2026): no charging row; charge_t only divides the non-coke
+    # burden into the charges per hour the plan reports. The charges/h limit applies to controls "limits" only.
     charge_t: 26.46
     charges_per_h: 6.5
 
