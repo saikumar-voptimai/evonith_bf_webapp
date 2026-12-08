@@ -188,7 +188,11 @@ def test_step2_reproduces_cases_1_and_2_of_the_case_report(api) -> None:
     assert ore["cost"]["total_rs_thm"] == pytest.approx(30175, abs=5)
     sh = shares(ore)
     assert sh["sinter_sp_02"] == pytest.approx(58.0, abs=0.1) and sh["lloyds_pellet"] == pytest.approx(10.0, abs=0.1)
-    assert sh["geomin_clo"] == pytest.approx(16.5, abs=0.2) and flux(ore)["dolomite"] == pytest.approx(20.0, abs=0.3)
+    # held controls: no charging row (user decision 8 Dec 2026). The plan with the 6.5 charges/h row was Geomin 16.5 %,
+    # dolomite 20.0 kg/tHM at the same cost within Rs 1/tHM; without it the plan needs 6.52 charges/h
+    assert sh["geomin_clo"] == pytest.approx(14.2, abs=0.2) and flux(ore)["dolomite"] == pytest.approx(24.9, abs=0.3)
+    assert "charging" not in {b["limit"] for b in ore["binding"]} and ore["charging"]["charging_cap_t_h"] is None
+    assert ore["charging"]["charges_per_h"] == pytest.approx(6.52, abs=0.01)
     assert sum(b["share_wet_pct"] for b in plan["blend"]) == pytest.approx(100.0, abs=0.1)
     # page 9's blend-table columns and Slag Balance Details on the plan (the breakup of the slag rate)
     sinter = next(b for b in plan["blend"] if b["id"] == "sinter_sp_02")

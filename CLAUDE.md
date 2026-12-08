@@ -872,6 +872,19 @@ charged); page 11 has an *Override PCI* toggle, the SPA field overrides when fil
   furnace's recent value), shown by the SPA's *Controls used* panel as "value (max …)". `controls` "limits" keeps the
   case report's search (Step 1 and maximum production at HBT max with oxygen searched, Step 2 without blast rows):
   the case-report tests, page 11 and the chart fixture run it.
+- **Oxygen is one setting; the charges are a result (user decision 8 Dec 2026; held controls only):** O₂ per air,
+  enrichment and oxygen flow are one quantity (flow = O₂ per air × air). `OptimiserLimits.o2_per_air_max`
+  (`Limits.o2_per_air_max`, the SPA's *Oxygen per air, max*): unset holds the recent O₂ per air; set, it is the most
+  the plant may use. `Engine.oxygen_range` (recent value, or the entry when lower, up to the entry trimmed to RAFT max),
+  `Engine.oxygen_grid`; a fixed production starts at the low end and raises O₂ per air only when a blast row binds or
+  breaks (`scenarios.fixed_oxygen`: 4 levels up to the entry in parallel items, bracket rounds to 5e-4, cheapest
+  feasible); Step 1 and maximum production search the range; `attainable` too. The result carries `oxygen`
+  (`scenarios.oxygen_record`: recent, range, entry, value used, raised, levels), shown on the O₂-per-air row of
+  *Controls used*. With held controls there is no oxygen-flow row and no charging row (production is limited by the
+  oxygen and the blast: hot-blast pressure / pressure drop, hot blast, RAFT; client and literature,
+  `claude/oxygen_led_fixed_production_2026-12-08.md`): `charges_per_h` is reported (`charge_t` divides the non-coke
+  t/h), `charging_cap_th` and the view's `charges_per_h` / `o2_flow_max_nm3h` limits are None. The SPA form has no
+  oxygen-flow, enrichment-tag or charging entry. `controls` "limits" keeps all three rows (case report, page 11).
 - **Model check** (top of the page): latest shift's burnt coke next to the energy- and oxygen-balance predictions at
   its HMT / Si, the window record and a trend (`utils/burden_engine/model_check.py`, from the Coke Energy pipeline's
   `shifts` table; thresholds in `burden_optimiser.yml → model_check`). Step 2 also prices today's charged blend

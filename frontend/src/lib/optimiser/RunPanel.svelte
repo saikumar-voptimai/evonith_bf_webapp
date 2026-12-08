@@ -4,8 +4,9 @@ The run form of the Burden & Fuel Optimiser (page 11's "Optimise" section): what
 STRATA-ω options, calibration and yard, the Step 2 production target, thermal target and fixed fuels, the controls every
 mode holds (user decision 1 Dec 2026) and the day limits, blast and gas included in every mode. An empty field keeps the
 default at run time: a held control its recent value (last 1 h, else 3 h, 8 h, 14-day median; `GET
-/api/optimiser/recent-controls`, shown in its hint), a limit the register's. Supervisors start the run (`optimiser.run`,
-progress on the stream).
+/api/optimiser/recent-controls`, shown in its hint), a limit the register's. Oxygen is one setting (user decision 8 Dec
+2026): empty holds the recent O₂ per air, a value is the most the plant may use. The charges per hour are a result, not
+an entry. Supervisors start the run (`optimiser.run`, progress on the stream).
 -->
 <script lang="ts">
 	import Play from '@lucide/svelte/icons/play';
@@ -41,6 +42,8 @@ progress on the stream).
 		expectedSeconds,
 		fieldHint,
 		MODES,
+		OXYGEN_FIELD,
+		oxygenHint,
 		PROCESS_LIMIT_FIELDS,
 		PRODUCTION_FIELD,
 		RECENT_KEYS,
@@ -110,7 +113,15 @@ progress on the stream).
 		return fieldHint(spec, used, isSet, todayValue);
 	}
 
-	const heldCount = $derived(countSet(form.settings, CONTROL_FIELDS));
+	const heldCount = $derived(countSet(form.settings, CONTROL_FIELDS) + countSet(form.limits, [OXYGEN_FIELD]));
+	const oxygenFieldHint = $derived(
+		oxygenHint(
+			recent,
+			form.limits[OXYGEN_FIELD.key] ?? null,
+			caseValue(hintCase, OXYGEN_FIELD.key),
+			(hintCase?.limits_set ?? []).includes(OXYGEN_FIELD.key)
+		)
+	);
 	const limitFields = [...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS];
 
 	function reset(): void {
@@ -394,10 +405,24 @@ progress on the stream).
 				Every mode holds these at the furnace’s recent values: the median of the 10-min means of the last hour
 				when the furnace ran steadily inside the bands, else of the last 3 h, the last 8 h or the 14-day
 				median. PCI is under the fixed fuels. The run reports each value with the highest it could be pushed
-				to; hot-blast pressure, hot blast and oxygen flow follow from the plan and are held to the blast
-				limits.
+				to; hot-blast pressure and hot blast follow from the plan and are held to the blast limits.
+			</p>
+			<p class="muted">
+				Oxygen is one setting. Empty, the plan holds the recent oxygen per air, and the oxygen flow follows
+				the air at that ratio. A value is the most the plant may use: the plan raises the oxygen from the
+				recent value only as far as the production or the blast limits need, and never above it. The charges
+				per hour follow from the production and the blend; they are reported with the plan, not set here.
 			</p>
 			<div class="grid">
+				<div title={cascadeNote(recentControl(recent, 'o2_per_air')) || undefined}>
+					<OverrideField
+						spec={OXYGEN_FIELD}
+						value={form.limits[OXYGEN_FIELD.key] ?? null}
+						hint={oxygenFieldHint}
+						onchange={limit}
+						{onvalid}
+					/>
+				</div>
 				{#each CONTROL_FIELDS as f (f.key)}
 					<div title={cascadeNote(recentControl(recent, f.key)) || undefined}>
 						<OverrideField
@@ -418,7 +443,7 @@ progress on the stream).
 				Day limits
 				<span class="count">{countSet(form.limits, limitFields)} set</span>
 			</summary>
-			<h3>Charging and slag</h3>
+			<h3>Slag</h3>
 			<div class="grid">
 				{#each SLAG_LIMIT_FIELDS as f (f.key)}
 					<OverrideField
@@ -432,9 +457,9 @@ progress on the stream).
 			</div>
 			<h3>Blast and gas</h3>
 			<p class="muted">
-				Every mode, a fixed production included, keeps hot blast, oxygen flow, hot-blast pressure and the
-				pressure drop within these limits; the temperature, enrichment and top-pressure limits set how far
-				each held control could be pushed.
+				Every mode, a fixed production included, keeps hot blast, hot-blast pressure and the pressure drop
+				within these limits; the temperature and top-pressure limits set how far each held control could be
+				pushed. Oxygen is set under the held controls.
 			</p>
 			<div class="grid">
 				{#each PROCESS_LIMIT_FIELDS as f (f.key)}

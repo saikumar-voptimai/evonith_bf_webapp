@@ -28,6 +28,14 @@ any coefficient.
   these as "held at X (max pushable Y, set by Z)" rather than as recommendations to move a control. Steam adds to the
   blast moisture of the balance and RAFT. Runs marked controls "limits" (the case report, page 11) push hot-blast
   temperature and the pressures to their limits and search oxygen.
+* **Oxygen is one setting; charges are a result (decision of 8 Dec 2026; held controls).** O₂ per air, enrichment
+  and oxygen flow are one quantity (flow = O₂ per air × air). Without an entry the plan holds the recent O₂ per air;
+  an entered maximum is the most the plant may use, and the plan raises O₂ per air from the recent value only as far
+  as the production or the blast limits need. The production is limited by the oxygen and the blast (hot-blast
+  pressure and pressure drop, hot blast, RAFT) and by the slag limits; there is no charging-rate limit. The charges
+  per hour are the non-coke burden per hour divided by the burden per charge, a consequence of the production and
+  the blend: quote them as a result, never as a constraint. A leaner burden needs slightly more oxygen per tonne
+  (model +6.0, plant +5.4 ± 3.1 Nm³/tHM per +100 kg/tHM slag) and more charges per tonne.
 * **Fixed inputs.** PCI and nut coke rates are inputs, not choices. Unless the operator overrides them, PCI is the
   recent coal rate (the cascade above; page 11: the live tag's 1-h mean; else the regime median) and nut coke 70 kg/tHM (decision of 7 Nov 2026). Both inputs are the
   plant's rates, dry: nut coke is charged at the nut-coke moisture of the calibration (70 dry is about 74 as

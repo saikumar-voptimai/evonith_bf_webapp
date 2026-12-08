@@ -22,7 +22,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,7 @@ from utils.burden_engine.scenarios import (
     limits_from,
     nut_as_charged,
     nut_moisture_pct,
+    oxygen_record,
     pci_as_injected,
     pci_moisture_pct,
     run_candidates,
@@ -271,6 +272,8 @@ def compute_mode(
         if getattr(L, "blast_limits", False):   # the held controls with the blast-pressure ceiling of the limits
             s = eng.held_settings(L, None, s)
         out = run_fixed(eng, prod_t_day, s, L)
+        if out.get("oxygen") and out["oxygen"].get("used") is not None:   # the O2 per air the plan uses (8 Dec 2026)
+            s = replace(s, O2_per_air=float(out["oxygen"]["used"]))
         out["value_of_limits"] = (
             value_of_limits(eng, prod_t_day, s, L, out["with_fuel"])
             if out["with_fuel"].get("feasible", True)
@@ -291,6 +294,7 @@ def compute_mode(
     else:
         out = run_max(eng, s, L)
         plan = out.get("result")
+    out["oxygen"] = oxygen_record(eng, L, s, (plan or {}).get("settings", {}).get("O2_per_air"))
     if auto and plan is not None:
         s_p = Settings(**plan["settings"])
         out["auto"] = run_candidates(eng, plan["P_tday"], s_p, Limits(**plan["limits"]), None)
@@ -465,6 +469,7 @@ LIMITS_FIELDS = {
     "top_pressure_min_bar_g": "Pt_min",
     "top_pressure_max_bar_g": "Pt_max",
     "blast_max_nm3h": "V_max",
+    "o2_per_air_max": "o2_per_air_max",
     "o2_flow_max_nm3h": "O2_flow_max",
     "enrichment_max_pct": "enrich_max",
     "hbt_max_c": "HBT_max",

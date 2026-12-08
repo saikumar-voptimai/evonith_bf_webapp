@@ -112,10 +112,17 @@ class Settings:
 
 @dataclass
 class Limits:
-    """Operator limits. Slag, charging and fuel-band rows are always on; the blast rows (blast pressure, blast volume,
-    oxygen flow) when ``process`` (Step 1 and maximum production) or ``blast_limits`` (a fixed production checked
-    against them, user decision 1 Dec 2026). ``hold_controls``: the process modes hold hot-blast temperature, O2 per
-    air and top pressure at the given settings instead of pushing them to their limits (user decision 1 Dec 2026).
+    """Operator limits. Slag and fuel-band rows are always on; the blast rows (blast pressure, blast volume, oxygen
+    flow) when ``process`` (Step 1 and maximum production) or ``blast_limits`` (a fixed production checked against
+    them, user decision 1 Dec 2026). ``hold_controls``: the modes hold hot-blast temperature, O2 per air and top
+    pressure at the given settings instead of pushing them to their limits (user decision 1 Dec 2026).
+
+    With the controls held (user decision 8 Dec 2026) oxygen is one setting, O2 per air: ``o2_per_air_max`` None
+    holds the given value; a value is the most the plant may use, and the plan may raise O2 per air from the given
+    value up to it (:meth:`Engine.oxygen_range`). The oxygen flow is that ratio times the air, so there is no separate
+    oxygen-flow row, and there is no charging row: the furnace takes the charges its oxygen and blast smelt, and the
+    charges per hour are a result (``charge_t`` divides the non-coke tonnes per hour into charges). Without held
+    controls (the case report's search) the oxygen-flow, enrichment and charging limits apply as before.
     Defaults equal the register (ASM-11/12/13, FLOW-12); :meth:`from_register` builds them from it."""
 
     slag_max: float = 340.0              # kg/tHM
@@ -137,8 +144,9 @@ class Limits:
     Pt_min: float = 1.30
     Pt_max: float = 1.50
     V_max: float = 115000.0              # Nm3/h hot blast (blower / stoves)
-    O2_flow_max: float = 6500.0          # Nm3/h
-    enrich_max: float = 5.5              # plant enrichment tag, %
+    O2_flow_max: float = 6500.0          # Nm3/h (not with held controls)
+    enrich_max: float = 5.5              # plant enrichment tag, % (held controls: the max shown when none is entered)
+    o2_per_air_max: float | None = None  # held controls: the most O2 per air the plant may use; None = held as given
     HBT_max: float = 1230.0              # degC
     RAFT_max: float = 2350.0
     RAFT_min: float = 2100.0
@@ -610,9 +618,10 @@ class Engine:
         fixed_fuel = self.nut_dry(s) + self.pci_dry(s)         # plant basis: nut coke and PCI dry
         le("fuel rate max", aK, cK + fixed_fuel, L.fuel_max, 1.0)
         # The band's lower end is a validity check only (see violation): a row would make the optimiser burn coke.
-        cap = L.charge_t * L.charges_per_h
-        a_ch = np.full(self.n, P / 1000)
-        le("charging", a_ch, P / 1000 * s.nut_plant, cap, 1.0)
+        if not L.hold_controls:   # held controls: the charges per hour are a result (user decision 8 Dec 2026)
+            cap = L.charge_t * L.charges_per_h
+            a_ch = np.full(self.n, P / 1000)
+            le("charging", a_ch, P / 1000 * s.nut_plant, cap, 1.0)
         lim = self.omega_limits(s)
         if lim:                                              # certainty filter (blend mode)
             if math.isfinite(lim["sigma_max"]):
@@ -641,7 +650,8 @@ class Engine:
             c = P * self.c_hb * cH - R0 / n * (gd @ z0)
             le("blast pressure", a, c, R0, 1000.0)
             le("blast volume", P * self.c_hb * aH, P * self.c_hb * cH, L.V_max, 1000.0)
-            le("oxygen flow", P * aO, P * cO, L.O2_flow_max, 100.0)
+            if not L.hold_controls:   # held controls: the oxygen flow is O2 per air times the air
+                le("oxygen flow", P * aO, P * cO, L.O2_flow_max, 100.0)
         hard = []
         for i, v in enumerate(self.fer):
             lo, hi = v.lo, v.hi
@@ -670,7 +680,8 @@ class Engine:
         v["fuel rate max"] = max(0.0, fuel - L.fuel_max)
         if checks:
             v["fuel rate min"] = max(0.0, L.fuel_min - fuel)
-        v["charging"] = max(0.0, P / 1000 * (z.sum() + s.nut_plant) - L.charge_t * L.charges_per_h)
+        if not L.hold_controls:
+            v["charging"] = max(0.0, P / 1000 * (z.sum() + s.nut_plant) - L.charge_t * L.charges_per_h)
         lim = self.omega_limits(s)
         if lim:
             if math.isfinite(lim["sigma_max"]):
@@ -690,7 +701,8 @@ class Engine:
                 ore6_on = self.oversize_on(z)
             v["blast pressure"] = max(0.0, V - self.hy.v_ceiling(s.Pb, s.Pt, self.dlnK(z, o["K"], s, ore6_on))) / 1000
             v["blast volume"] = max(0.0, V - L.V_max) / 1000
-            v["oxygen flow"] = max(0.0, P * o["O2"] - L.O2_flow_max) / 100
+            if not L.hold_controls:
+                v["oxygen flow"] = max(0.0, P * o["O2"] - L.O2_flow_max) / 100
         return v
 
     def slp(self, s: Settings, P, L: Limits, fuel=True, z0=None, ore6_on=False, max_iter=40, tol=0.02, verbose=False):
@@ -936,7 +948,7 @@ class Engine:
                    blast_nm3h=V, O2_nm3h=P * o["O2"], enrich_tag=self.hy.enrich_tag(s.O2_per_air), raft=raft,
                    dlnK=d, V_ceiling=self.hy.v_ceiling(s.Pb, s.Pt, d), Pb_needed=self.hy.pb_needed(V, s.Pt, d),
                    charging_th=P / 1000 * (zs.sum() + s.nut_plant), charges_per_h=P / 1000 * (zs.sum() + s.nut_plant) / L.charge_t,
-                   charging_cap_th=L.charge_t * L.charges_per_h, warnings=warnings, omega=om_info,
+                   charging_cap_th=None if L.hold_controls else L.charge_t * L.charges_per_h, warnings=warnings, omega=om_info,
                    facts_version=self.facts.label, facts=list(ENGINE_FACTS))
         out["dP_needed"] = out["Pb_needed"] - s.Pt
         return out
@@ -1031,6 +1043,32 @@ class Engine:
         s.Pb = min(L.Pb_max, s.Pt + L.dP_max)
         return s
 
+    def oxygen_range(self, L: Limits, s: Settings) -> tuple[float, float]:
+        """O2 per air a plan may use with the controls held (user decision 8 Dec 2026: oxygen is one setting). Without
+        an entry (``L.o2_per_air_max`` None) the given value, held: (r, r). With an entry, from the given value (the
+        entry when it is lower) up to the entry, trimmed to RAFT max at the held hot-blast temperature (calibration
+        blast per tonne, as the control search sets it)."""
+        r = float(s.O2_per_air)
+        if not L.hold_controls or L.o2_per_air_max is None:
+            return r, r
+        hi = max(0.0, float(L.o2_per_air_max))
+        lo = min(r, hi)
+        ok = lambda x: self.raft(replace(s, O2_per_air=x)) <= L.RAFT_max   # noqa: E731
+        if hi > lo and not ok(hi):
+            a, b = lo, hi
+            if not ok(a):
+                return lo, lo
+            for _ in range(40):
+                m = 0.5 * (a + b)
+                a, b = (m, b) if ok(m) else (a, m)
+            hi = a
+        return lo, hi
+
+    def oxygen_grid(self, L: Limits, s: Settings, n: int = 5) -> list[float]:
+        """O2 per air levels from the low to the high end of :meth:`oxygen_range` (one level when it is one value)."""
+        lo, hi = self.oxygen_range(L, s)
+        return [lo] if hi - lo < 1e-7 else list(np.linspace(lo, hi, max(2, int(n))))
+
     def oversize_on(self, z) -> bool:
         """Oversize CLO in use (> 1 % of the ferrous charge, FLOW-04)."""
         z = np.asarray(z, float)
@@ -1069,11 +1107,17 @@ class Engine:
         hbt_raft = highest(s.HBT, max(L.HBT_max, s.HBT) + 300.0, lambda x: raft_at(HBT=x) <= L.RAFT_max)
         cap, by = (L.HBT_max, "hot-blast temperature max") if L.HBT_max <= hbt_raft else (hbt_raft, "RAFT max")
         out["hbt"] = dict(value=s.HBT, max=cap, by=by)
-        r_enrich = self.hy.o2_per_air_from_tag(L.enrich_max)
-        r_flow = L.O2_flow_max / max(V - L.O2_flow_max, 1.0) if V > 0 else r_enrich
-        r_raft = highest(s.O2_per_air, max(r_enrich, r_flow, s.O2_per_air) + 0.1,
+        if L.hold_controls:   # oxygen is one setting (user decision 8 Dec 2026): the entered maximum, else the plant's
+            entered = L.o2_per_air_max is not None
+            r_lim = float(L.o2_per_air_max) if entered else self.hy.o2_per_air_from_tag(L.enrich_max)
+            limits = [(r_lim, "maximum entered" if entered else "enrichment max")]
+        else:
+            r_enrich = self.hy.o2_per_air_from_tag(L.enrich_max)
+            r_flow = L.O2_flow_max / max(V - L.O2_flow_max, 1.0) if V > 0 else r_enrich
+            limits = [(r_enrich, "enrichment max"), (r_flow, "oxygen flow max")]
+        r_raft = highest(s.O2_per_air, max([x for x, _ in limits] + [s.O2_per_air]) + 0.1,
                          lambda x: raft_at(O2_per_air=x) <= L.RAFT_max)
-        r_cap, by = min((r_enrich, "enrichment max"), (r_flow, "oxygen flow max"), (r_raft, "RAFT max"))
+        r_cap, by = min(limits + [(r_raft, "RAFT max")])
         out["o2_per_air"] = dict(value=s.O2_per_air, max=r_cap, by=by, enrich_tag=self.hy.enrich_tag(s.O2_per_air),
                                  enrich_tag_max=self.hy.enrich_tag(r_cap), o2_nm3h=P * o2_t,
                                  o2_nm3h_max=V * r_cap / (1 + r_cap))
@@ -1091,7 +1135,10 @@ class Engine:
                             t_h_max=steam_max * V / 1e6)
         pci_max = highest(s.pci_plant, s.pci_plant + 400.0, lambda x: raft_at(pci_plant=x) >= L.RAFT_min)
         out["pci"] = dict(value=s.pci_plant, max=pci_max, by="RAFT min")   # as injected, kg/tHM
-        out["oxygen_flow"] = dict(value=P * o2_t, max=L.O2_flow_max, by="oxygen flow max")
+        if L.hold_controls:   # the flow at the most O2 per air, at the plan's blast
+            out["oxygen_flow"] = dict(value=P * o2_t, max=V * r_cap / (1 + r_cap), by=by)
+        else:
+            out["oxygen_flow"] = dict(value=P * o2_t, max=L.O2_flow_max, by="oxygen flow max")
         out["raft"] = dict(value=float(plan.get("raft") or raft_at()), min=L.RAFT_min, max=L.RAFT_max)
         return out
 
@@ -1131,8 +1178,11 @@ class Engine:
         (more O2 lowers blast per tonne but raises burden resistance and is capped by flow and enrichment limits);
         among settings within ``tie`` t/h of the best, the one with the least oxygen is returned."""
         L = replace(L, process=True)
-        r_max = self.hy.o2_per_air_from_tag(L.enrich_max)
         r_now = (base or self.cal_settings()).O2_per_air
+        if L.hold_controls:   # the oxygen setting's range (user decision 8 Dec 2026)
+            r_max = self.oxygen_range(L, base or self.cal_settings())[1]
+        else:
+            r_max = self.hy.o2_per_air_from_tag(L.enrich_max)
         grid = list(o2_grid) if o2_grid is not None else list(np.linspace(r_now, r_max, 6))
         network = (base or self.cal_settings()).omega_mode == "blend"
         found = []
@@ -1372,6 +1422,11 @@ def _item_frontier(eng: Engine, s: Settings, L: Limits, P_list, fuel: bool, on6:
 
 def _item_max_prod_at(eng: Engine, s: Settings, L: Limits, fuel: bool, on6: bool, z0):
     return eng.max_prod_at(s, L, fuel, ore6_on=on6, z0=z0)
+
+
+def _item_fixed_at(eng: Engine, s: Settings, P: float, L: Limits, z0):
+    """The cheapest plan at a fixed production (t/h) and the given controls (an oxygen level of a fixed production)."""
+    return eng._try(s, P, L, True, z0=z0)
 
 
 def value_in_use(eng: Engine, z, s: Settings, P, B2=1.10, balancer="limestone"):

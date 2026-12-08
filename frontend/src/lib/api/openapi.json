@@ -17707,7 +17707,7 @@
       },
       "OptimiserLimits": {
         "additionalProperties": false,
-        "description": "Limits of a run that replace the fact register's defaults (ASM-11/12/13, FLOW-12) and the operator's saved slag\nlimits and charging. The fuel-rate band (BAND-01) is the register's and cannot be changed here. Unset fields keep\nthe default; the process rows apply to Step 1 and maximum production.",
+        "description": "Limits of a run that replace the fact register's defaults (ASM-11/12/13, FLOW-12) and the operator's saved slag\nlimits and charging. The fuel-rate band (BAND-01) is the register's and cannot be changed here. Unset fields keep\nthe default; the process rows apply to Step 1 and maximum production.\n\nWith held controls (user decision 8 Dec 2026) oxygen is one setting, ``o2_per_air_max``: unset, the recent O2 per\nair is held; set, the plan may raise O2 per air from the recent value up to it (the oxygen flow follows the air).\nThe charging limits (``charge_t`` divides the non-coke burden into charges, ``charges_per_h``) and the oxygen-flow\nlimit then constrain nothing: the charges per hour are a result.",
         "properties": {
           "al2o3_max_pct": {
             "anyOf": [
@@ -17790,7 +17790,7 @@
                 "type": "null"
               }
             ],
-            "description": "Charging rate limit, charges/h",
+            "description": "Charging rate limit (controls 'limits' only), charges/h",
             "title": "Charges Per H"
           },
           "dp_max_bar": {
@@ -17818,7 +17818,7 @@
                 "type": "null"
               }
             ],
-            "description": "Plant enrichment tag limit, %",
+            "description": "Plant enrichment tag limit (controls 'limits'; held: the max shown), %",
             "title": "Enrichment Max Pct"
           },
           "hbt_max_c": {
@@ -17888,8 +17888,22 @@
                 "type": "null"
               }
             ],
-            "description": "Oxygen flow limit, Nm\u00b3/h",
+            "description": "Oxygen flow limit (controls 'limits' only), Nm\u00b3/h",
             "title": "O2 Flow Max Nm3H"
+          },
+          "o2_per_air_max": {
+            "anyOf": [
+              {
+                "maximum": 0.12,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With held controls: the most oxygen the plant may use, on the model basis (unset: the recent value, held), Nm\u00b3 O\u2082 per Nm\u00b3 air",
+            "title": "O2 Per Air Max"
           },
           "raft_max_c": {
             "anyOf": [
@@ -19518,7 +19532,7 @@
                 "type": "null"
               }
             ],
-            "description": "Charging rate limit, charges/h",
+            "description": "Charging rate limit (none with held controls: the charges are a result), charges/h",
             "title": "Charges Per H"
           },
           "dp_max_bar": {
@@ -19632,8 +19646,20 @@
                 "type": "null"
               }
             ],
-            "description": "Oxygen flow limit, Nm\u00b3/h",
+            "description": "Oxygen flow limit (none with held controls: the flow follows O\u2082 per air), Nm\u00b3/h",
             "title": "O2 Flow Max Nm3H"
+          },
+          "o2_per_air_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With held controls: the most oxygen the plant may use (none: the recent value, held), Nm\u00b3 O\u2082 per Nm\u00b3 air",
+            "title": "O2 Per Air Max"
           },
           "process": {
             "default": false,

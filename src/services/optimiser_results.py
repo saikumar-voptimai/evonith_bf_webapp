@@ -245,7 +245,9 @@ class PlanLimits(BaseModel):
     mgo_min_pct: float | None = Field(None, description="MgO of the slag, lower limit, %")
     mgo_al2o3_min: float | None = Field(None, description="MgO/Al₂O₃ of the slag, lower limit, dimensionless")
     charge_t: float | None = Field(None, description="Non-coke burden per charge (ferrous + flux + nut coke), t")
-    charges_per_h: float | None = Field(None, description="Charging rate limit, charges/h")
+    charges_per_h: float | None = Field(
+        None, description="Charging rate limit (none with held controls: the charges are a result), charges/h"
+    )
     top_gas_min_c: float | None = Field(None, description="Top-gas temperature, lower limit, °C")
     fuel_min_kg_thm: float | None = Field(None, description="Fuel rate, lower edge of BAND-01, kg/tHM")
     fuel_max_kg_thm: float | None = Field(None, description="Fuel rate, upper edge of BAND-01, kg/tHM")
@@ -264,7 +266,14 @@ class PlanLimits(BaseModel):
     top_pressure_min_bar_g: float | None = Field(None, description="Top pressure, lower limit, bar g")
     top_pressure_max_bar_g: float | None = Field(None, description="Top pressure, upper limit, bar g")
     blast_max_nm3h: float | None = Field(None, description="Hot-blast volume limit, Nm³/h")
-    o2_flow_max_nm3h: float | None = Field(None, description="Oxygen flow limit, Nm³/h")
+    o2_per_air_max: float | None = Field(
+        None,
+        description="With held controls: the most oxygen the plant may use (none: the recent value, held), "
+        "Nm³ O₂ per Nm³ air",
+    )
+    o2_flow_max_nm3h: float | None = Field(
+        None, description="Oxygen flow limit (none with held controls: the flow follows O₂ per air), Nm³/h"
+    )
     enrichment_max_pct: float | None = Field(None, description="Plant enrichment tag limit, %")
     hbt_max_c: float | None = Field(None, description="Hot-blast temperature limit, °C")
     raft_min_c: float | None = Field(None, description="RAFT, lower limit, °C")
@@ -649,8 +658,11 @@ def limits_view(limits: Mapping[str, Any] | None) -> PlanLimits | None:
 
     if not isinstance(limits, Mapping) or not limits:
         return None
+    names = _api_names(LIMITS_FIELDS, limits)
+    if limits.get("hold_controls"):   # one oxygen setting, no charging row (user decision 8 Dec 2026)
+        names.update(charges_per_h=None, o2_flow_max_nm3h=None)
     return PlanLimits(
-        **_api_names(LIMITS_FIELDS, limits),
+        **names,
         fuel_min_kg_thm=_num(limits.get("fuel_min")),
         fuel_max_kg_thm=_num(limits.get("fuel_max")),
         process=bool(limits.get("process", False)),
@@ -1131,12 +1143,32 @@ def _spans(c: Mapping[str, Any]) -> list[ControlSpan]:
     ]
 
 
+def oxygen_note(oxygen: Mapping[str, Any] | None) -> tuple[str | None, str | None]:
+    """Source and note of the O₂-per-air row from the run's oxygen record (``scenarios.oxygen_record``, user decision
+    8 Dec 2026): (source replacing the cascade's, or None; sentence on the maximum entered, or None)."""
+    if not isinstance(oxygen, Mapping) or oxygen.get("entered") is None:
+        return None, None
+    entered, lo, hi = _num(oxygen.get("entered")), _num(oxygen.get("lo")), _num(oxygen.get("hi"))
+    recent = _num(oxygen.get("recent"))
+    if entered is None or lo is None or hi is None:
+        return None, None
+    cap = f"maximum entered {entered:.4f}" + (f", {hi:.4f} at RAFT max" if hi < entered - 1e-7 else "")
+    if recent is not None and entered < recent - 1e-7:
+        return "maximum entered", f"{cap}; below the recent {recent:.4f}, so the plan uses the maximum"
+    if oxygen.get("raised"):
+        return "raised for the plan", f"{cap}; raised from the recent {lo:.4f}"
+    return None, f"{cap}; the recent value suffices"
+
+
 def controls_view(
-    ctl: Mapping[str, Any], plan: Mapping[str, Any] | None, push: Mapping[str, Any]
+    ctl: Mapping[str, Any],
+    plan: Mapping[str, Any] | None,
+    push: Mapping[str, Any],
+    oxygen: Mapping[str, Any] | None = None,
 ) -> list[ControlUsed]:
     """The plan's controls: the held ones (value as planned, its source from the recent-controls cascade or the
     request, the max pushable value of ``Engine.pushable``) and the computed blast quantities against their limits
-    with today's value (``services.recent_controls``)."""
+    with today's value (``services.recent_controls``). O₂ per air carries the run's oxygen setting (``oxygen_note``)."""
     rows: list[ControlUsed] = []
     recent = dict(ctl.get("controls") or {})
     if not recent and plan is None:
@@ -1156,11 +1188,15 @@ def controls_view(
             value = _num(st.get("Pt"))
         mx = _num(pu.get("t_h_max")) if pkey == "steam" else _num(pu.get("max"))
         note = None
+        source = str(c.get("source") or "")
         if pkey == "o2_per_air" and pu:
             note = (
                 f"enrichment tag {pu['enrich_tag']:.2f} % (max {pu['enrich_tag_max']:.2f} %), "
                 f"oxygen {pu['o2_nm3h']:,.0f} Nm³/h (max {pu['o2_nm3h_max']:,.0f} Nm³/h)"
             )
+            o_source, o_note = oxygen_note(oxygen)
+            source = o_source or source
+            note = f"{note}; {o_note}" if o_note else note
         elif pkey == "steam" and pu:
             note = f"{pu['value']:.1f} g/Nm³ of hot blast (max {pu['max']:.1f} g/Nm³)"
         rows.append(
@@ -1170,7 +1206,7 @@ def controls_view(
                 unit=str(c.get("unit") or ""),
                 kind="held",
                 value=value,
-                source=str(c.get("source") or ""),
+                source=source,
                 window_start=c.get("window_start"),
                 window_end=c.get("window_end"),
                 min_value=_num(pu.get("min")),
@@ -1303,7 +1339,7 @@ def result_view(row: Any) -> OptimiserResult:
     view["yard"] = yard_view(yard)
     ctl = dict(inputs.get("controls") or {})
     view["controls_mode"] = ctl.get("mode") if ctl.get("mode") in ("held", "limits") else None
-    view["controls"] = controls_view(ctl, plan, dict(res.get("pushable") or {}))
+    view["controls"] = controls_view(ctl, plan, dict(res.get("pushable") or {}), res.get("oxygen"))
     if engine_mode == "fixed" and isinstance(res.get("attainable"), Mapping):
         view["attainable"] = attainable_view(res["attainable"], names)
     if view.get("plan") is not None:
