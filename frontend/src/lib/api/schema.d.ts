@@ -10660,6 +10660,11 @@ export interface components {
          * @description Limits of a run that replace the fact register's defaults (ASM-11/12/13, FLOW-12) and the operator's saved slag
          *     limits and charging. The fuel-rate band (BAND-01) is the register's and cannot be changed here. Unset fields keep
          *     the default; the process rows apply to Step 1 and maximum production.
+         *
+         *     With held controls (user decision 8 Dec 2026) oxygen is one setting, ``o2_per_air_max``: unset, the recent O2 per
+         *     air is held; set, the plan may raise O2 per air from the recent value up to it (the oxygen flow follows the air).
+         *     The charging limits (``charge_t`` divides the non-coke burden into charges, ``charges_per_h``) and the oxygen-flow
+         *     limit then constrain nothing: the charges per hour are a result.
          */
         OptimiserLimits: {
             /**
@@ -10689,7 +10694,7 @@ export interface components {
             charge_t?: number | null;
             /**
              * Charges Per H
-             * @description Charging rate limit, charges/h
+             * @description Charging rate limit (controls 'limits' only), charges/h
              */
             charges_per_h?: number | null;
             /**
@@ -10699,7 +10704,7 @@ export interface components {
             dp_max_bar?: number | null;
             /**
              * Enrichment Max Pct
-             * @description Plant enrichment tag limit, %
+             * @description Plant enrichment tag limit (controls 'limits'; held: the max shown), %
              */
             enrichment_max_pct?: number | null;
             /**
@@ -10724,9 +10729,14 @@ export interface components {
             mgo_min_pct?: number | null;
             /**
              * O2 Flow Max Nm3H
-             * @description Oxygen flow limit, Nm³/h
+             * @description Oxygen flow limit (controls 'limits' only), Nm³/h
              */
             o2_flow_max_nm3h?: number | null;
+            /**
+             * O2 Per Air Max
+             * @description With held controls: the most oxygen the plant may use, on the model basis (unset: the recent value, held), Nm³ O₂ per Nm³ air
+             */
+            o2_per_air_max?: number | null;
             /**
              * Raft Max C
              * @description RAFT, upper limit, °C
@@ -11467,7 +11477,7 @@ export interface components {
             charge_t?: number | null;
             /**
              * Charges Per H
-             * @description Charging rate limit, charges/h
+             * @description Charging rate limit (none with held controls: the charges are a result), charges/h
              */
             charges_per_h?: number | null;
             /**
@@ -11518,9 +11528,14 @@ export interface components {
             mgo_min_pct?: number | null;
             /**
              * O2 Flow Max Nm3H
-             * @description Oxygen flow limit, Nm³/h
+             * @description Oxygen flow limit (none with held controls: the flow follows O₂ per air), Nm³/h
              */
             o2_flow_max_nm3h?: number | null;
+            /**
+             * O2 Per Air Max
+             * @description With held controls: the most oxygen the plant may use (none: the recent value, held), Nm³ O₂ per Nm³ air
+             */
+            o2_per_air_max?: number | null;
             /**
              * Process
              * @description The process rows below apply (Step 1, maximum production)

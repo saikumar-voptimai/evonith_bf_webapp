@@ -121,18 +121,10 @@ export const THERMAL_FIELDS: FieldSpec[] = [
 
 /** Controls every mode holds (`OptimiserSettings`; user decision 1 Dec 2026): empty = the recent value (1 h, else
  * 3 h, 8 h, 14-day median). The hot-blast pressure is not held: the plan computes the pressure its blast needs and
- * keeps it within the hot-blast pressure and pressure-drop limits. PCI is a thermal field. */
+ * keeps it within the hot-blast pressure and pressure-drop limits. PCI is a thermal field. Oxygen is its own field
+ * (`OXYGEN_FIELD`). */
 export const CONTROL_FIELDS: FieldSpec[] = [
 	{ key: 'hbt_c', label: 'Hot-blast temperature', unit: '°C', digits: 0, step: 5, min: 900, max: 1300 },
-	{
-		key: 'o2_per_air',
-		label: 'Oxygen per air',
-		unit: 'Nm³ O₂/Nm³ air',
-		digits: 4,
-		step: 0.001,
-		min: 0,
-		max: 0.12
-	},
 	{
 		key: 'top_pressure_bar_g',
 		label: 'Top pressure',
@@ -154,27 +146,26 @@ export const CONTROL_FIELDS: FieldSpec[] = [
 	}
 ];
 
-/** Form fields whose empty value is the recent-controls cascade (`GET /api/optimiser/recent-controls`). */
-export const RECENT_KEYS: readonly string[] = [
-	'hbt_c',
-	'o2_per_air',
-	'top_pressure_bar_g',
-	'steam_t_h',
-	'pci_kg_thm'
-];
+/** Oxygen, one setting (`OptimiserLimits.o2_per_air_max`; user decision 8 Dec 2026): empty = the recent O₂ per air,
+ * held; a value = the most the plant may use, and the plan raises O₂ per air from the recent value up to it when the
+ * production or the blast limits need it. The oxygen flow follows the air at that ratio. */
+export const OXYGEN_FIELD: FieldSpec = {
+	key: 'o2_per_air_max',
+	label: 'Oxygen per air, max',
+	unit: 'Nm³ O₂/Nm³ air',
+	digits: 4,
+	step: 0.001,
+	min: 0,
+	max: 0.12,
+	emptyHint: 'Empty: the recent value, held; enter the most oxygen the plant may use'
+};
 
-/** Charging and slag limits, every mode (`OptimiserLimits`). */
+/** Form fields whose empty value is the recent-controls cascade (`GET /api/optimiser/recent-controls`). */
+export const RECENT_KEYS: readonly string[] = ['hbt_c', 'top_pressure_bar_g', 'steam_t_h', 'pci_kg_thm'];
+
+/** Slag limits, every mode (`OptimiserLimits`). The charges per hour are a result, not a limit (user decision
+ * 8 Dec 2026): the furnace takes the charges its oxygen and blast smelt. */
 export const SLAG_LIMIT_FIELDS: FieldSpec[] = [
-	{ key: 'charge_t', label: 'Non-coke burden per charge', unit: 't', digits: 2, step: 0.1, min: 10, max: 40 },
-	{
-		key: 'charges_per_h',
-		label: 'Charges per hour, max',
-		unit: 'charges/h',
-		digits: 2,
-		step: 0.05,
-		min: 3,
-		max: 10
-	},
 	{ key: 'slag_max_kg_thm', label: 'Slag rate, max', unit: 'kg/tHM', digits: 0, step: 5, min: 200, max: 500 },
 	{ key: 'top_gas_min_c', label: 'Top gas, min', unit: '°C', digits: 0, step: 5, min: 50, max: 250 },
 	{ key: 'cao_sio2_min', label: 'CaO/SiO₂, min', unit: '', digits: 2, step: 0.01, min: 0.8, max: 1.5 },
@@ -185,8 +176,8 @@ export const SLAG_LIMIT_FIELDS: FieldSpec[] = [
 ];
 
 /** Blast and gas limits of every mode (`OptimiserLimits`), with the key of today's median: a fixed production is held
- * to the hot blast, oxygen, hot-blast pressure and pressure-drop limits; the temperature, enrichment and top-pressure
- * limits set the max pushable value of each held control. */
+ * to the hot blast, hot-blast pressure and pressure-drop limits; the temperature and top-pressure limits set the max
+ * pushable value of each held control. Oxygen is one setting (`OXYGEN_FIELD`), not a limit here. */
 export const PROCESS_LIMIT_FIELDS: (FieldSpec & { today?: keyof Schemas['TodayPoint'] })[] = [
 	{
 		key: 'blast_max_nm3h',
@@ -197,26 +188,6 @@ export const PROCESS_LIMIT_FIELDS: (FieldSpec & { today?: keyof Schemas['TodayPo
 		min: 50000,
 		max: 200000,
 		today: 'hot_blast_nm3h'
-	},
-	{
-		key: 'o2_flow_max_nm3h',
-		label: 'Oxygen, max',
-		unit: 'Nm³/h',
-		digits: 0,
-		step: 50,
-		min: 0,
-		max: 20000,
-		today: 'o2_nm3h'
-	},
-	{
-		key: 'enrichment_max_pct',
-		label: 'Enrichment tag, max',
-		unit: '%',
-		digits: 2,
-		step: 0.1,
-		min: 0,
-		max: 15,
-		today: 'enrichment_tag_pct'
 	},
 	{
 		key: 'hbt_max_c',
@@ -390,7 +361,7 @@ function setValues(values: Record<string, number | null>, specs: FieldSpec[]): R
 export function runParams(form: RunForm): RunParams {
 	const process = form.mode !== 'step2';
 	const settings = setValues(form.settings, [...THERMAL_FIELDS, ...CONTROL_FIELDS]);
-	const limits = setValues(form.limits, [...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS]);
+	const limits = setValues(form.limits, [OXYGEN_FIELD, ...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS]);
 	const params: RunParams = {
 		mode: form.mode,
 		omega_mode: form.omega_mode,
@@ -528,6 +499,37 @@ export function cascadeText(
 		else groups.push({ reason: s.reason, levels: [s.level] });
 	}
 	return groups.map((g) => `${g.levels.join(', ')}: ${g.reason}`).join('; ');
+}
+
+/** Oxygen at a ratio, Nm³/h: O₂ per air × air, the hot-blast meter including the oxygen (DATA-01). */
+export function oxygenFlow(o2PerAir: number, hotBlastNm3h: number): number {
+	return (hotBlastNm3h * o2PerAir) / (1 + o2PerAir);
+}
+
+/** Hint under the oxygen field (user decision 8 Dec 2026): the recent O₂ per air an empty field holds, with its span
+ * and the oxygen flow at the recent hot blast; an entered maximum as oxygen flow at the same blast; the shown run's. */
+export function oxygenHint(
+	recent: RecentControlsNow | null | undefined,
+	entered: number | null | undefined,
+	used: number | null | undefined,
+	set: boolean
+): string {
+	const parts: string[] = [];
+	const unit = OXYGEN_FIELD.unit;
+	const c = recentControl(recent, 'o2_per_air');
+	const blast = recentControl(recent, 'hot_blast_nm3h')?.value ?? null;
+	const flow = (r: number) =>
+		isNumber(blast) ? `, ${formatQuantity(oxygenFlow(r, blast), 0, 'Nm³/h')}` : '';
+	if (c && isNumber(c.value))
+		parts.push(
+			`Now ${quantity(c.value, 4, unit)}${flow(c.value)} (${spanText(c.source, c.window_start, c.window_end)})`
+		);
+	if (isNumber(entered) && isNumber(blast))
+		parts.push(
+			`the maximum is ${formatQuantity(oxygenFlow(entered, blast), 0, 'Nm³/h')} at the recent blast`
+		);
+	if (isNumber(used)) parts.push(`${set ? 'maximum' : 'held'} in the shown run ${quantity(used, 4, unit)}`);
+	return parts.length ? parts.join('; ') : (OXYGEN_FIELD.emptyHint ?? '');
 }
 
 /** Spans of the cascade that were not used and why, for the hint's title. */
@@ -977,9 +979,13 @@ export function chargingCells(plan: PlanView): { cells: Cell[]; caption: string 
 			value: g.charges_per_h ?? null,
 			unit: 'charges/h',
 			digits: 2,
-			...(L && isNumber(L.charges_per_h)
+			...(L && isNumber(L.charge_t)
 				? {
-						note: `${formatQuantity(L.charge_t, 2, 't')} per charge; limit ≤ ${formatNumber(L.charges_per_h, 2)}`
+						note:
+							`${formatQuantity(L.charge_t, 2, 't')} of non-coke burden per charge` +
+							(isNumber(L.charges_per_h)
+								? `; limit ≤ ${formatNumber(L.charges_per_h, 2)}`
+								: '; a result of the production and the blend, not a limit')
 					}
 				: {})
 		},

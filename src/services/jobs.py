@@ -96,7 +96,12 @@ class OptimiserSettings(BaseModel):
 class OptimiserLimits(BaseModel):
     """Limits of a run that replace the fact register's defaults (ASM-11/12/13, FLOW-12) and the operator's saved slag
     limits and charging. The fuel-rate band (BAND-01) is the register's and cannot be changed here. Unset fields keep
-    the default; the process rows apply to Step 1 and maximum production."""
+    the default; the process rows apply to Step 1 and maximum production.
+
+    With held controls (user decision 8 Dec 2026) oxygen is one setting, ``o2_per_air_max``: unset, the recent O2 per
+    air is held; set, the plan may raise O2 per air from the recent value up to it (the oxygen flow follows the air).
+    The charging limits (``charge_t`` divides the non-coke burden into charges, ``charges_per_h``) and the oxygen-flow
+    limit then constrain nothing: the charges per hour are a result."""
 
     model_config = {"extra": "forbid"}
 
@@ -115,15 +120,28 @@ class OptimiserLimits(BaseModel):
     charge_t: float | None = Field(
         None, ge=10, le=40, description="Non-coke burden per charge (ferrous + flux + nut coke), t"
     )
-    charges_per_h: float | None = Field(None, ge=3, le=10, description="Charging rate limit, charges/h")
+    charges_per_h: float | None = Field(
+        None, ge=3, le=10, description="Charging rate limit (controls 'limits' only), charges/h"
+    )
     top_gas_min_c: float | None = Field(None, ge=50, le=250, description="Top-gas temperature, lower limit, °C")
     hot_blast_pressure_max_bar_g: float | None = Field(None, ge=1, le=4, description="Hot-blast pressure limit, bar g")
     dp_max_bar: float | None = Field(None, ge=0.5, le=2.5, description="Pressure drop limit, bar")
     top_pressure_min_bar_g: float | None = Field(None, ge=0.5, le=2.5, description="Top pressure, lower limit, bar g")
     top_pressure_max_bar_g: float | None = Field(None, ge=0.5, le=2.5, description="Top pressure, upper limit, bar g")
     blast_max_nm3h: float | None = Field(None, ge=50_000, le=200_000, description="Hot-blast volume limit, Nm³/h")
-    o2_flow_max_nm3h: float | None = Field(None, ge=0, le=20_000, description="Oxygen flow limit, Nm³/h")
-    enrichment_max_pct: float | None = Field(None, ge=0, le=15, description="Plant enrichment tag limit, %")
+    o2_per_air_max: float | None = Field(
+        None,
+        ge=0,
+        le=0.12,
+        description="With held controls: the most oxygen the plant may use, on the model basis (unset: the recent "
+        "value, held), Nm³ O₂ per Nm³ air",
+    )
+    o2_flow_max_nm3h: float | None = Field(
+        None, ge=0, le=20_000, description="Oxygen flow limit (controls 'limits' only), Nm³/h"
+    )
+    enrichment_max_pct: float | None = Field(
+        None, ge=0, le=15, description="Plant enrichment tag limit (controls 'limits'; held: the max shown), %"
+    )
     hbt_max_c: float | None = Field(None, ge=900, le=1350, description="Hot-blast temperature limit, °C")
     raft_min_c: float | None = Field(None, ge=1800, le=2600, description="RAFT, lower limit, °C")
     raft_max_c: float | None = Field(None, ge=1800, le=2600, description="RAFT, upper limit, °C")

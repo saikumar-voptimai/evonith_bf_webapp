@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import openapi from '../api/openapi.json';
-import { formatRange } from '../format/number.ts';
+import { formatQuantity, formatRange } from '../format/number.ts';
 import { inlineParts } from '../reports/reports.ts';
 import fixture from './fixtures/result.json';
 import {
@@ -46,6 +46,9 @@ import {
 	PRODUCTION_FIELD,
 	rowProblems,
 	runParams,
+	OXYGEN_FIELD,
+	oxygenFlow,
+	oxygenHint,
 	saving,
 	SLAG_LIMIT_FIELDS,
 	hasSlagBreakup,
@@ -190,6 +193,11 @@ describe('overview strip and panels equal page 11', () => {
 		close(plan.charging.ferrous_t_d, g.ferrous_t);
 		close(plan.charging.flux_kg_thm, g.flux_kg);
 		expect(caption).toBe('Ferrous 3,938 t/d wet; flux 2.4 kg/tHM.');
+		// held controls: no charging limit, the charges are a result (user decision 8 Dec 2026)
+		const held = chargingCells({ ...plan, limits: { ...plan.limits!, charges_per_h: null } });
+		expect(held.cells[3]!.note).toBe(
+			`${formatQuantity(plan.limits!.charge_t, 2, 't')} of non-coke burden per charge; a result of the production and the blend, not a limit`
+		);
 	});
 
 	it('lead line: page 11 plan_sentence', () => {
@@ -434,14 +442,49 @@ describe('run form', () => {
 		expect(CONTROL_FIELDS.map((f) => f.key)).not.toContain('hot_blast_pressure_bar_g');
 	});
 
+	it('oxygen is one setting and the charges are not an entry (user decision 8 Dec 2026)', () => {
+		const keys = [...CONTROL_FIELDS, ...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS].map((f) => f.key);
+		for (const k of ['o2_per_air', 'o2_flow_max_nm3h', 'enrichment_max_pct', 'charges_per_h', 'charge_t'])
+			expect(keys).not.toContain(k);
+		expect(OXYGEN_FIELD.key).toBe('o2_per_air_max');
+		const form = defaultForm('step2');
+		form.limits = { o2_per_air_max: 0.065, charges_per_h: 6.5, o2_flow_max_nm3h: 6000 };
+		expect(runParams(form).limits).toEqual({ o2_per_air_max: 0.065 });
+		expect(oxygenFlow(0.0557, 109000)).toBeCloseTo((109000 * 0.0557) / 1.0557, 6);
+		const recent = {
+			read_at: '2026-12-08T08:00:00Z',
+			controls: {
+				o2_per_air: {
+					key: 'o2_per_air',
+					label: 'O₂ per air',
+					unit: 'Nm³ O₂/Nm³ air',
+					held: true,
+					value: 0.0557,
+					source: 'last 1 h',
+					window_start: '2026-12-08T07:00:00Z',
+					window_end: '2026-12-08T08:00:00Z',
+					levels: []
+				},
+				hot_blast_nm3h: { key: 'hot_blast_nm3h', held: false, value: 109000, source: 'last 1 h', levels: [] }
+			}
+		} as unknown as Parameters<typeof oxygenHint>[0];
+		expect(oxygenHint(recent, null, null, false)).toBe(
+			'Now 0.0557 Nm³ O₂/Nm³ air, 5,751 Nm³/h (last 1 h, 12:30–13:30 IST)'
+		);
+		expect(oxygenHint(recent, 0.065, 0.065, true)).toBe(
+			'Now 0.0557 Nm³ O₂/Nm³ air, 5,751 Nm³/h (last 1 h, 12:30–13:30 IST); the maximum is ' +
+				'6,653 Nm³/h at the recent blast; maximum in the shown run 0.0650 Nm³ O₂/Nm³ air'
+		);
+		expect(oxygenHint(null, null, null, false)).toBe(OXYGEN_FIELD.emptyHint);
+	});
+
 	it('hints carry the shown run’s values and today’s medians', () => {
 		const c = step2.case!;
 		expect(caseValue(c, 'hmt_c')).toBe(1470);
 		expect(caseValue(c, 'slag_max_kg_thm')).toBe(340);
 		expect(fieldHint(THERMAL_FIELDS[0]!, 1470, true)).toBe('Set in the shown run: 1,470 °C');
-		expect(fieldHint(SLAG_LIMIT_FIELDS[4]!, 1.05, false, 1.08)).toBe(
-			'Default in the shown run: 1.05; today 1.08'
-		);
+		const b2min = SLAG_LIMIT_FIELDS.find((f) => f.key === 'cao_sio2_min')!;
+		expect(fieldHint(b2min, 1.05, false, 1.08)).toBe('Default in the shown run: 1.05; today 1.08');
 		expect(fieldHint(THERMAL_FIELDS[0]!, null, false)).toBe('Empty: the configured default at run time');
 	});
 
@@ -457,7 +500,7 @@ describe('run form', () => {
 		};
 		for (const f of [...THERMAL_FIELDS, ...CONTROL_FIELDS])
 			expect([f.min, f.max]).toEqual(bounds('OptimiserSettings', f.key));
-		for (const f of [...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS])
+		for (const f of [OXYGEN_FIELD, ...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS])
 			expect([f.min, f.max]).toEqual(bounds('OptimiserLimits', f.key));
 		expect([PRODUCTION_FIELD.min, PRODUCTION_FIELD.max]).toEqual(
 			bounds('OptimiserRunParams', 'production_t_d')

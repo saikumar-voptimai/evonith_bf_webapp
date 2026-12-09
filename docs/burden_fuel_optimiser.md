@@ -107,6 +107,15 @@ charging), binding limits with their shadow prices, value in use per tonne of Fe
   allow at the same controls. The result lists every held control with its source and the highest value it could be
   pushed to, with every other input as planned, and the limit that sets it (`Engine.pushable`). Steam enters the
   balance and RAFT as blast moisture. `controls: "limits"` reproduces the case report's search.
+* **Oxygen is one setting; the charges are a result (user decision 8 Dec 2026; held controls).** O₂ per air,
+  enrichment and oxygen flow are the same quantity (flow = O₂ per air × air), so the run form has one oxygen entry,
+  *Oxygen per air, max* (`OptimiserLimits.o2_per_air_max`). Empty: the recent O₂ per air is held. Entered: the most
+  the plant may use; a fixed production starts at the recent value and raises O₂ per air only when a blast row binds
+  or breaks (`Engine.oxygen_range`, `scenarios.fixed_oxygen`), Step 1 and maximum production search up to it. With
+  held controls the LP has no oxygen-flow row and no charging row: production is limited by the oxygen, the blast
+  (hot-blast pressure, pressure drop, hot blast), RAFT and the slag limits, and the charges per hour are reported
+  (non-coke t/h ÷ `charge_t`). Basis: `claude/oxygen_led_fixed_production_2026-12-08.md` (the 6.5 charges/h row bound
+  before the oxygen and blast rows from about 2,300 t/d; the plant ran above 6.5 charges/h in 30 % of 8-h windows).
 * **Fact register** (`src/config/facts_register.json`, v1.10, every fact on the dry fuel basis): every coefficient outside the balance, the plausibility
   bands and the default limits. Retired facts (COKE-17 webapp hand coefficients, DATA-10 regressed RAFT) are
   refused in code.
