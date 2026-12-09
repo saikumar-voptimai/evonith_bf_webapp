@@ -13,6 +13,7 @@ import {
 	assumptionEffect,
 	blendTable,
 	attainableText,
+	cascadeNote,
 	cascadeText,
 	caseValue,
 	certaintyStatus,
@@ -47,12 +48,18 @@ import {
 	rowProblems,
 	runParams,
 	OXYGEN_FIELD,
+	CHARGES_CEILING_FIELD,
+	ceilingCaption,
+	chargingTodayTitle,
+	ceilingDefaultHint,
 	oxygenFlow,
 	oxygenHint,
 	saving,
 	SLAG_LIMIT_FIELDS,
 	hasSlagBreakup,
+	recentControl,
 	slagCells,
+	slagTodayTitle,
 	slagComposition,
 	sourceLines,
 	THERMAL_FIELDS,
@@ -141,7 +148,7 @@ describe('overview strip and panels equal page 11', () => {
 		expect(cells[3]!.note).toBe(
 			`Coke dry + nut coke dry + PCI; ${f.total_charged.toFixed(2)}\u00a0kg/tHM as charged`
 		);
-		expect(cells[3]!.band).toMatchObject({ lo: 520, hi: 600, inside: true, label: 'BAND-01 520–⁠600' });
+		expect(cells[3]!.band).toMatchObject({ lo: 520, hi: 600, inside: true, label: 'BAND-01' });
 	});
 
 	it('a fuel as charged carries the moisture between its two rates', () => {
@@ -154,18 +161,20 @@ describe('overview strip and panels equal page 11', () => {
 		expect(THERMAL_FIELDS.find((x) => x.key === 'pci_kg_thm')).toMatchObject({ label: 'PCI, dry', max: 260 });
 		expect(THERMAL_FIELDS.find((x) => x.key === 'nut_coke_kg_thm')).toMatchObject({
 			label: 'Nut coke, dry',
-			emptyHint: 'Empty: 70 kg/tHM dry, the plant’s nut-coke rate'
+			emptyHint: 'Default: 70 kg/tHM dry'
 		});
 	});
 
-	it('slag: chemistry, limits and the plant bands of the three ratios', () => {
+	it('slag: chemistry, constraints and the plant bands', () => {
 		const { chemistry, ratios } = slagCells(plan, today, ref);
 		const s = exp2.tiles.slag;
 		close(chemistry[0]!.value, s.rate);
 		close(chemistry[1]!.value, s.t_day);
 		close(chemistry[2]!.value, s.Al2O3_pct);
 		close(chemistry[3]!.value, s.MgO_pct);
-		expect(chemistry[0]!.note).toBe('Limit ≤ 340');
+		expect(chemistry[0]!.note).toBe('Constrained ≤ 340 kg/tHM');
+		expect(chemistry[2]!.note).toMatch(/^Constrained ≤ \d+\.\d\u00a0%$/);
+		expect(chemistry[3]!.note).toMatch(/^Constrained ≥ \d+\.\d\u00a0%$/);
 		const keys = ['b2', 't_basicity', 'ib4'] as const;
 		keys.forEach((k, i) => {
 			close(ratios[i]!.value, s[k]);
@@ -179,7 +188,40 @@ describe('overview strip and panels equal page 11', () => {
 			expect([ratios[i]!.band!.lo, ratios[i]!.band!.hi]).toEqual([lo, hi]);
 		});
 		close(ratios[3]!.value, s.mgo_al2o3);
-		expect(ratios[0]!.note).toBe('Constrained: 1.05–⁠1.15');
+		expect(ratios[0]!.note).toBe(`Constrained ${formatRange(1.05, 1.15, 2)}`);
+		expect(ratios[1]!.note).toBeUndefined(); // T-basicity and IB4: no constraint, no note
+		expect(ratios.map((r) => r.band?.label)).toEqual(['Plant', 'Plant', 'Plant', 'Plant']);
+		// without today's analyses no tile carries a today value
+		expect([...chemistry, ...ratios].some((c) => c.today)).toBe(false);
+	});
+
+	it('slag: today’s analyses of the last 24 h at the right of each plant band (user decision 9 Dec 2026)', () => {
+		const measured = {
+			start: '2026-12-08T16:14:00Z',
+			end: '2026-12-09T15:15:00Z',
+			samples: 11,
+			al2o3_pct: 20.23,
+			mgo_pct: 7.53,
+			cao_sio2: 1.101,
+			t_basicity: 1.329,
+			ib4: 0.823,
+			mgo_al2o3: 0.372
+		};
+		const { chemistry, ratios } = slagCells(plan, today, ref, measured);
+		const by = Object.fromEntries([...chemistry, ...ratios].map((c) => [c.key, c]));
+		expect(by.al2o3!.today?.value).toBe(20.23);
+		expect(by.mgo!.today?.value).toBe(7.53);
+		expect(by.b2!.today?.value).toBe(1.101);
+		expect(by.t_basicity!.today?.value).toBe(1.329);
+		expect(by.ib4!.today?.value).toBe(0.823);
+		expect(by.mgo_al2o3!.today?.value).toBe(0.372);
+		expect(by.rate!.today).toBeUndefined(); // no measured slag rate
+		expect(by.b2!.today?.title).toBe('Mean of 11 slag analyses, 24 h to 20:45 IST');
+		expect(slagTodayTitle(null)).toBeUndefined();
+		// the plant bands of Al₂O₃, MgO and MgO/Al₂O₃ come with the reference
+		expect(by.al2o3!.band).toMatchObject({ lo: 16.38, hi: 20.57, label: 'Plant' });
+		expect(by.mgo!.band).toMatchObject({ lo: 6.91, hi: 8.69 });
+		expect(by.mgo_al2o3!.band).toMatchObject({ lo: 0.365, hi: 0.485 });
 	});
 
 	it('charging: tonnages, charges per hour and hot metal per charge', () => {
@@ -195,9 +237,29 @@ describe('overview strip and panels equal page 11', () => {
 		expect(caption).toBe('Ferrous 3,938 t/d wet; flux 2.4 kg/tHM.');
 		// held controls: no charging limit, the charges are a result (user decision 8 Dec 2026)
 		const held = chargingCells({ ...plan, limits: { ...plan.limits!, charges_per_h: null } });
-		expect(held.cells[3]!.note).toBe(
-			`${formatQuantity(plan.limits!.charge_t, 2, 't')} of non-coke burden per charge; a result of the production and the blend, not a limit`
+		expect(held.cells[3]!.note).toBe(`${formatQuantity(plan.limits!.charge_t, 2, 't')} non-coke per charge`);
+		// held controls with a charges ceiling (user decision 9 Dec 2026)
+		const ceiling = chargingCells({
+			...plan,
+			limits: { ...plan.limits!, hold_controls: true, charges_per_h: 7, charges_ceiling_per_h: 7 }
+		});
+		expect(ceiling.cells[3]!.note).toBe(
+			`${formatQuantity(plan.limits!.charge_t, 2, 't')} non-coke per charge; ceiling ≤ 7.00`
 		);
+		// today's charging rate from the charge record beside the plan's
+		const today = {
+			start: '2026-12-08T15:15:00Z',
+			end: '2026-12-09T15:15:00Z',
+			charges: 150,
+			charges_per_h: 6.25,
+			non_coke_t_per_charge: 26.46
+		};
+		const withToday = chargingCells(plan, today);
+		expect(withToday.cells[3]!.today).toEqual({
+			value: 6.25,
+			title: 'Charge record: 150 charges in the 24 h to 20:45 IST; 26.46 t non-coke per charge'
+		});
+		expect(chargingCells(plan).cells[3]!.today).toBeUndefined();
 	});
 
 	it('lead line: page 11 plan_sentence', () => {
@@ -450,6 +512,33 @@ describe('run form', () => {
 		const form = defaultForm('step2');
 		form.limits = { o2_per_air_max: 0.065, charges_per_h: 6.5, o2_flow_max_nm3h: 6000 };
 		expect(runParams(form).limits).toEqual({ o2_per_air_max: 0.065 });
+		// the charges ceiling of the advanced settings is its own limit (user decision 9 Dec 2026)
+		form.limits = { ...form.limits, [CHARGES_CEILING_FIELD.key]: 7 };
+		expect(runParams(form).limits).toEqual({ o2_per_air_max: 0.065, charges_ceiling_per_h: 7 });
+		// empty: the configured ceiling; the caption is today's rate, the charge size and the t/h at the ceiling,
+		// read-only (user decision 9 Dec 2026: minimal text)
+		const charging = { charge_t: 26.46, ceiling_per_h: 7.2, normal_per_h: 6.5 };
+		expect(ceilingDefaultHint(charging)).toBe(
+			`Oxygen sets furnace demand. Default ceiling: ${formatQuantity(7.2, 2, 'charges/h')}`
+		);
+		expect(ceilingDefaultHint(null)).toBe('Oxygen sets furnace demand. Default: the configured ceiling');
+		const t = formatQuantity(26.46, 2, 't');
+		expect(ceilingCaption(26.46, 7.2, 6.25)).toBe(
+			`Today ${formatQuantity(6.25, 2, 'charges/h')} · ${t} per charge · total ${formatQuantity(190.512, 1, 't/h')} non-coke`
+		);
+		expect(ceilingCaption(26.46, null)).toBe(`${t} per charge · no ceiling`);
+		expect(ceilingCaption(null, 7.2)).toBe('');
+		expect(
+			chargingTodayTitle({
+				start: '2026-12-08T16:29:49Z',
+				end: '2026-12-09T16:26:25Z',
+				charges: 150,
+				charges_per_h: 6.25,
+				non_coke_t_per_charge: 26.34
+			})
+		).toBe(
+			`Charge record: 150 charges in the 24 h to 21:56 IST; ${formatQuantity(26.34, 2, 't')} non-coke per charge`
+		);
 		expect(oxygenFlow(0.0557, 109000)).toBeCloseTo((109000 * 0.0557) / 1.0557, 6);
 		const recent = {
 			read_at: '2026-12-08T08:00:00Z',
@@ -468,12 +557,11 @@ describe('run form', () => {
 				hot_blast_nm3h: { key: 'hot_blast_nm3h', held: false, value: 109000, source: 'last 1 h', levels: [] }
 			}
 		} as unknown as Parameters<typeof oxygenHint>[0];
-		expect(oxygenHint(recent, null, null, false)).toBe(
-			'Now 0.0557 Nm³ O₂/Nm³ air, 5,751 Nm³/h (last 1 h, 12:30–13:30 IST)'
-		);
+		expect(oxygenHint(recent, null, null, false)).toBe('Now 0.0557 Nm³ O₂/Nm³ air, 5,751 Nm³/h (last 1 h)');
+		expect(cascadeNote(recentControl(recent, 'o2_per_air'))).toBe('Recent value: last 1 h, 12:30–13:30 IST');
 		expect(oxygenHint(recent, 0.065, 0.065, true)).toBe(
-			'Now 0.0557 Nm³ O₂/Nm³ air, 5,751 Nm³/h (last 1 h, 12:30–13:30 IST); the maximum is ' +
-				'6,653 Nm³/h at the recent blast; maximum in the shown run 0.0650 Nm³ O₂/Nm³ air'
+			'Now 0.0557 Nm³ O₂/Nm³ air, 5,751 Nm³/h (last 1 h); the maximum is ' +
+				'6,653 Nm³/h at the recent blast; last run maximum 0.0650 Nm³ O₂/Nm³ air'
 		);
 		expect(oxygenHint(null, null, null, false)).toBe(OXYGEN_FIELD.emptyHint);
 	});
@@ -482,10 +570,12 @@ describe('run form', () => {
 		const c = step2.case!;
 		expect(caseValue(c, 'hmt_c')).toBe(1470);
 		expect(caseValue(c, 'slag_max_kg_thm')).toBe(340);
-		expect(fieldHint(THERMAL_FIELDS[0]!, 1470, true)).toBe('Set in the shown run: 1,470 °C');
+		expect(fieldHint(THERMAL_FIELDS[0]!, 1470, true)).toBe('Last run set 1,470 °C');
+		// user decision 9 Dec 2026: "Default: …", no "in the shown run"
+		expect(fieldHint(THERMAL_FIELDS[0]!, 1470, false)).toBe('Default: 1,470 °C');
 		const b2min = SLAG_LIMIT_FIELDS.find((f) => f.key === 'cao_sio2_min')!;
-		expect(fieldHint(b2min, 1.05, false, 1.08)).toBe('Default in the shown run: 1.05; today 1.08');
-		expect(fieldHint(THERMAL_FIELDS[0]!, null, false)).toBe('Empty: the configured default at run time');
+		expect(fieldHint(b2min, 1.05, false, 1.08)).toBe('Default: 1.05; today 1.08');
+		expect(fieldHint(THERMAL_FIELDS[0]!, null, false)).toBe('Default: the configured value');
 	});
 
 	it('field bounds are the API’s', () => {
@@ -500,7 +590,7 @@ describe('run form', () => {
 		};
 		for (const f of [...THERMAL_FIELDS, ...CONTROL_FIELDS])
 			expect([f.min, f.max]).toEqual(bounds('OptimiserSettings', f.key));
-		for (const f of [OXYGEN_FIELD, ...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS])
+		for (const f of [OXYGEN_FIELD, CHARGES_CEILING_FIELD, ...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS])
 			expect([f.min, f.max]).toEqual(bounds('OptimiserLimits', f.key));
 		expect([PRODUCTION_FIELD.min, PRODUCTION_FIELD.max]).toEqual(
 			bounds('OptimiserRunParams', 'production_t_d')
@@ -516,6 +606,7 @@ describe('controls used (user decision 1 Dec 2026)', () => {
 		expect(by.hbt_c!.used).toBe('1,188\u00a0°C (max 1,230\u00a0°C)');
 		expect(by.hbt_c!.by).toBe('Hot-blast temperature max');
 		expect(by.hbt_c!.source).toBe('set for this run');
+		expect(by.hbt_c!.window).toBe('set for this run');
 		expect(by.hbt_c!.cascade).toBe(''); // a value set for the run lists no spans
 		expect(by.steam_t_h!.used).toBe('0.00\u00a0t/h (max 1.81\u00a0t/h)');
 		expect(by.steam_t_h!.by).toBe('RAFT min');
@@ -528,6 +619,7 @@ describe('controls used (user decision 1 Dec 2026)', () => {
 		// the case report's Step 2 (controls as given, no blast rows) needs more blast than the pressure allows
 		expect(by.hot_blast_nm3h!.state).toBe('over');
 		expect(by.hot_blast_pressure_bar_g!.source).toBe('computed by the plan');
+		expect(by.hot_blast_pressure_bar_g!.window).toBe('');
 		expect(step2.controls_mode).toBe('limits');
 	});
 
@@ -562,9 +654,9 @@ describe('controls used (user decision 1 Dec 2026)', () => {
 			}
 		} as unknown as Parameters<typeof controlHint>[1];
 		expect(controlHint(spec, recent, 1188.4, true)).toBe(
-			'Now 1,182\u00a0°C (last 1 h, 20:10–21:10 IST); set in the shown run 1,188\u00a0°C'
+			'Now 1,182\u00a0°C (last 1 h); last run set 1,188\u00a0°C'
 		);
-		expect(controlHint(spec, null, null, false)).toBe('Empty: the recent value at run time');
+		expect(controlHint(spec, null, null, false)).toBe('Default: the recent value');
 	});
 
 	it('a fixed production beyond the blast limits gives the production they allow', () => {

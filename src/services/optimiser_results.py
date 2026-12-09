@@ -246,7 +246,12 @@ class PlanLimits(BaseModel):
     mgo_al2o3_min: float | None = Field(None, description="MgO/Al₂O₃ of the slag, lower limit, dimensionless")
     charge_t: float | None = Field(None, description="Non-coke burden per charge (ferrous + flux + nut coke), t")
     charges_per_h: float | None = Field(
-        None, description="Charging rate limit (none with held controls: the charges are a result), charges/h"
+        None,
+        description="Charging rate limit in force (held controls: the ceiling, none without one: the charges are a "
+        "result), charges/h",
+    )
+    charges_ceiling_per_h: float | None = Field(
+        None, description="With held controls: the ceiling on the charges per hour set for the run, charges/h"
     )
     top_gas_min_c: float | None = Field(None, description="Top-gas temperature, lower limit, °C")
     fuel_min_kg_thm: float | None = Field(None, description="Fuel rate, lower edge of BAND-01, kg/tHM")
@@ -659,8 +664,11 @@ def limits_view(limits: Mapping[str, Any] | None) -> PlanLimits | None:
     if not isinstance(limits, Mapping) or not limits:
         return None
     names = _api_names(LIMITS_FIELDS, limits)
-    if limits.get("hold_controls"):   # one oxygen setting, no charging row (user decision 8 Dec 2026)
-        names.update(charges_per_h=None, o2_flow_max_nm3h=None)
+    if limits.get("hold_controls"):   # one oxygen setting, no charging row (user decision 8 Dec 2026) ...
+        # ... unless a charges ceiling is set (user decision 9 Dec 2026): then it is the charging limit in force
+        names.update(charges_per_h=names.get("charges_ceiling_per_h"), o2_flow_max_nm3h=None)
+    else:
+        names.update(charges_ceiling_per_h=None)
     return PlanLimits(
         **names,
         fuel_min_kg_thm=_num(limits.get("fuel_min")),

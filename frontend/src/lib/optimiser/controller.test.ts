@@ -62,6 +62,29 @@ const job = (id: string, kind: string, status: JobRecord['status'] = 'queued'): 
 		submitted_at: '2026-10-29T06:00:00Z'
 	}) as JobRecord;
 
+const plantToday: Schemas['PlantToday'] = {
+	hours: 24,
+	slag: {
+		start: '2026-12-08T16:14:00Z',
+		end: '2026-12-09T15:15:00Z',
+		samples: 11,
+		al2o3_pct: 20.23,
+		mgo_pct: 7.53,
+		cao_sio2: 1.101,
+		t_basicity: 1.329,
+		ib4: 0.823,
+		mgo_al2o3: 0.372
+	},
+	charging: {
+		start: '2026-12-08T16:29:49Z',
+		end: '2026-12-09T16:26:25Z',
+		charges: 150,
+		charges_per_h: 6.25,
+		non_coke_t_per_charge: 26.34
+	},
+	errors: []
+};
+
 function fakeApi() {
 	let runs: RunSummary[] = [
 		summary('failed-run', 'step2', 'failed'),
@@ -96,7 +119,8 @@ function fakeApi() {
 		startRun: vi.fn(async () => ({ job: job('run-job', 'optimiser.run'), duplicate: false })),
 		commentary: vi.fn(async () => commentary),
 		startCommentary: vi.fn(async () => ({ job: job('c-job', 'optimiser.commentary'), duplicate: false })),
-		recentControls: vi.fn(async () => recentNow)
+		recentControls: vi.fn(async () => recentNow),
+		today: vi.fn(async () => plantToday)
 	} satisfies OptimiserApi;
 	return {
 		api,
@@ -145,6 +169,8 @@ describe('OptimiserPage', () => {
 		expect(page.commentary.data).toBeNull();
 		await vi.waitFor(() => expect(page.recent.data?.controls.hbt_c?.value).toBe(1182));
 		expect(api.recentControls).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(page.today.data?.charging?.charges_per_h).toBe(6.25));
+		expect(api.today).toHaveBeenCalledTimes(1);
 		stop();
 		expect(FakeSource.last().closed).toBe(true);
 	});

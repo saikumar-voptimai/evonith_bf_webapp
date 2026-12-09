@@ -4693,6 +4693,96 @@
         "title": "ChargedCokePoint",
         "type": "object"
       },
+      "ChargingReference": {
+        "description": "The charging a held-controls run takes unless the request replaces it (``burden_optimiser.yml \u2192 charging``;\nuser decision 9 Dec 2026).",
+        "properties": {
+          "ceiling_per_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ceiling on the charges per hour with held controls (none: no ceiling), charges/h",
+            "title": "Ceiling Per H"
+          },
+          "charge_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Non-coke burden per charge (ferrous + flux + nut coke), the run's charge size, t",
+            "title": "Charge T"
+          },
+          "normal_per_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Normal charging rate (FLOW-12; the limit of the case report's search), charges/h",
+            "title": "Normal Per H"
+          }
+        },
+        "title": "ChargingReference",
+        "type": "object"
+      },
+      "ChargingToday": {
+        "description": "The charges of the 24 h ending at the newest charge.",
+        "properties": {
+          "charges": {
+            "description": "Charges in the window, count",
+            "title": "Charges",
+            "type": "integer"
+          },
+          "charges_per_h": {
+            "description": "Charges in the window over its 24 h, charges/h",
+            "title": "Charges Per H",
+            "type": "number"
+          },
+          "end": {
+            "description": "Newest charge of the window (UTC)",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "non_coke_t_per_charge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Non-coke burden per charge (ferrous + flux + nut coke), mean, t",
+            "title": "Non Coke T Per Charge"
+          },
+          "start": {
+            "description": "First charge of the window (UTC)",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "charges",
+          "charges_per_h"
+        ],
+        "title": "ChargingToday",
+        "type": "object"
+      },
       "ChargingView": {
         "properties": {
           "charges_per_h": {
@@ -17707,7 +17797,7 @@
       },
       "OptimiserLimits": {
         "additionalProperties": false,
-        "description": "Limits of a run that replace the fact register's defaults (ASM-11/12/13, FLOW-12) and the operator's saved slag\nlimits and charging. The fuel-rate band (BAND-01) is the register's and cannot be changed here. Unset fields keep\nthe default; the process rows apply to Step 1 and maximum production.\n\nWith held controls (user decision 8 Dec 2026) oxygen is one setting, ``o2_per_air_max``: unset, the recent O2 per\nair is held; set, the plan may raise O2 per air from the recent value up to it (the oxygen flow follows the air).\nThe charging limits (``charge_t`` divides the non-coke burden into charges, ``charges_per_h``) and the oxygen-flow\nlimit then constrain nothing: the charges per hour are a result.",
+        "description": "Limits of a run that replace the fact register's defaults (ASM-11/12/13, FLOW-12) and the operator's saved slag\nlimits and charging. The fuel-rate band (BAND-01) is the register's and cannot be changed here. Unset fields keep\nthe default; the process rows apply to Step 1 and maximum production.\n\nWith held controls (user decision 8 Dec 2026) oxygen is one setting, ``o2_per_air_max``: unset, the recent O2 per\nair is held; set, the plan may raise O2 per air from the recent value up to it (the oxygen flow follows the air).\nThe charging limits (``charge_t`` divides the non-coke burden into charges, ``charges_per_h``) and the oxygen-flow\nlimit then constrain nothing: the charges per hour are a result up to a ceiling above the normal rate that binds\nonly now and then (user decision 9 Dec 2026): ``burden_optimiser.yml \u2192 charging.ceiling_per_h`` (7.2), replaced\nfor one run by ``charges_ceiling_per_h``.",
         "properties": {
           "al2o3_max_pct": {
             "anyOf": [
@@ -17778,6 +17868,20 @@
             ],
             "description": "Non-coke burden per charge (ferrous + flux + nut coke), t",
             "title": "Charge T"
+          },
+          "charges_ceiling_per_h": {
+            "anyOf": [
+              {
+                "maximum": 12.0,
+                "minimum": 3.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With held controls: ceiling on the charges per hour, set above the normal rate so that the oxygen limits the production (unset: the configured ceiling, burden_optimiser.yml charging.ceiling_per_h), charges/h",
+            "title": "Charges Ceiling Per H"
           },
           "charges_per_h": {
             "anyOf": [
@@ -18008,6 +18112,10 @@
             "title": "Bands",
             "type": "array"
           },
+          "charging": {
+            "$ref": "#/components/schemas/ChargingReference",
+            "description": "Charge size and charges ceiling of a run started now"
+          },
           "facts": {
             "description": "Facts the engine rests on (ENGINE_FACTS)",
             "items": {
@@ -18042,7 +18150,7 @@
             "type": "array"
           },
           "slag_bands": {
-            "description": "Plant slag basicity bands (utils.slag_bands)",
+            "description": "Plant slag bands: basicity ratios, Al\u2082O\u2083, MgO and MgO/Al\u2082O\u2083 (utils.slag_bands)",
             "items": {
               "$ref": "#/components/schemas/SlagBand"
             },
@@ -19523,6 +19631,18 @@
             "description": "Non-coke burden per charge (ferrous + flux + nut coke), t",
             "title": "Charge T"
           },
+          "charges_ceiling_per_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With held controls: the ceiling on the charges per hour set for the run, charges/h",
+            "title": "Charges Ceiling Per H"
+          },
           "charges_per_h": {
             "anyOf": [
               {
@@ -19532,7 +19652,7 @@
                 "type": "null"
               }
             ],
-            "description": "Charging rate limit (none with held controls: the charges are a result), charges/h",
+            "description": "Charging rate limit in force (held controls: the ceiling, none without one: the charges are a result), charges/h",
             "title": "Charges Per H"
           },
           "dp_max_bar": {
@@ -19890,6 +20010,48 @@
           "shaft_efficiency"
         ],
         "title": "PlanView",
+        "type": "object"
+      },
+      "PlantToday": {
+        "properties": {
+          "charging": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChargingToday"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Charge record; None when none could be read"
+          },
+          "errors": {
+            "description": "Why a part is missing",
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "hours": {
+            "default": 24,
+            "description": "Hours averaged, ending at the newest record, h",
+            "title": "Hours",
+            "type": "integer"
+          },
+          "slag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlagToday"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slag analyses; None when none could be read"
+          }
+        },
+        "title": "PlantToday",
         "type": "object"
       },
       "PlotlyPart": {
@@ -24988,12 +25150,12 @@
       "SlagBand": {
         "properties": {
           "hi": {
-            "description": "Plant p95 over 6,515 hours of HM_SLAG analysis, dimensionless",
+            "description": "Plant p95 over 6,515 hours of HM_SLAG analysis, in the band's unit",
             "title": "Hi",
             "type": "number"
           },
           "key": {
-            "description": "b2, t_basicity or ib4 (the slag fields cao_sio2, t_basicity, ib4)",
+            "description": "b2, t_basicity, ib4, al2o3, mgo or mgo_al2o3 (the slag fields cao_sio2, t_basicity, ib4, al2o3_pct, mgo_pct, mgo_al2o3)",
             "title": "Key",
             "type": "string"
           },
@@ -25002,18 +25164,24 @@
             "type": "string"
           },
           "lo": {
-            "description": "Plant p5 over 6,515 hours of HM_SLAG analysis, dimensionless",
+            "description": "Plant p5 over 6,515 hours of HM_SLAG analysis, in the band's unit",
             "title": "Lo",
             "type": "number"
           },
           "note": {
-            "description": "What the page does with the ratio",
+            "description": "What the page does with the quantity",
             "title": "Note",
             "type": "string"
           },
           "ratio": {
-            "description": "The ratio, e.g. CaO/SiO\u2082",
+            "description": "The ratio, e.g. CaO/SiO\u2082; empty for a component",
             "title": "Ratio",
+            "type": "string"
+          },
+          "unit": {
+            "default": "",
+            "description": "Unit of the band: % for a component, empty for a ratio",
+            "title": "Unit",
             "type": "string"
           }
         },
@@ -25233,6 +25401,71 @@
           "kg_thm"
         ],
         "title": "SlagRollupRow",
+        "type": "object"
+      },
+      "SlagToday": {
+        "description": "Mean of the slag analyses of the 24 h ending at the newest complete one.",
+        "properties": {
+          "al2o3_pct": {
+            "description": "Al\u2082O\u2083 of the slag, mean, %",
+            "title": "Al2O3 Pct",
+            "type": "number"
+          },
+          "cao_sio2": {
+            "description": "B2 = CaO/SiO\u2082, mean of the samples' ratios, dimensionless",
+            "title": "Cao Sio2",
+            "type": "number"
+          },
+          "end": {
+            "description": "Newest sample of the window (UTC)",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "ib4": {
+            "description": "(CaO + MgO)/(SiO\u2082 + Al\u2082O\u2083), mean of the samples' ratios, dimensionless",
+            "title": "Ib4",
+            "type": "number"
+          },
+          "mgo_al2o3": {
+            "description": "MgO/Al\u2082O\u2083, mean of the samples' ratios, dimensionless",
+            "title": "Mgo Al2O3",
+            "type": "number"
+          },
+          "mgo_pct": {
+            "description": "MgO of the slag, mean, %",
+            "title": "Mgo Pct",
+            "type": "number"
+          },
+          "samples": {
+            "description": "Samples with CaO, SiO\u2082, MgO and Al\u2082O\u2083 in the window, count",
+            "title": "Samples",
+            "type": "integer"
+          },
+          "start": {
+            "description": "First sample of the window (UTC)",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "t_basicity": {
+            "description": "(CaO + MgO)/SiO\u2082, mean of the samples' ratios, dimensionless",
+            "title": "T Basicity",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "samples",
+          "al2o3_pct",
+          "mgo_pct",
+          "cao_sio2",
+          "t_basicity",
+          "ib4",
+          "mgo_al2o3"
+        ],
+        "title": "SlagToday",
         "type": "object"
       },
       "SlagView": {
@@ -35964,6 +36197,48 @@
           }
         },
         "summary": "An optimiser run or its job",
+        "tags": [
+          "optimiser"
+        ]
+      }
+    },
+    "/api/optimiser/today": {
+      "get": {
+        "description": "The furnace's last 24 h beside a plan (user decision 9 Dec 2026): the mean of the slag analyses (Al\u2082O\u2083, MgO,\nB2, T-basicity, IB4, MgO/Al\u2082O\u2083) and the charges per hour with the non-coke burden per charge, each over the 24 h\nending at its newest record. Neon is read at most once per 5 min; a part that cannot be read is null with its\nreason.",
+        "operationId": "optimiser_today_now",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlantToday"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Today's slag analyses and charging rate",
         "tags": [
           "optimiser"
         ]

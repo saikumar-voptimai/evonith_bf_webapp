@@ -885,6 +885,26 @@ charged); page 11 has an *Override PCI* toggle, the SPA field overrides when fil
   `claude/oxygen_led_fixed_production_2026-12-08.md`): `charges_per_h` is reported (`charge_t` divides the non-coke
   t/h), `charging_cap_th` and the view's `charges_per_h` / `o2_flow_max_nm3h` limits are None. The SPA form has no
   oxygen-flow, enrichment-tag or charging entry. `controls` "limits" keeps all three rows (case report, page 11).
+  **Charges ceiling (user decision 9 Dec 2026, held controls):** a ceiling above the normal rate (the plant: median
+  6.25, p99 7.0 charges/h per hour of Jun–Dec 2026), so the oxygen limits the production and the ceiling binds only
+  now and then: `burden_optimiser.yml → charging.ceiling_per_h` (7.2; `limits_from` → `Limits.charges_ceiling`; every
+  held-controls run, the worker's included; null = none), replaced for one run by
+  `OptimiserLimits.charges_ceiling_per_h` (the SPA's *Advanced settings*, administrators, kept out of the main form; a
+  read-only caption gives the charge size and ceiling × charge size in t/h; `GET /api/optimiser/reference` →
+  `charging` gives the form the configured charge size, ceiling and normal rate). The engine default is None. `Limits.charging_rate`
+  is the rate in force (`charges_per_h` without held controls, the ceiling or None with them): the charging row, the
+  violation, `charging_cap_th`, the view's `charges_per_h` (+ `charges_ceiling_per_h`), the value-of-limits step
+  *Charges ceiling +0.1 per hour*, and a fixed production that breaks it reports `attainable` (`CAPACITY_ROWS`).
+  `run_today` lifts it. Tests `tests/test_burden_engine_oxygen.py`.
+  **Today beside the plan (SPA, user decision 9 Dec 2026):** `services/plant_today.py`, `GET /api/optimiser/today`
+  (Neon at most once per 5 min): the slag analyses of the 24 h ending at the newest complete sample (Al₂O₃, MgO,
+  means of the per-sample B2 / T-basicity / IB4 / MgO/Al₂O₃) and the charge record's last 24 h (charges/h, non-coke t
+  per charge). Each slag tile: constraint, plant p5–p95 band (`slag_bands.PLANT_SLAG_CHEMISTRY_BANDS` adds Al₂O₃,
+  MgO, MgO/Al₂O₃ on the same basis; page 9 does not read them; `SlagBand.unit`), chip and gauge, today at the right
+  of the band (`KpiTile.reference`, hollow marker; the word gives way to the dot in a tile under 15rem); the Charges
+  tile and the ceiling caption carry today's rate. Run-form hints read "Default: …" / "Last run set …"; long
+  explanations sit behind `components/InfoTip` (dust, controls held, blast limits); a held control's span times are
+  the hint's title (`cascadeNote`, `NumberInput.hintTitle`).
 - **Model check** (top of the page): latest shift's burnt coke next to the energy- and oxygen-balance predictions at
   its HMT / Si, the window record and a trend (`utils/burden_engine/model_check.py`, from the Coke Energy pipeline's
   `shifts` table; thresholds in `burden_optimiser.yml → model_check`). Step 2 also prices today's charged blend

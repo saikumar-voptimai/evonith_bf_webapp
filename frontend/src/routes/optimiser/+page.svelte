@@ -225,6 +225,7 @@
 				updatedAt={finished}
 				live={liveModel}
 				{acceptedAt}
+				plantToday={opt.today.data}
 			>
 				{#snippet actions()}
 					{#if result.mode === 'step1' && result.highest_output_plan}

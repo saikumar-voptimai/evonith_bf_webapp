@@ -101,7 +101,9 @@ class OptimiserLimits(BaseModel):
     With held controls (user decision 8 Dec 2026) oxygen is one setting, ``o2_per_air_max``: unset, the recent O2 per
     air is held; set, the plan may raise O2 per air from the recent value up to it (the oxygen flow follows the air).
     The charging limits (``charge_t`` divides the non-coke burden into charges, ``charges_per_h``) and the oxygen-flow
-    limit then constrain nothing: the charges per hour are a result."""
+    limit then constrain nothing: the charges per hour are a result up to a ceiling above the normal rate that binds
+    only now and then (user decision 9 Dec 2026): ``burden_optimiser.yml → charging.ceiling_per_h`` (7.2), replaced
+    for one run by ``charges_ceiling_per_h``."""
 
     model_config = {"extra": "forbid"}
 
@@ -122,6 +124,14 @@ class OptimiserLimits(BaseModel):
     )
     charges_per_h: float | None = Field(
         None, ge=3, le=10, description="Charging rate limit (controls 'limits' only), charges/h"
+    )
+    charges_ceiling_per_h: float | None = Field(
+        None,
+        ge=3,
+        le=12,
+        description="With held controls: ceiling on the charges per hour, set above the normal rate so that the "
+        "oxygen limits the production (unset: the configured ceiling, burden_optimiser.yml charging.ceiling_per_h), "
+        "charges/h",
     )
     top_gas_min_c: float | None = Field(None, ge=50, le=250, description="Top-gas temperature, lower limit, °C")
     hot_blast_pressure_max_bar_g: float | None = Field(None, ge=1, le=4, description="Hot-blast pressure limit, bar g")

@@ -5,7 +5,8 @@ With the controls held: O2 per air is the one oxygen setting. No entry holds the
 plant may use, and a fixed production raises O2 per air from the given value only when a blast row binds or breaks,
 never above the entry (the entry itself when it is below the given value). There is no oxygen-flow row (the flow is
 the ratio times the air) and no charging row (the charges per hour are reported, not limited). Without held controls
-the case report's oxygen-flow and charging rows apply as before.
+the case report's oxygen-flow and charging rows apply as before. An optional charges ceiling (user decision 9 Dec 2026)
+brings the charging row back with held controls, at the ceiling.
 """
 
 from __future__ import annotations
@@ -102,6 +103,63 @@ def test_maximum_production_and_attainable_use_the_oxygen_range(eng, s, held):
     assert at_r["settings"]["O2_per_air"] == pytest.approx(r)
     assert r <= more["settings"]["O2_per_air"] <= r + 0.012 + 1e-9
     assert more["P_tday"] >= at_r["P_tday"] - 1.0
+
+
+def test_charges_ceiling_with_held_controls(eng, s, held):
+    """A ceiling on the charges per hour (user decision 9 Dec 2026, advanced settings): none by default; above the
+    plan's rate it changes nothing; below it the charging row returns, at a fixed production on the blend and at
+    maximum production on the production, and the value of limits prices it."""
+    assert held.charging_rate is None and replace(held, hold_controls=False).charging_rate == held.charges_per_h
+    base = run_fixed(eng, 2270.0, s, held)["with_fuel"]
+    cph = base["charges_per_h"]
+    high = run_fixed(eng, 2270.0, s, replace(held, charges_ceiling=cph + 0.5))["with_fuel"]
+    assert high["feasible"] and high["cost"]["total"] == pytest.approx(base["cost"]["total"])
+    assert high["charging_cap_th"] == pytest.approx(held.charge_t * (cph + 0.5))
+    assert high["viol"]["charging"] == 0.0 and "charging" not in high["binding"]
+    tight = replace(held, charges_ceiling=cph - 0.1)
+    low = run_fixed(eng, 2270.0, s, tight)
+    p = low["with_fuel"]
+    if p["feasible"]:   # a richer blend: fewer non-coke tonnes per tHM, never cheaper
+        assert p["charges_per_h"] <= cph - 0.1 + 1e-4 and "charging" in p["binding"]
+        assert p["cost"]["total"] >= base["cost"]["total"] - 1e-6
+    else:               # no blend charges that little: the attainable production names the row
+        assert "charging" in low["attainable"]["breaks"]
+    labels = [label for label, _ in relax_steps(eng, tight, s)]
+    assert "Charges ceiling +0.1 per hour" in labels and "Charges per hour +0.1" not in labels
+    Lp = replace(held, blast_limits=False, process=True)
+    top = run_max(eng, s, Lp)["result"]
+    capped = run_max(eng, s, replace(Lp, charges_ceiling=top["charges_per_h"] - 0.3))["result"]
+    assert capped["P_tday"] < top["P_tday"] - 1.0
+    assert capped["charges_per_h"] <= top["charges_per_h"] - 0.3 + 1e-3
+
+
+def test_configured_ceiling():
+    """``burden_optimiser.yml → charging.ceiling_per_h`` is the ceiling of every held-controls run (user decision
+    9 Dec 2026), above the normal rate, and the reference view gives the form the same charging."""
+    from config.config_loader import load_config
+    from services.optimiser_reference import charging_reference
+
+    charging = load_config("burden_optimiser.yml")["burden_optimiser"]["charging"]
+    ref = charging_reference()
+    assert ref.ceiling_per_h == charging["ceiling_per_h"] and ref.charge_t == charging["charge_t"]
+    assert ref.ceiling_per_h > ref.normal_per_h == charging["charges_per_h"]
+    L = limits_from(load_register(), None, charging)
+    assert L.charges_ceiling == ref.ceiling_per_h
+    assert replace(L, hold_controls=True).charging_rate == ref.ceiling_per_h   # held controls: the ceiling
+    assert L.charging_rate == charging["charges_per_h"]                        # the case report's search: as before
+    assert limits_from(load_register(), None, charging, charges_ceiling=6.9).charges_ceiling == 6.9   # a request
+
+
+def test_limits_view_reports_the_ceiling():
+    from services.optimiser_results import limits_view
+
+    held = dict(hold_controls=True, charges_per_h=6.5, charges_ceiling=7.0, O2_flow_max=6500.0)
+    v = limits_view(held)
+    assert v.charges_per_h == 7.0 and v.charges_ceiling_per_h == 7.0 and v.o2_flow_max_nm3h is None
+    v = limits_view(dict(held, charges_ceiling=None))
+    assert v.charges_per_h is None and v.charges_ceiling_per_h is None
+    v = limits_view(dict(held, hold_controls=False))
+    assert v.charges_per_h == 6.5 and v.charges_ceiling_per_h is None
 
 
 def test_oxygen_record_and_relaxations(eng, s, held):

@@ -123,6 +123,11 @@ class Limits:
     oxygen-flow row, and there is no charging row: the furnace takes the charges its oxygen and blast smelt, and the
     charges per hour are a result (``charge_t`` divides the non-coke tonnes per hour into charges). Without held
     controls (the case report's search) the oxygen-flow, enrichment and charging limits apply as before.
+
+    ``charges_ceiling`` (user decision 9 Dec 2026, held controls only): an optional ceiling on the charges per hour,
+    set above the normal rate so that the oxygen limits the production and the ceiling binds only now and then; with
+    it the charging row returns at ``charge_t`` x the ceiling. None = no ceiling. ``charges_per_h`` stays the limit of
+    the case report's search.
     Defaults equal the register (ASM-11/12/13, FLOW-12); :meth:`from_register` builds them from it."""
 
     slag_max: float = 340.0              # kg/tHM
@@ -133,6 +138,7 @@ class Limits:
     MgO_Al2O3_min: float = 0.345
     charge_t: float = 26.46              # non-coke t per charge (ferrous + flux + nut coke)
     charges_per_h: float = 6.5
+    charges_ceiling: float | None = None  # held controls: ceiling on charges/h, above the normal rate; None = none
     T_top_min: float = 120.0             # degC, upper-zone heat check (ASM-05/13)
     fuel_min: float = 520.0              # kg/tHM, plant basis: coke dry + nut coke dry + PCI dry (BAND-01)
     fuel_max: float = 600.0
@@ -150,6 +156,14 @@ class Limits:
     HBT_max: float = 1230.0              # degC
     RAFT_max: float = 2350.0
     RAFT_min: float = 2100.0
+
+    @property
+    def charging_rate(self) -> float | None:
+        """The charges/h limit in force: ``charges_per_h`` without held controls; with them the ceiling, or None (the
+        charges are a result)."""
+        if not self.hold_controls:
+            return float(self.charges_per_h)
+        return None if self.charges_ceiling is None else float(self.charges_ceiling)
 
     @classmethod
     def from_register(cls, reg: FactRegister | None = None, **overrides: Any) -> "Limits":
@@ -618,8 +632,8 @@ class Engine:
         fixed_fuel = self.nut_dry(s) + self.pci_dry(s)         # plant basis: nut coke and PCI dry
         le("fuel rate max", aK, cK + fixed_fuel, L.fuel_max, 1.0)
         # The band's lower end is a validity check only (see violation): a row would make the optimiser burn coke.
-        if not L.hold_controls:   # held controls: the charges per hour are a result (user decision 8 Dec 2026)
-            cap = L.charge_t * L.charges_per_h
+        if L.charging_rate is not None:   # held controls: a result, unless a ceiling is set (8 / 9 Dec 2026)
+            cap = L.charge_t * L.charging_rate
             a_ch = np.full(self.n, P / 1000)
             le("charging", a_ch, P / 1000 * s.nut_plant, cap, 1.0)
         lim = self.omega_limits(s)
@@ -680,8 +694,8 @@ class Engine:
         v["fuel rate max"] = max(0.0, fuel - L.fuel_max)
         if checks:
             v["fuel rate min"] = max(0.0, L.fuel_min - fuel)
-        if not L.hold_controls:
-            v["charging"] = max(0.0, P / 1000 * (z.sum() + s.nut_plant) - L.charge_t * L.charges_per_h)
+        if L.charging_rate is not None:
+            v["charging"] = max(0.0, P / 1000 * (z.sum() + s.nut_plant) - L.charge_t * L.charging_rate)
         lim = self.omega_limits(s)
         if lim:
             if math.isfinite(lim["sigma_max"]):
@@ -948,7 +962,8 @@ class Engine:
                    blast_nm3h=V, O2_nm3h=P * o["O2"], enrich_tag=self.hy.enrich_tag(s.O2_per_air), raft=raft,
                    dlnK=d, V_ceiling=self.hy.v_ceiling(s.Pb, s.Pt, d), Pb_needed=self.hy.pb_needed(V, s.Pt, d),
                    charging_th=P / 1000 * (zs.sum() + s.nut_plant), charges_per_h=P / 1000 * (zs.sum() + s.nut_plant) / L.charge_t,
-                   charging_cap_th=None if L.hold_controls else L.charge_t * L.charges_per_h, warnings=warnings, omega=om_info,
+                   charging_cap_th=None if L.charging_rate is None else L.charge_t * L.charging_rate,
+                   warnings=warnings, omega=om_info,
                    facts_version=self.facts.label, facts=list(ENGINE_FACTS))
         out["dP_needed"] = out["Pb_needed"] - s.Pt
         return out

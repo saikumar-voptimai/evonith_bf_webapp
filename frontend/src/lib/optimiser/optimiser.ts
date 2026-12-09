@@ -26,6 +26,8 @@ export type RunCase = Schemas['RunCase'];
 export type ControlUsed = Schemas['ControlUsed'];
 export type Attainable = Schemas['Attainable'];
 export type RecentControlsNow = Schemas['RecentControlsNow'];
+/** The furnace's last 24 h: slag analyses and charging rate (`GET /api/optimiser/today`). */
+export type PlantToday = Schemas['PlantToday'];
 export type Mode = RunParams['mode'];
 export type OmegaMode = RunParams['omega_mode'];
 
@@ -95,8 +97,7 @@ export const THERMAL_FIELDS: FieldSpec[] = [
 		step: 1,
 		min: 0,
 		max: 260,
-		emptyHint:
-			'Empty: the recent coal rate (1 h, else 3 h, 8 h, 14-day median), dry; enter a value to override'
+		emptyHint: 'Default: the recent coal rate, dry'
 	},
 	{
 		key: 'nut_coke_kg_thm',
@@ -106,7 +107,7 @@ export const THERMAL_FIELDS: FieldSpec[] = [
 		step: 1,
 		min: 0,
 		max: 150,
-		emptyHint: 'Empty: 70 kg/tHM dry, the plant’s nut-coke rate'
+		emptyHint: 'Default: 70 kg/tHM dry'
 	},
 	{
 		key: 'blast_moisture_g_nm3',
@@ -142,7 +143,7 @@ export const CONTROL_FIELDS: FieldSpec[] = [
 		step: 0.1,
 		min: 0,
 		max: 20,
-		emptyHint: 'Empty: the recent steam tag (0 while no steam is injected)'
+		emptyHint: 'Default: the recent steam tag'
 	}
 ];
 
@@ -157,8 +158,57 @@ export const OXYGEN_FIELD: FieldSpec = {
 	step: 0.001,
 	min: 0,
 	max: 0.12,
-	emptyHint: 'Empty: the recent value, held; enter the most oxygen the plant may use'
+	emptyHint: 'Default: the recent value, held'
 };
+
+/** Ceiling on the charges per hour (`OptimiserLimits.charges_ceiling_per_h`; user decision 9 Dec 2026, advanced
+ * settings): the charges are a result of the oxygen and the blast up to a ceiling above the normal rate (FLOW-12,
+ * 6.5 charges/h) that binds only now and then. Empty = the configured ceiling (`burden_optimiser.yml`, 7.2). */
+export const CHARGES_CEILING_FIELD: FieldSpec = {
+	key: 'charges_ceiling_per_h',
+	label: 'Charges per hour, ceiling',
+	unit: 'charges/h',
+	digits: 2,
+	step: 0.05,
+	min: 3,
+	max: 12,
+	emptyHint: 'Default: the configured ceiling'
+};
+
+/** Hint under the ceiling field (user decision 9 Dec 2026, minimal text): `Oxygen sets furnace demand. Default
+ * ceiling: 7.20 charges/h`. */
+export function ceilingDefaultHint(charging: Reference['charging'] | null | undefined): string {
+	const c = charging?.ceiling_per_h;
+	return `Oxygen sets furnace demand. ${isNumber(c) ? `Default ceiling: ${formatQuantity(c, 2, 'charges/h')}` : 'Default: the configured ceiling'}`;
+}
+
+/** The read-only caption under the ceiling: today's charging rate (charge record, last 24 h), the non-coke burden per
+ * charge the run uses and the tonnes per hour the ceiling lets through (ceiling × charge size), recomputed as the
+ * entry changes: `Today 6.25 charges/h · 26.46 t per charge · total 190.5 t/h non-coke`. Empty without a part. */
+export function ceilingCaption(
+	chargeT: number | null | undefined,
+	ceiling: number | null | undefined,
+	todayPerH?: number | null
+): string {
+	const parts: string[] = [];
+	if (isNumber(todayPerH)) parts.push(`Today ${formatQuantity(todayPerH, 2, 'charges/h')}`);
+	if (isNumber(chargeT)) {
+		parts.push(`${formatQuantity(chargeT, 2, 't')} per charge`);
+		parts.push(
+			isNumber(ceiling) ? `total ${formatQuantity(ceiling * chargeT, 1, 't/h')} non-coke` : 'no ceiling'
+		);
+	}
+	return parts.join(' · ');
+}
+
+/** Tooltip of today's charging rate: where it comes from. */
+export function chargingTodayTitle(today: PlantToday['charging'] | null | undefined): string | undefined {
+	if (!today) return undefined;
+	const per = isNumber(today.non_coke_t_per_charge)
+		? `; ${formatQuantity(today.non_coke_t_per_charge, 2, 't')} non-coke per charge`
+		: '';
+	return `Charge record: ${today.charges} charges in the 24 h to ${istTime(new Date(Date.parse(today.end)))} IST${per}`;
+}
 
 /** Form fields whose empty value is the recent-controls cascade (`GET /api/optimiser/recent-controls`). */
 export const RECENT_KEYS: readonly string[] = ['hbt_c', 'top_pressure_bar_g', 'steam_t_h', 'pci_kg_thm'];
@@ -361,7 +411,12 @@ function setValues(values: Record<string, number | null>, specs: FieldSpec[]): R
 export function runParams(form: RunForm): RunParams {
 	const process = form.mode !== 'step2';
 	const settings = setValues(form.settings, [...THERMAL_FIELDS, ...CONTROL_FIELDS]);
-	const limits = setValues(form.limits, [OXYGEN_FIELD, ...SLAG_LIMIT_FIELDS, ...PROCESS_LIMIT_FIELDS]);
+	const limits = setValues(form.limits, [
+		OXYGEN_FIELD,
+		CHARGES_CEILING_FIELD,
+		...SLAG_LIMIT_FIELDS,
+		...PROCESS_LIMIT_FIELDS
+	]);
 	const params: RunParams = {
 		mode: form.mode,
 		omega_mode: form.omega_mode,
@@ -400,7 +455,8 @@ export function quantity(value: number | null | undefined, digits: number, unit:
 	return unit ? formatQuantity(value, digits, unit) : formatNumber(value, digits);
 }
 
-/** Hint under a form field: the value the shown run used (set by its request, or its default) and today's median. */
+/** Hint under a form field (user decision 9 Dec 2026, minimal text): the default the shown run took (`Default:
+ * 1,470 °C`) or the value its request set (`Last run set 1,470 °C`), and today's median. */
 export function fieldHint(
 	spec: FieldSpec,
 	used: number | null | undefined,
@@ -409,9 +465,13 @@ export function fieldHint(
 ): string {
 	const parts: string[] = [];
 	if (isNumber(used))
-		parts.push(`${set ? 'Set' : 'Default'} in the shown run: ${quantity(used, spec.digits, spec.unit)}`);
+		parts.push(
+			set
+				? `Last run set ${quantity(used, spec.digits, spec.unit)}`
+				: `Default: ${quantity(used, spec.digits, spec.unit)}`
+		);
 	if (isNumber(today)) parts.push(`today ${quantity(today, spec.digits, spec.unit)}`);
-	return parts.length ? parts.join('; ') : (spec.emptyHint ?? 'Empty: the configured default at run time');
+	return parts.length ? parts.join('; ') : (spec.emptyHint ?? 'Default: the configured value');
 }
 
 /** The run's value of a form field (settings, then limits). */
@@ -461,7 +521,8 @@ export function recentControl(
 	return c && isNumber(c.value) ? c : null;
 }
 
-/** Hint under a held control: its recent value with the span (what an empty field holds), then the shown run's. */
+/** Hint under a held control: its recent value with the span's name (what an empty field holds), then the shown
+ * run's; the span's times are in the hint's title (`cascadeNote`). */
 export function controlHint(
 	spec: FieldSpec,
 	recent: RecentControlsNow | null | undefined,
@@ -470,13 +531,10 @@ export function controlHint(
 ): string {
 	const parts: string[] = [];
 	const c = recentControl(recent, spec.key);
-	if (c)
-		parts.push(
-			`Now ${quantity(c.value, spec.digits, spec.unit)} (${spanText(c.source, c.window_start, c.window_end)})`
-		);
+	if (c) parts.push(`Now ${quantity(c.value, spec.digits, spec.unit)} (${c.source})`);
 	if (isNumber(used))
-		parts.push(`${set ? 'set' : 'held'} in the shown run ${quantity(used, spec.digits, spec.unit)}`);
-	return parts.length ? parts.join('; ') : (spec.emptyHint ?? 'Empty: the recent value at run time');
+		parts.push(`last run ${set ? 'set' : 'held'} ${quantity(used, spec.digits, spec.unit)}`);
+	return parts.length ? parts.join('; ') : (spec.emptyHint ?? 'Default: the recent value');
 }
 
 /** Why the spans before the one used were not used, spans with the same reason together:
@@ -520,21 +578,21 @@ export function oxygenHint(
 	const blast = recentControl(recent, 'hot_blast_nm3h')?.value ?? null;
 	const flow = (r: number) =>
 		isNumber(blast) ? `, ${formatQuantity(oxygenFlow(r, blast), 0, 'Nm³/h')}` : '';
-	if (c && isNumber(c.value))
-		parts.push(
-			`Now ${quantity(c.value, 4, unit)}${flow(c.value)} (${spanText(c.source, c.window_start, c.window_end)})`
-		);
+	if (c && isNumber(c.value)) parts.push(`Now ${quantity(c.value, 4, unit)}${flow(c.value)} (${c.source})`);
 	if (isNumber(entered) && isNumber(blast))
 		parts.push(
 			`the maximum is ${formatQuantity(oxygenFlow(entered, blast), 0, 'Nm³/h')} at the recent blast`
 		);
-	if (isNumber(used)) parts.push(`${set ? 'maximum' : 'held'} in the shown run ${quantity(used, 4, unit)}`);
+	if (isNumber(used)) parts.push(`last run ${set ? 'maximum' : 'held'} ${quantity(used, 4, unit)}`);
 	return parts.length ? parts.join('; ') : (OXYGEN_FIELD.emptyHint ?? '');
 }
 
-/** Spans of the cascade that were not used and why, for the hint's title. */
+/** The hint's title: the span the recent value came from with its times, then the spans of the cascade that were
+ * not used and why. */
 export function cascadeNote(c: Schemas['RecentControl'] | null): string {
-	return c ? cascadeText(c.levels, c.source) : '';
+	if (!c) return '';
+	const why = cascadeText(c.levels, c.source);
+	return `Recent value: ${spanText(c.source, c.window_start, c.window_end)}${why ? `. Not used: ${why}` : ''}`;
 }
 
 export interface ControlRow {
@@ -545,8 +603,10 @@ export interface ControlRow {
 	used: string;
 	/** The limit that sets the max pushable value, or the limit's name. */
 	by: string;
-	/** Where a held value came from; for a computed value, the furnace's recent value with its span. */
+	/** Where a held value came from (the span's name); for a computed value, the furnace's recent value. */
 	source: string;
+	/** The span of a held value with its times (`last 1 h, 21:31–22:31 IST`), the source cell's title; else empty. */
+	window: string;
 	/** Room to the max pushable value or the limit, in the control's unit (null: none given; negative: above). */
 	room: number | null;
 	/** ok, at its limit (within 0.2 %), or beyond it (a run on the case report's controls without blast rows). */
@@ -582,7 +642,7 @@ export function controlRows(controls: readonly ControlUsed[] | null | undefined)
 		else if (c.kind === 'computed' && isNumber(c.max_value)) bracket = ` (limit ${q(c.max_value)})`;
 		const source =
 			c.kind === 'held'
-				? spanText(c.source, c.window_start, c.window_end)
+				? c.source
 				: isNumber(c.today)
 					? `furnace ${q(c.today)} (${c.today_source ?? 'recent'})`
 					: 'computed by the plan';
@@ -593,6 +653,7 @@ export function controlRows(controls: readonly ControlUsed[] | null | undefined)
 			used: `${q(c.value)}${bracket}`,
 			by: c.max_by ? sentence(c.max_by) : '—',
 			source,
+			window: c.kind === 'held' ? spanText(c.source, c.window_start, c.window_end) : '',
 			room,
 			state,
 			cascade: c.kind === 'held' ? cascadeText(c.spans, c.source) : '',
@@ -752,8 +813,11 @@ export interface Cell {
 	digits: number;
 	delta?: Tile['delta'];
 	note?: string;
-	/** Plant band of the quantity (slag ratios) or the register band (fuel rate). */
+	/** Plant band of the quantity (slag) or the register band (fuel rate); `label` names it on the band line
+	 * (`Plant`, `BAND-01`). */
 	band?: { lo: number; hi: number; inside: boolean; label: string };
+	/** Today's measured value (slag analyses of the last 24 h), at the right of the band line; `title` = its source. */
+	today?: { value: number | null; title?: string };
 	strong?: boolean;
 }
 
@@ -846,29 +910,66 @@ export function fuelCells(plan: PlanView, today: PlanView | null | undefined, re
 			strong: true,
 			...(band
 				? {
-						band: bandOf(
-							f.fuel_rate_kg_thm,
-							band.lo,
-							band.hi,
-							`${band.fact_id} ${formatRange(band.lo, band.hi)}`
-						)
+						band: bandOf(f.fuel_rate_kg_thm, band.lo, band.hi, band.fact_id)
 					}
 				: {})
 		}
 	];
 }
 
-/** Slag panel: rate, quantity, Al₂O₃ and MgO with their limits; B2, T-basicity and IB4 against the plant's own p5–p95
- * band (`utils.slag_bands`); MgO/Al₂O₃ with its limit. */
+/** Tooltip of today's slag values: the samples they are the mean of. */
+export function slagTodayTitle(slag: PlantToday['slag'] | null | undefined): string | undefined {
+	if (!slag) return undefined;
+	return `Mean of ${slag.samples} slag analyses, 24 h to ${istTime(new Date(Date.parse(slag.end)))} IST`;
+}
+
+/** Slag panel (user decision 9 Dec 2026): each quantity with the case's constraint (if any), the plant's p5–p95 band
+ * (`utils.slag_bands`) and today's measured value (slag analyses of the last 24 h) at the right of the band; the rate
+ * with its change from today's blend. */
 export function slagCells(
 	plan: PlanView,
 	today: PlanView | null | undefined,
-	ref: Reference | null
+	ref: Reference | null,
+	measured?: PlantToday['slag'] | null
 ): { chemistry: Cell[]; ratios: Cell[] } {
 	const s = plan.slag;
 	const L = plan.limits;
-	const limit = (text: string, v: number | null | undefined, digits: number): string | undefined =>
-		isNumber(v) ? `Limit ${text} ${formatNumber(v, digits)}` : undefined;
+	const bands = new Map((ref?.slag_bands ?? []).map((b) => [b.key, b]));
+	const title = slagTodayTitle(measured);
+	const constrained = (
+		text: string,
+		v: number | null | undefined,
+		digits: number,
+		unit = ''
+	): string | undefined => (isNumber(v) ? `Constrained ${text} ${quantity(v, digits, unit)}` : undefined);
+	/** A slag quantity with its plant band and today's value. */
+	const cell = (
+		key: string,
+		label: string,
+		value: number | null | undefined,
+		unit: string,
+		digits: number,
+		measuredValue: number | null | undefined,
+		note?: string
+	): Cell => {
+		const b = bands.get(key);
+		const v = value ?? null;
+		return {
+			key,
+			label,
+			value: v,
+			unit,
+			digits,
+			...(note ? { note } : {}),
+			...(b ? { band: bandOf(v, b.lo, b.hi, 'Plant') } : {}),
+			...(measured ? { today: { value: measuredValue ?? null, title } } : {})
+		};
+	};
+	const ratioLabel = (key: string, fallback: string): string => {
+		const b = bands.get(key);
+		return b ? `${b.label} ${b.ratio}` : fallback;
+	};
+	const rateDelta = today ? delta(s.rate_kg_thm, today.slag.rate_kg_thm) : null;
 	const chemistry: Cell[] = [
 		{
 			key: 'rate',
@@ -876,76 +977,64 @@ export function slagCells(
 			value: s.rate_kg_thm,
 			unit: 'kg/tHM',
 			digits: 0,
-			delta: today
-				? (() => {
-						const d = delta(s.rate_kg_thm, today.slag.rate_kg_thm);
-						return d === null || Math.abs(d) < COST_TOL ? undefined : { value: d, label: 'vs today' };
-					})()
-				: undefined,
-			note: limit('≤', L?.slag_max_kg_thm, 0)
+			delta:
+				rateDelta === null || Math.abs(rateDelta) < COST_TOL
+					? undefined
+					: { value: rateDelta, label: 'vs today' },
+			note: constrained('≤', L?.slag_max_kg_thm, 0, 'kg/tHM')
 		},
 		{ key: 't_d', label: 'Quantity', value: s.t_d, unit: 't/d', digits: 0 },
-		{
-			key: 'al2o3',
-			label: 'Al₂O₃',
-			value: s.al2o3_pct ?? null,
-			unit: '%',
-			digits: 2,
-			note: limit('≤', L?.al2o3_max_pct, 1)
-		},
-		{
-			key: 'mgo',
-			label: 'MgO',
-			value: s.mgo_pct ?? null,
-			unit: '%',
-			digits: 2,
-			note: limit('≥', L?.mgo_min_pct, 1)
-		}
+		cell(
+			'al2o3',
+			'Al₂O₃',
+			s.al2o3_pct,
+			'%',
+			2,
+			measured?.al2o3_pct,
+			constrained('≤', L?.al2o3_max_pct, 1, '%')
+		),
+		cell('mgo', 'MgO', s.mgo_pct, '%', 2, measured?.mgo_pct, constrained('≥', L?.mgo_min_pct, 1, '%'))
 	];
-	const bands = new Map((ref?.slag_bands ?? []).map((b) => [b.key, b]));
-	const ratio = (
-		key: string,
-		field: 'cao_sio2' | 't_basicity' | 'ib4',
-		fallback: string,
-		note?: string
-	): Cell => {
-		const b = bands.get(key);
-		const v = s[field] ?? null;
-		return {
-			key,
-			label: b ? `${b.label} ${b.ratio}` : fallback,
-			value: v,
-			unit: '',
-			digits: 3,
-			...(note ? { note } : b ? { note: b.note } : {}),
-			...(b ? { band: bandOf(v, b.lo, b.hi, `plant ${formatRange(b.lo, b.hi, 3)}`) } : {})
-		};
-	};
 	const ratios: Cell[] = [
-		ratio(
+		cell(
 			'b2',
-			'cao_sio2',
-			'B2 CaO/SiO₂',
+			ratioLabel('b2', 'B2 CaO/SiO₂'),
+			s.cao_sio2,
+			'',
+			3,
+			measured?.cao_sio2,
 			L && isNumber(L.cao_sio2_min) && isNumber(L.cao_sio2_max)
-				? `Constrained: ${formatRange(L.cao_sio2_min, L.cao_sio2_max, 2)}`
+				? `Constrained ${formatRange(L.cao_sio2_min, L.cao_sio2_max, 2)}`
 				: undefined
 		),
-		ratio('t_basicity', 't_basicity', 'T-basicity (CaO + MgO)/SiO₂'),
-		ratio('ib4', 'ib4', 'IB4 (CaO + MgO)/(SiO₂ + Al₂O₃)'),
-		{
-			key: 'mgo_al2o3',
-			label: 'MgO/Al₂O₃',
-			value: s.mgo_al2o3 ?? null,
-			unit: '',
-			digits: 3,
-			note: limit('≥', L?.mgo_al2o3_min, 3)
-		}
+		cell(
+			't_basicity',
+			ratioLabel('t_basicity', 'T-basicity (CaO + MgO)/SiO₂'),
+			s.t_basicity,
+			'',
+			3,
+			measured?.t_basicity
+		),
+		cell('ib4', ratioLabel('ib4', 'IB4 (CaO + MgO)/(SiO₂ + Al₂O₃)'), s.ib4, '', 3, measured?.ib4),
+		cell(
+			'mgo_al2o3',
+			'MgO/Al₂O₃',
+			s.mgo_al2o3,
+			'',
+			3,
+			measured?.mgo_al2o3,
+			constrained('≥', L?.mgo_al2o3_min, 3)
+		)
 	];
 	return { chemistry, ratios };
 }
 
-/** Charging panel (t/d as charged, charges/h against the limit, hot metal per charge) and its caption. */
-export function chargingCells(plan: PlanView): { cells: Cell[]; caption: string } {
+/** Charging panel (t/d as charged, charges/h against the limit with today's rate from the charge record, hot metal per
+ * charge) and its caption. */
+export function chargingCells(
+	plan: PlanView,
+	today?: PlantToday['charging'] | null
+): { cells: Cell[]; caption: string } {
 	const g = plan.charging;
 	const L = plan.limits;
 	const cells: Cell[] = [
@@ -982,11 +1071,14 @@ export function chargingCells(plan: PlanView): { cells: Cell[]; caption: string 
 			...(L && isNumber(L.charge_t)
 				? {
 						note:
-							`${formatQuantity(L.charge_t, 2, 't')} of non-coke burden per charge` +
+							`${formatQuantity(L.charge_t, 2, 't')} non-coke per charge` +
 							(isNumber(L.charges_per_h)
-								? `; limit ≤ ${formatNumber(L.charges_per_h, 2)}`
-								: '; a result of the production and the blend, not a limit')
+								? `; ${L.hold_controls ? 'ceiling' : 'limit'} ≤ ${formatNumber(L.charges_per_h, 2)}`
+								: '')
 					}
+				: {}),
+			...(today && isNumber(today.charges_per_h)
+				? { today: { value: today.charges_per_h, title: chargingTodayTitle(today) } }
 				: {})
 		},
 		{
@@ -1258,8 +1350,9 @@ export function sourceLines(result: OptimiserResult): string[] {
 	const calSource = String(cal['source'] ?? '');
 	const basis = String(cal['basis'] ?? '');
 	const window = String(cal['window'] ?? '');
+	const name = calSource === 'fallback' ? 'shipped Jul–Oct 2026' : calSource || '—';
 	lines.push(
-		`Calibration: ${calSource === 'live' ? 'live' : calSource === 'fallback' ? 'shipped Jul–Oct 2026' : calSource || '—'}${basis ? ` (${basis})` : ''}${window ? `, ${window}` : ''}${isNumber(cal['omega']) ? `, ω ${formatNumber(cal['omega'] as number, 3)}` : ''}.`
+		`Calibration: ${name}${basis && basis !== calSource ? ` (${basis})` : ''}${window ? `, ${window}` : ''}${isNumber(cal['omega']) ? `, ω ${formatNumber(cal['omega'] as number, 3)}` : ''}.`
 	);
 	const oi = (result.case?.operator_inputs ?? {}) as Record<string, unknown>;
 	const version = oi['version'];

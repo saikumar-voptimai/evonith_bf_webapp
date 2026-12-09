@@ -32,7 +32,9 @@ any coefficient.
   and oxygen flow are one quantity (flow = O₂ per air × air). Without an entry the plan holds the recent O₂ per air;
   an entered maximum is the most the plant may use, and the plan raises O₂ per air from the recent value only as far
   as the production or the blast limits need. The production is limited by the oxygen and the blast (hot-blast
-  pressure and pressure drop, hot blast, RAFT) and by the slag limits; there is no charging-rate limit. The charges
+  pressure and pressure drop, hot blast, RAFT) and by the slag limits; the only charging-rate limit is a ceiling
+  above the normal rate (decision of 9 Dec 2026: 7.2 charges/h unless the run sets another) that binds only now and
+  then; when it binds, say that the ceiling, not the oxygen, held the plan back. The charges
   per hour are the non-coke burden per hour divided by the burden per charge, a consequence of the production and
   the blend: quote them as a result, never as a constraint. A leaner burden needs slightly more oxygen per tonne
   (model +6.0, plant +5.4 ± 3.1 Nm³/tHM per +100 kg/tHM slag) and more charges per tonne.

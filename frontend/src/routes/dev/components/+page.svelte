@@ -18,6 +18,7 @@ The values are illustrative and are not plant data.
 	import Freshness from '#lib/components/Freshness.svelte';
 	import JobButton, { type JobPhase } from '#lib/components/JobButton.svelte';
 	import KpiStrip from '#lib/components/KpiStrip.svelte';
+	import InfoTip from '#lib/components/InfoTip.svelte';
 	import KpiTile from '#lib/components/KpiTile.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import NumberInput from '#lib/components/NumberInput.svelte';
@@ -406,6 +407,16 @@ The values are illustrative and are not plant data.
 					<KpiTile label="Implied ω" value={0.912} digits={3} updatedAt={minutesAgo(190)} />
 					<KpiTile label="Production" value={null} unit="t/d" />
 					<KpiTile label="RAFT" value={null} unit="°C" loading />
+					<KpiTile
+						label="Al₂O₃"
+						value={20.0}
+						unit="%"
+						digits={2}
+						note="Constrained ≤ 20.0 %"
+						band={{ lo: 16.38, hi: 20.57 }}
+						bandLabel="Plant"
+						reference={{ label: 'Today', value: 20.23, title: 'Mean of the slag analyses, last 24 h' }}
+					/>
 				</KpiStrip>
 			</Panel>
 		</div>
@@ -518,6 +529,12 @@ The values are illustrative and are not plant data.
 						hint="Empty keeps today’s value"
 					/>
 				</div>
+				<InfoTip label="How the bounds are set">
+					<p>
+						Each field refuses an entry outside the fact register's bounds; the hint under it gives the value
+						an empty field takes.
+					</p>
+				</InfoTip>
 				<p class="readback vo-muted">
 					Entered: coke {cokeValid ? formatNumber(coke, 1) : 'invalid'}, PCI {formatNumber(pci)}, production
 					{formatNumber(production)}, O₂ {formatNumber(o2, 1)}

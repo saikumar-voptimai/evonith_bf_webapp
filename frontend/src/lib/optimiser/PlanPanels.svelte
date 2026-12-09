@@ -2,8 +2,8 @@
 @component
 A plan as page 11 lays it out (`render_plan_summary`): the plan panel with its feasibility and certainty, the line an
 operator can act on and the overview strip, then the material through the process in four panels: cost, fuel, slag
-(with the plant's own p5–p95 bands of the basicity ratios) and charging. In Step 2 the panels show the change from
-today's charged blend modelled at the same output. The plan panel shows one coke, the plan coke the blend needs
+(each quantity with its constraint, the plant's own p5–p95 band and today's slag analyses) and charging (the charges
+per hour beside today's from the charge record). In Step 2 the panels show the change from today's charged blend modelled at the same output. The plan panel shows one coke, the plan coke the blend needs
 (issue #336: the coke charged now, burnt and modelled are on the Live model tab); with the page's live model it states
 the energy model's shift record as a chip and, for an accepted plan, when its first charge reaches the cohesive zone
 and the raceways.
@@ -35,6 +35,7 @@ and the raceways.
 		type Mode,
 		type OptimiserResult,
 		type PlanView,
+		type PlantToday,
 		type Reference
 	} from './optimiser.ts';
 
@@ -50,17 +51,28 @@ and the raceways.
 		live?: LiveModel;
 		/** When the plan was accepted; its arrival times are counted from then. */
 		acceptedAt?: Date | null;
+		/** The furnace's last 24 h (slag analyses): today's value beside each slag quantity. */
+		plantToday?: PlantToday | null;
 	}
 
-	let { result, plan, reference, updatedAt, actions, live, acceptedAt = null }: Props = $props();
+	let {
+		result,
+		plan,
+		reference,
+		updatedAt,
+		actions,
+		live,
+		acceptedAt = null,
+		plantToday = null
+	}: Props = $props();
 
 	const main = $derived(plan === result.plan);
 	const today = $derived(main ? (result.today_plan ?? null) : null);
 	const tiles = $derived(overviewTiles(result, plan));
 	const cost = $derived(costCells(plan, today));
 	const fuel = $derived(fuelCells(plan, today, reference));
-	const slag = $derived(slagCells(plan, today, reference));
-	const charging = $derived(chargingCells(plan));
+	const slag = $derived(slagCells(plan, today, reference, plantToday?.slag));
+	const charging = $derived(chargingCells(plan, plantToday?.charging));
 	const fit = $derived(feasibility(plan));
 	const tier = $derived(
 		result.omega_mode === 'strata' ? certaintyStatus(plan.shaft_efficiency.certainty) : certaintyStatus(null)
@@ -155,12 +167,18 @@ and the raceways.
 			<CellTiles cells={fuel} min="9rem" />
 		</section>
 		<section class="group" aria-labelledby="{uid}-slag">
-			<h3 id="{uid}-slag" class="vo-eyebrow">Slag · basicity ratios against this plant’s own p5–p95 band</h3>
+			<h3 id="{uid}-slag" class="vo-eyebrow">
+				Slag · plant p5–p95 band{plantToday?.slag ? ' · today: slag analyses, last 24 h' : ''}
+			</h3>
 			<CellTiles cells={slag.chemistry} min="9rem" />
 			<CellTiles cells={slag.ratios} min="9rem" />
 		</section>
 		<section class="group" aria-labelledby="{uid}-charging">
-			<h3 id="{uid}-charging" class="vo-eyebrow">Charging · as charged, at the plan’s production</h3>
+			<h3 id="{uid}-charging" class="vo-eyebrow">
+				Charging · as charged, at the plan’s production{plantToday?.charging
+					? ' · today: charge record, last 24 h'
+					: ''}
+			</h3>
 			<CellTiles cells={charging.cells} min="9rem" />
 			<p class="caption">{charging.caption}</p>
 		</section>

@@ -1,7 +1,8 @@
 <!--
 @component
 Readout of one quantity: value and unit, change against a reference, position in its plant band, status and data age.
-Tiles sit side by side in a `KpiStrip` or a grid; they carry no shadow of their own.
+A reference value (`reference`, e.g. today's measured value) sits at the right of the band line and as a hollow marker
+on the gauge. Tiles sit side by side in a `KpiStrip` or a grid; they carry no shadow of their own.
 -->
 <script lang="ts" module>
 	/** Chart series a tile belongs to; the swatch matches the series colour in charts. */
@@ -13,7 +14,14 @@ Tiles sit side by side in a `KpiStrip` or a grid; they carry no shadow of their 
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Minus from '@lucide/svelte/icons/minus';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import { formatNumber, formatRange, formatSigned, isNumber, NO_VALUE } from '../format/number.ts';
+	import {
+		formatNumber,
+		formatQuantity,
+		formatRange,
+		formatSigned,
+		isNumber,
+		NO_VALUE
+	} from '../format/number.ts';
 	import { clock } from '../time/clock.svelte.ts';
 	import Formula from './Formula.svelte';
 	import Freshness from './Freshness.svelte';
@@ -32,6 +40,11 @@ Tiles sit side by side in a `KpiStrip` or a grid; they carry no shadow of their 
 		delta?: { value: number | null; label: string; better?: 'up' | 'down' };
 		/** Plant or plausibility band of the quantity. */
 		band?: { lo: number; hi: number };
+		/** Name of the band on its line, e.g. `Plant` or `BAND-01` (default `Band`). */
+		bandLabel?: string;
+		/** A second value of the quantity, e.g. today's measured one: at the right of the band line (of the note line
+		 * without a band) and, with a band, as a hollow marker on the gauge. `title` says where it comes from. */
+		reference?: { label: string; value: number | null | undefined; title?: string };
 		status?: StatusKind;
 		statusLabel?: string;
 		/** Basis or source in one line, e.g. `Gas-side oxygen balance`. */
@@ -53,6 +66,8 @@ Tiles sit side by side in a `KpiStrip` or a grid; they carry no shadow of their 
 		spread,
 		delta,
 		band,
+		bandLabel,
+		reference,
 		status,
 		statusLabel,
 		note,
@@ -95,10 +110,19 @@ Tiles sit side by side in a `KpiStrip` or a grid; they carry no shadow of their 
 		deltaDir === 0 || !delta?.better ? 'neutral' : deltaDir > 0 === (delta.better === 'up') ? 'good' : 'bad'
 	);
 	const DeltaIcon = $derived(deltaDir === 0 ? Minus : deltaDir > 0 ? ArrowUp : ArrowDown);
+	const refShown = $derived(reference && isNumber(reference.value) ? reference : null);
 	const bandDigits = $derived(
 		band && Number.isInteger(band.lo) && Number.isInteger(band.hi) ? 0 : Math.max(digits, 1)
 	);
 </script>
+
+{#snippet ref(r: { label: string; value: number | null | undefined; title?: string })}
+	<span class="ref" title={r.title}
+		><span class="ref-dot" aria-hidden="true"></span><span class="ref-label">{r.label}</span>
+		<span class="vo-num">{unit ? formatQuantity(r.value, digits, unit) : formatNumber(r.value, digits)}</span
+		></span
+	>
+{/snippet}
 
 <div class={['tile', size, stale && 'is-stale']}>
 	<div class="head">
@@ -139,15 +163,23 @@ Tiles sit side by side in a `KpiStrip` or a grid; they carry no shadow of their 
 	{#if band && !loading}
 		<div class="gauge" aria-hidden="true">
 			<span class="range" style:left="{pos(band.lo)}%" style:width="{pos(band.hi) - pos(band.lo)}%"></span>
+			{#if refShown}<span class="ref-marker" style:left="{pos(refShown.value as number)}%"></span>{/if}
 			{#if isNumber(value)}<span class="marker" style:left="{pos(value)}%"></span>{/if}
 		</div>
 		<p class={['line', 'band', outside && 'out']}>
 			{#if outside}<TriangleAlert size={13} strokeWidth={2.25} />{/if}
 			<span>
-				{outside === 'above' ? 'Above band' : outside === 'below' ? 'Below band' : 'Band'}
+				{#if bandLabel}
+					{bandLabel}
+				{:else}
+					{outside === 'above' ? 'Above band' : outside === 'below' ? 'Below band' : 'Band'}
+				{/if}
 				<span class="vo-num">{formatRange(band.lo, band.hi, bandDigits)}</span>
 			</span>
+			{#if refShown}{@render ref(refShown)}{/if}
 		</p>
+	{:else if refShown && !loading}
+		<p class="line muted">{@render ref(refShown)}</p>
 	{/if}
 
 	{#if updatedAt !== undefined && !loading}
@@ -259,7 +291,50 @@ Tiles sit side by side in a `KpiStrip` or a grid; they carry no shadow of their 
 		box-shadow: 0 0 0 2px var(--vo-surface);
 	}
 	.band {
+		flex-wrap: wrap;
 		color: var(--vo-text-muted);
+		container-type: inline-size;
+	}
+	/* the reference value sits at the right end of its line. In a narrow tile (a laptop with the navigation open) its
+	   word gives way to the hollow dot, the marker of the gauge, so value and band stay on one line; screen readers
+	   still read the word, and the title says what the value is. It wraps under the band text only when even that
+	   does not fit. */
+	@container (max-width: 15rem) {
+		.band .ref-label {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
+	}
+	.ref {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		margin-left: auto;
+		color: var(--vo-text);
+		white-space: nowrap;
+	}
+	.ref-dot,
+	.ref-marker {
+		box-sizing: border-box;
+		border: 2px solid var(--vo-text-muted);
+		background: var(--vo-surface);
+	}
+	.ref-dot {
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+	}
+	.ref-marker {
+		position: absolute;
+		top: -3px;
+		width: 12px;
+		height: 12px;
+		margin-left: -6px;
+		border-radius: 50%;
 	}
 	.band.out {
 		color: var(--vo-warning);

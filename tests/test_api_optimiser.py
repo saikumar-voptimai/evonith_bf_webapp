@@ -37,7 +37,7 @@ from tests.test_api_auth import PASSWORDS, build
 from tests.test_api_live import session_cookie
 from utils.burden_engine.commentary import NOTES_PATH, SYSTEM_PROMPT, load_assumptions
 from utils.burden_engine.facts import ENGINE_FACTS, load_register
-from utils.slag_bands import PLANT_SLAG_BANDS
+from utils.slag_bands import PLANT_SLAG_BANDS, PLANT_SLAG_CHEMISTRY_BANDS
 from worker.kinds import optimiser as optimiser_kind
 from worker.runtime import JobContext
 
@@ -188,10 +188,13 @@ def test_step2_reproduces_cases_1_and_2_of_the_case_report(api) -> None:
     assert ore["cost"]["total_rs_thm"] == pytest.approx(30175, abs=5)
     sh = shares(ore)
     assert sh["sinter_sp_02"] == pytest.approx(58.0, abs=0.1) and sh["lloyds_pellet"] == pytest.approx(10.0, abs=0.1)
-    # held controls: no charging row (user decision 8 Dec 2026). The plan with the 6.5 charges/h row was Geomin 16.5 %,
-    # dolomite 20.0 kg/tHM at the same cost within Rs 1/tHM; without it the plan needs 6.52 charges/h
+    # held controls: no 6.5 charges/h row (user decision 8 Dec 2026). The plan with it was Geomin 16.5 %, dolomite
+    # 20.0 kg/tHM at the same cost within Rs 1/tHM; without it the plan needs 6.52 charges/h, below the configured
+    # ceiling of 7.2 charges/h (user decision 9 Dec 2026), which does not bind
     assert sh["geomin_clo"] == pytest.approx(14.2, abs=0.2) and flux(ore)["dolomite"] == pytest.approx(24.9, abs=0.3)
-    assert "charging" not in {b["limit"] for b in ore["binding"]} and ore["charging"]["charging_cap_t_h"] is None
+    assert "charging" not in {b["limit"] for b in ore["binding"]}
+    assert ore["charging"]["charging_cap_t_h"] == pytest.approx(7.2 * 26.46)
+    assert ore["limits"]["charges_ceiling_per_h"] == pytest.approx(7.2) and ore["limits"]["charges_per_h"] == 7.2
     assert ore["charging"]["charges_per_h"] == pytest.approx(6.52, abs=0.01)
     assert sum(b["share_wet_pct"] for b in plan["blend"]) == pytest.approx(100.0, abs=0.1)
     # page 9's blend-table columns and Slag Balance Details on the plan (the breakup of the slag rate)
@@ -595,7 +598,9 @@ def test_the_recorded_result_equals_page_11() -> None:
     assert plan["slag"]["basis"].startswith("Slag on the Blend Mix Optimiser's basis") and plan["slag"]["dust_kg_thm"] > 0
     assert [res["lead"]["kind"], res["lead"]["text"]] == exp["lead"]
     bands = {b["key"]: b for b in data["reference"]["slag_bands"]}
-    assert {k: (b["lo"], b["hi"]) for k, b in bands.items()} == {k: tuple(v) for k, v in PLANT_SLAG_BANDS.items()}
+    assert {k: (b["lo"], b["hi"]) for k, b in bands.items()} == {
+        k: tuple(v) for k, v in {**PLANT_SLAG_BANDS, **PLANT_SLAG_CHEMISTRY_BANDS}.items()
+    }
 
 
 def test_the_case_and_yard_of_a_run_are_served_in_the_api_names(api) -> None:
@@ -624,8 +629,9 @@ def test_the_reference_serves_the_plant_bands_facts_and_assumptions(api) -> None
     ref = got.json()
     reg = load_register()
     assert {b["key"]: (b["lo"], b["hi"]) for b in ref["slag_bands"]} == {
-        k: tuple(v) for k, v in PLANT_SLAG_BANDS.items()
+        k: tuple(v) for k, v in {**PLANT_SLAG_BANDS, **PLANT_SLAG_CHEMISTRY_BANDS}.items()
     }
+    assert {b["key"]: b["unit"] for b in ref["slag_bands"]}["al2o3"] == "%"
     assert {b["fact_id"]: (b["lo"], b["hi"]) for b in ref["bands"]} == {
         f: reg.band(f) for f in ("BAND-01", "BAND-02", "BAND-03")
     }

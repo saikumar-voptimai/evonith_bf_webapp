@@ -20,6 +20,8 @@ keeps the last valid value and sets `valid` to false. Arrow Up and Down step by 
 		digits?: number;
 		/** Replaces the range hint under the field. */
 		hint?: string;
+		/** Tooltip of the hint (the detail behind a short hint). */
+		hintTitle?: string;
 		required?: boolean;
 		disabled?: boolean;
 		readonly?: boolean;
@@ -40,6 +42,7 @@ keeps the last valid value and sets `valid` to false. Arrow Up and Down step by 
 		step = 1,
 		digits = 0,
 		hint,
+		hintTitle,
 		required = false,
 		disabled = false,
 		readonly = false,
@@ -151,7 +154,7 @@ keeps the last valid value and sets `valid` to false. Arrow Up and Down step by 
 		/>
 		{#if unit}<span class="unit" aria-hidden="true"><Formula text={unit} /></span>{/if}
 	</div>
-	<p id="{uid}-msg" class={['msg', error && 'error']}>
+	<p id="{uid}-msg" class={['msg', error && 'error']} title={error ? undefined : hintTitle || undefined}>
 		{#if error}<OctagonAlert size={13} strokeWidth={2.25} />{/if}
 		<span>{message}</span>
 	</p>

@@ -58,7 +58,7 @@ the production they allow at the same controls (`attainable`).
 
 {#snippet sourceCell(row: ControlRow)}
 	<span class="source">
-		<span>{row.source}</span>
+		<span title={row.window || undefined}>{row.source}</span>
 		{#if row.note}<span class="vo-muted">{row.note}</span>{/if}
 		{#if row.cascade}<span class="vo-muted">Not used: {row.cascade}</span>{/if}
 	</span>

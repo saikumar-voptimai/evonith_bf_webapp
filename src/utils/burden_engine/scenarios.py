@@ -102,9 +102,13 @@ def settings_from_regime(regime: Mapping[str, Any] | None, thermal: Mapping[str,
 
 def limits_from(reg: FactRegister, slag: Mapping[str, float] | None = None, charging: Mapping[str, float] | None = None,
                 **overrides: Any) -> Limits:
-    """Register defaults (ASM-11/12/13, BAND-01), then the operator's saved slag limits and charging, then overrides."""
+    """Register defaults (ASM-11/12/13, BAND-01), then the operator's saved slag limits and charging, then overrides.
+    ``charging["ceiling_per_h"]`` (``burden_optimiser.yml``, user decision 9 Dec 2026) is the charges ceiling of the
+    held controls (``Limits.charges_ceiling``)."""
     d = dict(slag or {})
     d.update({k: v for k, v in (charging or {}).items() if k in ("charge_t", "charges_per_h")})
+    if (charging or {}).get("ceiling_per_h") is not None:
+        d["charges_ceiling"] = float(charging["ceiling_per_h"])
     d.update(overrides)
     return Limits.from_register(reg, **d)
 
@@ -124,10 +128,16 @@ def o2_levels(eng: Engine, s: Settings, L: Limits, n: int = 9) -> list[float]:
 BLAST_ROWS = ("blast pressure", "blast volume", "oxygen flow")
 
 
-def blast_breaches(plan: Mapping[str, Any] | None, tol: float = 1e-3) -> list[str]:
+def blast_breaches(plan: Mapping[str, Any] | None, tol: float = 1e-3,
+                   rows: Sequence[str] = BLAST_ROWS) -> list[str]:
     """The blast rows a plan breaks (``Engine.violation`` keys with a breach above ``tol``)."""
     viol = dict((plan or {}).get("viol") or {})
-    return [k for k in BLAST_ROWS if float(viol.get(k) or 0.0) > tol]
+    return [k for k in rows if float(viol.get(k) or 0.0) > tol]
+
+
+#: Rows that cap the production of a fixed-production plan: the blast rows and the charging row (with held controls
+#: only when a charges ceiling is set, user decision 9 Dec 2026). More oxygen helps the blast rows only.
+CAPACITY_ROWS = (*BLAST_ROWS, "charging")
 
 
 #: O2 per air: the oxygen search of a fixed production stops at this bracket width (about 0.04 pt of enrichment tag,
@@ -222,7 +232,7 @@ def run_fixed(eng: Engine, prod_t_day: float, s: Settings, L: Limits) -> dict[st
         oxygen = oxygen_record(eng, L, s0, s.O2_per_air, levels)
     ore_only = eng.min_cost(prod_t_day=prod_t_day, s=s, L=L, fuel=False, z0=with_fuel["z"])
     out = dict(mode="fixed", with_fuel=with_fuel, ore_only=ore_only, attainable=None, oxygen=oxygen)
-    breaks = blast_breaches(with_fuel) if L.blast_limits and not with_fuel["feasible"] else []
+    breaks = blast_breaches(with_fuel, rows=CAPACITY_ROWS) if L.blast_limits and not with_fuel["feasible"] else []
     if breaks:
         out["attainable"] = attainable_production(eng, s0, L, breaks)
     return out
@@ -262,7 +272,7 @@ def run_today(inputs: Mapping[str, Any], cal: Mapping[str, Any], shares_wet: Map
                fluxes=[dict(f, max_t_day=None) for f in inputs["fluxes"]])
     eng = Engine(inp, cal, facts=facts, materials=ids, bounds=bounds)
     Lt = replace(L, slag_max=1000.0, Al2O3_max=100.0, MgO_min=0.0, MgO_Al2O3_min=0.0, charges_per_h=99.0,
-                 process=False, blast_limits=False)
+                 charges_ceiling=None, process=False, blast_limits=False)
     return eng._try(s, prod_t_day / 24, Lt, True)
 
 
@@ -760,6 +770,8 @@ def relax_steps(eng: Engine, L: Limits, s: Settings) -> list[tuple[str, dict[str
             ("Charges per hour +0.1", dict(L=dict(charges_per_h=L.charges_per_h + 0.1))),
             ("Charge mass +0.5 t", dict(L=dict(charge_t=L.charge_t + 0.5))),
         ]
+    elif L.charges_ceiling is not None:   # unless a ceiling is set (user decision 9 Dec 2026)
+        steps.append(("Charges ceiling +0.1 per hour", dict(L=dict(charges_ceiling=L.charges_ceiling + 0.1))))
     steps.append(("Hot blast +40 °C", dict(S=dict(HBT=s.HBT + 40.0))))
     if L.blast_limits:   # the blast limits of a fixed production (user decision 1 Dec 2026)
         steps += [

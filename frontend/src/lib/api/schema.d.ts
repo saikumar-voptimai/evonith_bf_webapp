@@ -1334,6 +1334,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/optimiser/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Today's slag analyses and charging rate
+         * @description The furnace's last 24 h beside a plan (user decision 9 Dec 2026): the mean of the slag analyses (Al₂O₃, MgO,
+         *     B2, T-basicity, IB4, MgO/Al₂O₃) and the charges per hour with the non-coke burden per charge, each over the 24 h
+         *     ending at its newest record. Neon is read at most once per 5 min; a part that cannot be read is null with its
+         *     reason.
+         */
+        get: operations["optimiser_today_now"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports": {
         parameters: {
             query?: never;
@@ -4175,6 +4198,61 @@ export interface components {
              * @description Upper end of the 90 % range, kg/tHM
              */
             upper_kg_thm?: number | null;
+        };
+        /**
+         * ChargingReference
+         * @description The charging a held-controls run takes unless the request replaces it (``burden_optimiser.yml → charging``;
+         *     user decision 9 Dec 2026).
+         */
+        ChargingReference: {
+            /**
+             * Ceiling Per H
+             * @description Ceiling on the charges per hour with held controls (none: no ceiling), charges/h
+             */
+            ceiling_per_h?: number | null;
+            /**
+             * Charge T
+             * @description Non-coke burden per charge (ferrous + flux + nut coke), the run's charge size, t
+             */
+            charge_t?: number | null;
+            /**
+             * Normal Per H
+             * @description Normal charging rate (FLOW-12; the limit of the case report's search), charges/h
+             */
+            normal_per_h?: number | null;
+        };
+        /**
+         * ChargingToday
+         * @description The charges of the 24 h ending at the newest charge.
+         */
+        ChargingToday: {
+            /**
+             * Charges
+             * @description Charges in the window, count
+             */
+            charges: number;
+            /**
+             * Charges Per H
+             * @description Charges in the window over its 24 h, charges/h
+             */
+            charges_per_h: number;
+            /**
+             * End
+             * Format: date-time
+             * @description Newest charge of the window (UTC)
+             */
+            end: string;
+            /**
+             * Non Coke T Per Charge
+             * @description Non-coke burden per charge (ferrous + flux + nut coke), mean, t
+             */
+            non_coke_t_per_charge?: number | null;
+            /**
+             * Start
+             * Format: date-time
+             * @description First charge of the window (UTC)
+             */
+            start: string;
         };
         /** ChargingView */
         ChargingView: {
@@ -10664,7 +10742,9 @@ export interface components {
          *     With held controls (user decision 8 Dec 2026) oxygen is one setting, ``o2_per_air_max``: unset, the recent O2 per
          *     air is held; set, the plan may raise O2 per air from the recent value up to it (the oxygen flow follows the air).
          *     The charging limits (``charge_t`` divides the non-coke burden into charges, ``charges_per_h``) and the oxygen-flow
-         *     limit then constrain nothing: the charges per hour are a result.
+         *     limit then constrain nothing: the charges per hour are a result up to a ceiling above the normal rate that binds
+         *     only now and then (user decision 9 Dec 2026): ``burden_optimiser.yml → charging.ceiling_per_h`` (7.2), replaced
+         *     for one run by ``charges_ceiling_per_h``.
          */
         OptimiserLimits: {
             /**
@@ -10692,6 +10772,11 @@ export interface components {
              * @description Non-coke burden per charge (ferrous + flux + nut coke), t
              */
             charge_t?: number | null;
+            /**
+             * Charges Ceiling Per H
+             * @description With held controls: ceiling on the charges per hour, set above the normal rate so that the oxygen limits the production (unset: the configured ceiling, burden_optimiser.yml charging.ceiling_per_h), charges/h
+             */
+            charges_ceiling_per_h?: number | null;
             /**
              * Charges Per H
              * @description Charging rate limit (controls 'limits' only), charges/h
@@ -10780,6 +10865,8 @@ export interface components {
              * @description Plausibility bands of the register the engine reports in
              */
             bands: components["schemas"]["RegisterBand"][];
+            /** @description Charge size and charges ceiling of a run started now */
+            charging?: components["schemas"]["ChargingReference"];
             /**
              * Facts
              * @description Facts the engine rests on (ENGINE_FACTS)
@@ -10802,7 +10889,7 @@ export interface components {
             model_facts: components["schemas"]["ModelFactRow"][];
             /**
              * Slag Bands
-             * @description Plant slag basicity bands (utils.slag_bands)
+             * @description Plant slag bands: basicity ratios, Al₂O₃, MgO and MgO/Al₂O₃ (utils.slag_bands)
              */
             slag_bands: components["schemas"]["SlagBand"][];
         };
@@ -11476,8 +11563,13 @@ export interface components {
              */
             charge_t?: number | null;
             /**
+             * Charges Ceiling Per H
+             * @description With held controls: the ceiling on the charges per hour set for the run, charges/h
+             */
+            charges_ceiling_per_h?: number | null;
+            /**
              * Charges Per H
-             * @description Charging rate limit (none with held controls: the charges are a result), charges/h
+             * @description Charging rate limit in force (held controls: the ceiling, none without one: the charges are a result), charges/h
              */
             charges_per_h?: number | null;
             /**
@@ -11643,6 +11735,24 @@ export interface components {
             violations?: components["schemas"]["Violation"][];
             /** Warnings */
             warnings?: string[];
+        };
+        /** PlantToday */
+        PlantToday: {
+            /** @description Charge record; None when none could be read */
+            charging?: components["schemas"]["ChargingToday"] | null;
+            /**
+             * Errors
+             * @description Why a part is missing
+             */
+            errors?: string[];
+            /**
+             * Hours
+             * @description Hours averaged, ending at the newest record, h
+             * @default 24
+             */
+            hours: number;
+            /** @description Slag analyses; None when none could be read */
+            slag?: components["schemas"]["SlagToday"] | null;
         };
         /** PlotlyPart */
         PlotlyPart: {
@@ -14318,31 +14428,37 @@ export interface components {
         SlagBand: {
             /**
              * Hi
-             * @description Plant p95 over 6,515 hours of HM_SLAG analysis, dimensionless
+             * @description Plant p95 over 6,515 hours of HM_SLAG analysis, in the band's unit
              */
             hi: number;
             /**
              * Key
-             * @description b2, t_basicity or ib4 (the slag fields cao_sio2, t_basicity, ib4)
+             * @description b2, t_basicity, ib4, al2o3, mgo or mgo_al2o3 (the slag fields cao_sio2, t_basicity, ib4, al2o3_pct, mgo_pct, mgo_al2o3)
              */
             key: string;
             /** Label */
             label: string;
             /**
              * Lo
-             * @description Plant p5 over 6,515 hours of HM_SLAG analysis, dimensionless
+             * @description Plant p5 over 6,515 hours of HM_SLAG analysis, in the band's unit
              */
             lo: number;
             /**
              * Note
-             * @description What the page does with the ratio
+             * @description What the page does with the quantity
              */
             note: string;
             /**
              * Ratio
-             * @description The ratio, e.g. CaO/SiO₂
+             * @description The ratio, e.g. CaO/SiO₂; empty for a component
              */
             ratio: string;
+            /**
+             * Unit
+             * @description Unit of the band: % for a component, empty for a ratio
+             * @default
+             */
+            unit: string;
         };
         /** SlagChargingInputs */
         SlagChargingInputs: {
@@ -14438,6 +14554,59 @@ export interface components {
             kg_thm: number;
             /** Source */
             source: string;
+        };
+        /**
+         * SlagToday
+         * @description Mean of the slag analyses of the 24 h ending at the newest complete one.
+         */
+        SlagToday: {
+            /**
+             * Al2O3 Pct
+             * @description Al₂O₃ of the slag, mean, %
+             */
+            al2o3_pct: number;
+            /**
+             * Cao Sio2
+             * @description B2 = CaO/SiO₂, mean of the samples' ratios, dimensionless
+             */
+            cao_sio2: number;
+            /**
+             * End
+             * Format: date-time
+             * @description Newest sample of the window (UTC)
+             */
+            end: string;
+            /**
+             * Ib4
+             * @description (CaO + MgO)/(SiO₂ + Al₂O₃), mean of the samples' ratios, dimensionless
+             */
+            ib4: number;
+            /**
+             * Mgo Al2O3
+             * @description MgO/Al₂O₃, mean of the samples' ratios, dimensionless
+             */
+            mgo_al2o3: number;
+            /**
+             * Mgo Pct
+             * @description MgO of the slag, mean, %
+             */
+            mgo_pct: number;
+            /**
+             * Samples
+             * @description Samples with CaO, SiO₂, MgO and Al₂O₃ in the window, count
+             */
+            samples: number;
+            /**
+             * Start
+             * Format: date-time
+             * @description First sample of the window (UTC)
+             */
+            start: string;
+            /**
+             * T Basicity
+             * @description (CaO + MgO)/SiO₂, mean of the samples' ratios, dimensionless
+             */
+            t_basicity: number;
         };
         /** SlagView */
         SlagView: {
@@ -20681,6 +20850,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunLookup"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    optimiser_today_now: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlantToday"];
                 };
             };
             /** @description Client error (problem+json) */

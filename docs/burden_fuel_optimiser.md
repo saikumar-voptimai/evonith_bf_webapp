@@ -61,6 +61,19 @@ fuel rate; as charged in the caption),
 show the change from it. The 🧱 Blend tab is the comparison table beside a donut of the ferrous charge (Plan / Today,
 one colour per material). The plant bands are shared with page 9 (`utils/slag_bands.py`).
 
+**Today beside the plan (SPA, user decision 9 Dec 2026).** Every slag tile of the Svelte page gives four things: the
+constraint when the run has one (*Constrained ≤ 20.0 %*), the plant's p5–p95 band (*Plant 16.38–20.57*), the
+in-band chip with the gauge, and at the right of the band today's measured value (*Today 20.23 %*, a hollow marker
+on the gauge as well): Al₂O₃, MgO, B2, T-basicity, IB4 and MgO/Al₂O₃. Today is the mean of the slag analyses of the
+24 h ending at the newest complete sample (`offline_feed.hot_metal_slag_analysis`; the ratios as means of the
+per-sample ratios, the basis of the bands). Al₂O₃, MgO and MgO/Al₂O₃ have plant bands of their own on the same basis
+(`slag_bands.PLANT_SLAG_CHEMISTRY_BANDS`: 16.38–20.57 %, 6.91–8.69 %, 0.365–0.485; first 6,515 valid hours of the
+hourly dataset, 1 Apr 2025 – 11 Aug 2026; page 9 does not read them). The slag rate keeps its change against today's
+blend (model) in Step 2. The Charges tile shows today's rate from the charge record (charges of the last 24 h ÷ 24),
+and the run form's ceiling caption gives today's rate, the non-coke burden per charge and the t/h at the ceiling.
+Source: `services/plant_today.py`, `GET /api/optimiser/today` (read from Neon at most once per 5 min; each part
+fails on its own with a message).
+
 **Furnace commentary.** Below the plan, *Generate commentary* sends the model the optimiser notes
 (`src/assets/burden_engine/optimiser_notes.md`: how every number is made, validated and where it is weak), the fact
 register as a table, and the run (set-up, model check, burnt against charged coke, the plan in the panel grouping,
@@ -116,6 +129,13 @@ charging), binding limits with their shadow prices, value in use per tonne of Fe
   (hot-blast pressure, pressure drop, hot blast), RAFT and the slag limits, and the charges per hour are reported
   (non-coke t/h ÷ `charge_t`). Basis: `claude/oxygen_led_fixed_production_2026-12-08.md` (the 6.5 charges/h row bound
   before the oxygen and blast rows from about 2,300 t/d; the plant ran above 6.5 charges/h in 30 % of 8-h windows).
+* **Charges ceiling (user decision 9 Dec 2026; held controls).** Every held-controls run has a ceiling on the
+  charges per hour above the normal rate, `burden_optimiser.yml → charging.ceiling_per_h` = 7.2 (Jun–Dec 2026: median
+  6.25, 99th percentile 7.0 charges/h per hour), so the oxygen still limits the production and the ceiling binds only
+  now and then; then the charging row returns at the ceiling (a fixed production takes a richer blend, Step 1 and
+  maximum production stop at it). Administrators may replace it for one run under the run form's advanced settings
+  (*Charges per hour, ceiling*, `OptimiserLimits.charges_ceiling_per_h`); a read-only caption under it gives the
+  non-coke burden per charge (26.46 t) and the t/h at the ceiling (7.2 × 26.46 = 190.5 t/h).
 * **Fact register** (`src/config/facts_register.json`, v1.10, every fact on the dry fuel basis): every coefficient outside the balance, the plausibility
   bands and the default limits. Retired facts (COKE-17 webapp hand coefficients, DATA-10 regressed RAFT) are
   refused in code.

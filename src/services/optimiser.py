@@ -463,6 +463,7 @@ LIMITS_FIELDS = {
     "mgo_al2o3_min": "MgO_Al2O3_min",
     "charge_t": "charge_t",
     "charges_per_h": "charges_per_h",
+    "charges_ceiling_per_h": "charges_ceiling",
     "top_gas_min_c": "T_top_min",
     "hot_blast_pressure_max_bar_g": "Pb_max",
     "dp_max_bar": "dP_max",

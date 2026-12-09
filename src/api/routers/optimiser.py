@@ -25,8 +25,9 @@ from api.errors import ApiError
 from api.live import job_store, live_state
 from api.store import twin_store
 from data.twin.repositories import Actor, NotFound, TwinStore
-from services import live_model, live_status, optimiser_commentary, twin_reads, twin_views
+from services import live_model, live_status, optimiser_commentary, plant_today, twin_reads, twin_views
 from services import status as status_service
+from services.plant_today import PlantToday
 from services.auth import Principal
 from services.jobs import JobRecord, JobStore, OptimiserRunParams
 from services.live_model import LiveModelView
@@ -253,6 +254,15 @@ def recent_controls_now() -> RecentControlsNow:
     from services import optimiser as optimiser_service
 
     return RecentControlsNow.model_validate(optimiser_service.recent_controls_now())
+
+
+@router.get("/today", response_model=PlantToday, summary="Today's slag analyses and charging rate")
+def today_now() -> PlantToday:
+    """The furnace's last 24 h beside a plan (user decision 9 Dec 2026): the mean of the slag analyses (Al₂O₃, MgO,
+    B2, T-basicity, IB4, MgO/Al₂O₃) and the charges per hour with the non-coke burden per charge, each over the 24 h
+    ending at its newest record. Neon is read at most once per 5 min; a part that cannot be read is null with its
+    reason."""
+    return plant_today.plant_today()
 
 
 @router.get("/latest", response_model=OptimiserRunDetail, summary="Latest optimiser plan")
