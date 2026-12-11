@@ -879,6 +879,8 @@ class TurnRequest:
     allowed_tools: frozenset[str] | None = None
     #: Rules appended to the turn's system prompt (a scheduled task's).
     system_note: str = ""
+    #: A turn that ends without a final text asks the model once more with no tools (scheduled jobs).
+    answer_without_tools: bool = False
 
 
 def _tool_name(tool: Mapping[str, Any]) -> str:
@@ -1137,8 +1139,11 @@ def run_turn_sync(store: TwinStore, request: TurnRequest, emit: Callable[[BaseMo
             system = start_skill(store, request, state, emit)
             # A quick skill works on plant data only: no live-twin or optimiser tool (user decision 13 Nov 2026).
             tools = skill_turn_tools(request.skill, request.tools)
-        if request.allowed_tools is not None:  # a scheduled task offers its own tools only
+        if request.allowed_tools is not None:  # a scheduled job offers its own tools only
             tools = [dict(t) for t in tools if _tool_name(t) in request.allowed_tools]
+        # A filtered list holds the only tools that may run, even when it is empty (the graph reads an empty list
+        # as "every tool" otherwise).
+        filtered = request.skill is not None or request.allowed_tools is not None
         if request.system_note:
             system = f"{system}\n\n{request.system_note}"
         messages = turn_messages(store, request.conversation_id, system=system, window=request.history_window)
@@ -1150,6 +1155,8 @@ def run_turn_sync(store: TwinStore, request: TurnRequest, emit: Callable[[BaseMo
             state=state,
             observer=observer,
             turn_id=uuid.uuid4().hex,
+            answer_without_tools=request.answer_without_tools,
+            allowed_tools=frozenset(_tool_name(t) for t in tools) if filtered else None,
         )
         usage_fn = getattr(request.llm, "usage_metadata", None)
         usage = _jsonable(usage_fn()) if callable(usage_fn) else {}

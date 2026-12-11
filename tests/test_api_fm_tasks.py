@@ -1,6 +1,7 @@
-"""Scheduled FurnaceMind task routes (``/api/fm/tasks``, 11 Dec 2026): every signed-in user reads, a supervisor
-creates and runs, the owner or an administrator changes and deletes; a run on request goes through the worker's
-handler (called in-process, fake job queue) and its answer is read back with the conversation. SQLite twin store."""
+"""Scheduled FurnaceMind job routes (``/api/fm/tasks``, 11-12 Dec 2026): every signed-in user reads, a supervisor
+creates and runs, the owner or an administrator changes and deletes; the form's options carry the models and the
+library; a run on request goes through the worker's handler (called in-process, fake job queue) and its steps and
+answer are read back with the conversation. SQLite twin store."""
 
 from __future__ import annotations
 
@@ -103,6 +104,21 @@ def test_users_read_supervisors_write_and_owners_change(api) -> None:
     options = call(api, "GET", "op", f"{URL}/options").json()
     assert {t["name"] for t in options["tools"]} >= {"fetch_ml_data", "get_twin_snapshot"}
     assert [p["id"] for p in options["presets"]][0] == "shift_end" and options["templates"]
+    assert [(m["key"], m["recommended"]) for m in options["models"]] == [
+        ("Low", False),
+        ("Medium", True),
+        ("High", False),
+    ]
+    assert options["interval_minutes"][0] == 15 and options["max_skills"] == 5
+    assert {"shift_pulse", "handover_note"} <= {s["slug"] for s in options["library"]}
+
+    quarter = {**TASK, "name": "Quarter", "schedule": {"kind": "interval", "every_minutes": 15}, "enabled": False}
+    r = call(api, "POST", "sup", URL, json={**quarter, "skills": [{"slug": "gas_flow_lens"}], "reasoning_level": "Low"})
+    assert r.status_code == 201, r.text
+    assert (r.json()["runs_per_day"], r.json()["skills"][0]["name"]) == (96.0, "Gas Flow Lens")
+    too_often = {**quarter, "schedule": {"kind": "interval", "every_minutes": 10}}
+    assert call(api, "POST", "sup", URL, json=too_often).status_code == 422
+    assert call(api, "DELETE", "sup", f"{URL}/{r.json()['id']}").status_code == 204
 
     changed = {**TASK, "name": "Fuel plot, paused", "enabled": False}
     assert call(api, "PUT", "sup", f"{URL}/{task['id']}", json=changed).json()["next_run_at"] is None
@@ -137,3 +153,34 @@ def test_a_run_on_request_is_answered_by_the_worker_and_read_back(api) -> None:
     assert call(api, "GET", "sup", f"{URL}/runs/{run_id}").json()["can_continue"] is True
     assert call(api, "GET", "sup", URL).json()[0]["last_run"]["id"] == run_id
     assert call(api, "GET", "op", f"{URL}/runs/999").status_code == 404
+
+
+def test_a_run_of_library_skills_reports_its_steps(api, twin) -> None:  # noqa: F811
+    from data.twin.repositories import Actor
+    from services import fm_skills
+
+    fm_skills.create_skill(
+        twin,
+        Actor("sup", "supervisor"),
+        fm_skills.SkillCreate(
+            collection="library",
+            slug="fuel_plot",
+            doc=fm_skills.SkillDoc(
+                name="Fuel plot", description="", tools=["fetch_ml_data", "execute_python_plot"], body=PLOT
+            ),
+            publish=True,
+        ),
+    )
+    body = {**TASK, "name": "Brief", "instruction": "Sum up.", "skills": [{"slug": "fuel_plot"}]}
+    task = call(api, "POST", "sup", URL, json=body).json()
+    started = call(api, "POST", "sup", f"{URL}/{task['id']}/runs").json()
+    result = work(api, started["job"]["id"])
+    assert result["status"] == "complete", result
+    detail = call(api, "GET", "op", f"{URL}/runs/{started['run']['id']}").json()
+    assert detail["skills"] == [{"slug": "fuel_plot", "version": 1, "name": "Fuel plot"}]
+    assert (detail["revision"], detail["reasoning_level"]) == (1, "Medium")
+    assert [(s["kind"], s["status"]) for s in detail["run"]["steps"]] == [
+        ("skill", "complete"),
+        ("compose", "complete"),
+    ]
+    assert [m["role"] for m in detail["conversation"]["messages"]] == ["user", "assistant", "user", "assistant"]

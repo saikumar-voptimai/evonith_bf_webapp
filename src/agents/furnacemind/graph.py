@@ -170,6 +170,12 @@ class FurnaceMindGraphState(TypedDict):
         last_tool_result: Last tool output, used as a defensive fallback if the
             workflow reaches its iteration limit before a final response exists.
         iterations: Number of tool-execution rounds already completed.
+        answer_without_tools: When the loop ends without a final text (the
+            iteration limit, or an empty reply), ask the model once more with
+            no tools instead of returning the last tool result (scheduled jobs).
+        allowed_tools: The only tool names that may run; None: the names of
+            ``tools`` (every tool when ``tools`` is empty). A skill or job turn
+            whose list was filtered to nothing passes an empty set.
     """
 
     llm: OpenRouterClient
@@ -179,6 +185,15 @@ class FurnaceMindGraphState(TypedDict):
     final_response: str
     last_tool_result: str | None
     iterations: int
+    answer_without_tools: bool
+    allowed_tools: frozenset[str] | None
+
+
+#: The request of the last call of a turn that ended without an answer (``answer_without_tools``).
+FINAL_ANSWER_REQUEST = (
+    "Write your final answer now from the results above. No more tools are available in this turn: say what is "
+    "missing instead of asking for it."
+)
 
 
 def execute_openai_tool_call(*, name: str, arguments: dict[str, Any]) -> str:
@@ -440,7 +455,9 @@ def _execute_tools(state: FurnaceMindGraphState) -> FurnaceMindGraphState:
     assistant_message = state["messages"][-1]
     pending_visual_message: dict[str, Any] | None = None
     observer = state["observer"]
-    offered = _offered_tool_names(state.get("tools"))
+    offered = state.get("allowed_tools")
+    if offered is None:
+        offered = _offered_tool_names(state.get("tools"))
 
     for tool_call in assistant_message.get("tool_calls", []):
         function = tool_call.get("function", {})
@@ -525,11 +542,30 @@ def _finalize(state: FurnaceMindGraphState) -> FurnaceMindGraphState:
         not provide final text, the last tool result is used as a defensive
         fallback; if no tool ran, a generic fallback message is used.
     """
+    if not state.get("final_response") and state.get("answer_without_tools"):
+        state["final_response"] = _answer_without_tools(state)
     if not state.get("final_response"):
         state["final_response"] = (
             state.get("last_tool_result") or "No response generated."
         )
     return state
+
+
+def _answer_without_tools(state: FurnaceMindGraphState) -> str:
+    """One more model call with no tools, asking for the answer from what the turn has.
+
+    Tool calls the iteration limit left unanswered are dropped first (a request
+    whose last assistant message calls tools without their results is refused).
+    A failure of this call raises, as any model call of the turn does.
+    """
+    messages = state["messages"]
+    if messages and messages[-1].get("role") == "assistant" and messages[-1].get("tool_calls"):
+        messages.pop()
+    messages.append({"role": "user", "content": FINAL_ANSWER_REQUEST})
+    completion = state["llm"].chat_completions(messages=messages, tools=None, tool_choice=None)
+    content = _strip_thinking(getattr(completion.choices[0].message, "content", None) or "")
+    messages.append({"role": "assistant", "content": content})
+    return content
 
 
 @lru_cache(maxsize=1)
@@ -576,6 +612,8 @@ def run_furnacemind_graph_loop(
     tools: list[dict[str, Any]],
     status_box: Any = None,
     observer: AgentObserver | None = None,
+    answer_without_tools: bool = False,
+    allowed_tools: frozenset[str] | None = None,
 ) -> str:
     """Run one complete FurnaceMind model/tool workflow.
 
@@ -588,6 +626,10 @@ def run_furnacemind_graph_loop(
         status_box: Streamlit placeholder used to display progress labels while
             tools execute (page 7); ignored when ``observer`` is given.
         observer: Receiver of tool calls, tool results and streamed tokens.
+        answer_without_tools: End a turn that has no final text with one more
+            call without tools (scheduled jobs) instead of the last tool result.
+        allowed_tools: The only tool names that may run (a skill or job turn);
+            None: those of ``tools``.
 
     Returns:
         Final assistant response text. Hidden reasoning blocks have already been
@@ -605,6 +647,8 @@ def run_furnacemind_graph_loop(
             "final_response": "",
             "last_tool_result": None,
             "iterations": 0,
+            "answer_without_tools": answer_without_tools,
+            "allowed_tools": allowed_tools,
         }
     )
     return result["final_response"]

@@ -1,0 +1,24 @@
+# Scheduled FurnaceMind jobs (services.fm_tasks, agents/furnacemind/job_graph.py; user request of 11 Dec 2026).
+# A job runs its library skills one after another, then its instruction over their notes, as FurnaceMind turns of
+# the job's owner. These settings keep a run going when the model provider is busy.
+
+# Model calls that fail with a passing error (rate limit, timeout, lost connection, 5xx, an empty answer) are tried
+# again after these pauses; tries counts the first call.
+retry:
+  tries: 3
+  backoff_s: [20, 60]
+
+# After the tries, one more try on the first of these reasoning profiles that is not the job's own model
+# (settings.llm.openrouter.reasoning_profiles). Empty: no fallback.
+fallback_models: [Medium, Low]
+
+# A step does not start once the run has taken this long; the steps not run are recorded as skipped and the answer is
+# composed from the notes there are. The worker's job fm.task stops at 1,800 s.
+run_budget_s: 1500
+
+# Each step's note handed to the composing turn, characters (the note is cut at a word beyond this).
+note_chars: 4000
+
+# A missed slot runs when it is at most this late (and never later than the job's interval); older ones are recorded
+# as one skipped run.
+catch_up_minutes: 30

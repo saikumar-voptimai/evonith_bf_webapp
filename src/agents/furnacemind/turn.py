@@ -195,6 +195,8 @@ def run_turn(
     state: MutableMapping[str, Any],
     observer: AgentObserver | None = None,
     turn_id: str | None = None,
+    answer_without_tools: bool = False,
+    allowed_tools: frozenset[str] | None = None,
 ) -> TurnResult:
     """Run one agent turn over ``state`` (bound as the tools' state for the duration of the turn).
 
@@ -207,6 +209,9 @@ def run_turn(
         observer: Progress receiver (page 7: ``StatusBoxObserver``; service: its stream). An observer with an
             ``on_artifact(artifact)`` method also receives each artifact as it is recorded.
         turn_id: Owner id of this turn's artifacts (a new one when omitted).
+        answer_without_tools: A turn that ends without a final text asks the model once more with no tools
+            (scheduled jobs; ``graph.run_furnacemind_graph_loop``).
+        allowed_tools: The only tool names that may run (a skill or job turn); None: those of ``tools``.
 
     Returns:
         :class:`TurnResult`. A failed model call does not raise: the client records the failure and the result
@@ -218,7 +223,14 @@ def run_turn(
     with tool_state.bind(state):
         state[tool_state.CURRENT_TURN] = turn_id
         try:
-            final_text = run_furnacemind_graph_loop(llm=llm, messages=messages, tools=tools, observer=recorder)
+            final_text = run_furnacemind_graph_loop(
+                llm=llm,
+                messages=messages,
+                tools=tools,
+                observer=recorder,
+                answer_without_tools=answer_without_tools,
+                allowed_tools=allowed_tools,
+            )
         except Exception as exc:  # the model (or the network to it) failed: an operator message, not an error page
             model_error = f"{type(exc).__name__}: {exc}"
             record_failure = getattr(llm, "record_failure", None)

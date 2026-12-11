@@ -192,7 +192,9 @@ class OptimiserRunParams(BaseModel):
         "STRATA-ω (blend-dependent, ASM-18)",
     )
     production_t_d: float | None = Field(
-        None, ge=1500, le=3000,
+        None,
+        ge=1500,
+        le=3000,
         description="Step 2 hot-metal target (default: the configured target of 2,270 t/d), t/d",
     )
     certainty: Literal["low", "any", "medium", "high"] = Field(
@@ -875,15 +877,16 @@ class FmTaskParams(BaseModel):
 register(
     JobKind(
         name="fm.task",
-        title="FurnaceMind task",
+        title="FurnaceMind job",
         role="supervisor",
-        timeout_s=900,  # a quick skill's turn and the instruction's turn, each up to 8 model calls with tools
+        timeout_s=1800,  # up to 5 skill turns and the composing turn, each up to 8 model calls, with retries
         max_tries=1,
         params=FmTaskParams,
         description=(
-            "Runs a scheduled FurnaceMind task (services.fm_tasks): its quick skill and its instruction as FurnaceMind "
-            "turns of the task's owner, with the task's tools only; the answer is a FurnaceMind conversation, the run "
-            "in twin.fm_task_run. Submitted by the worker's dispatcher at the task's slots, or by a supervisor."
+            "Runs a scheduled FurnaceMind job (services.fm_tasks, agents.furnacemind.job_graph): its library skills "
+            "and its instruction as FurnaceMind turns of the job's owner, with the job's tools only, retries and a "
+            "fallback model; the answer is a FurnaceMind conversation, the run and its steps in twin.fm_task_run. "
+            "Submitted by the worker's dispatcher at the job's slots, or by a supervisor."
         ),
     )
 )

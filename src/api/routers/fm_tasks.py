@@ -1,11 +1,12 @@
-"""Scheduled FurnaceMind tasks (``services.fm_tasks``, 11 Dec 2026): list, create, change, delete, run on request,
+"""Scheduled FurnaceMind jobs (``services.fm_tasks``, 11-12 Dec 2026): list, create, change, delete, run on request,
 and read each run's answer.
 
-A task asks FurnaceMind something on a schedule (IST): an instruction, a quick skill, or both, with the tools it may
-use. The worker runs it (job ``fm.task``) as a FurnaceMind conversation of the task's owner; the runs list here, each
-with its answer. Every signed-in user reads the tasks and the answers; a supervisor creates tasks and runs them, and
-changes or deletes their own (an administrator any). Saves and deletes are audited (``fm.task.save``,
-``fm.task.delete``). Follow a run with the ``job.progress`` / ``job.done`` events of kind ``fm.task``. Times are UTC.
+A job runs library skills in order (``/api/fm/skill-files``), then its instruction over their notes, with the tools it
+allows, on the model it names, at the times it names (IST, every 15 minutes at most). The worker runs it (job
+``fm.task``) as a FurnaceMind conversation of the job's owner; the runs list here, each with its steps and answer.
+Every signed-in user reads the jobs and the answers; a supervisor creates jobs and runs them, and changes or deletes
+their own (an administrator any). Saves and deletes are audited (``fm.task.save``, ``fm.task.delete``). Follow a run
+with the ``job.progress`` / ``job.done`` events of kind ``fm.task``. Times are UTC.
 """
 
 from __future__ import annotations
@@ -36,12 +37,21 @@ class TaskRunStarted(BaseModel):
     job: JobRecord | None = Field(None, description="The worker's job of the run")
 
 
+class RunSkill(BaseModel):
+    slug: str
+    version: int | None = Field(None, description="Version the run used; null: none could be resolved")
+    name: str
+
+
 class TaskRunDetail(BaseModel):
     run: svc.TaskRunView
     task_name: str
+    revision: int | None = Field(None, description="The job's revision the run ran")
     instruction: str = Field("", description="The instruction as the run asked it")
-    skill: str | None = Field(None, description="The quick skill the run started with")
+    skills: list[RunSkill] = Field(default_factory=list, description="The skills the run ran, in order")
     tools: list[str] = Field(default_factory=list, description="Tools the run was offered")
+    reasoning_level: str | None = Field(None, description="Model profile of the run")
+    model: str | None = Field(None, description="Model id of the profile when the run started")
     conversation: fm.FmConversation | None = Field(None, description="The answer; null before the run has one")
     can_continue: bool = Field(False, description="The signed-in user owns the conversation and may ask a follow-up")
 
@@ -59,33 +69,25 @@ def _actor(request: Request) -> Actor:
     )
 
 
-def _skill_slugs() -> list[str] | None:
-    """Slugs of the active quick skills; None when the skill stack cannot load (the save then skips the check)."""
-    try:
-        return [s.slug for s in fm.list_skills().skills]
-    except Exception:  # noqa: BLE001 - the skill registry needs the agent stack; the worker reports a bad slug
-        return None
+@router.get("/options", response_model=svc.TaskOptions, summary="Tools, models, schedules and templates of the form")
+def options(store: Annotated[TwinStore, Depends(twin_store)]) -> svc.TaskOptions:
+    """The tools a job may allow (grouped; which a plant skill's turn may use), the library skills with a published
+    version, the models (reasoning profiles, the recommended one marked), the intervals, schedule presets and job
+    templates."""
+    return svc.options(store)
 
 
-@router.get("/options", response_model=svc.TaskOptions, summary="Tools, schedules and templates of the run form")
-def options() -> svc.TaskOptions:
-    """The tools a task may use (grouped; which a quick skill's turn may use), schedule presets, task templates and
-    reasoning levels. The quick skills are ``GET /api/fm/skills``."""
-    return svc.options()
-
-
-@router.get("", response_model=list[svc.TaskView], summary="Scheduled FurnaceMind tasks")
+@router.get("", response_model=list[svc.TaskView], summary="Scheduled FurnaceMind jobs")
 def list_tasks(store: Annotated[TwinStore, Depends(twin_store)]) -> list[svc.TaskView]:
-    """Every task, by name, with its schedule in words, its next slot and its newest run."""
+    """Every job, by name, with its skills, its schedule in words, its next slot and its newest run."""
     return svc.list_tasks(store)
 
 
-@router.post("", response_model=svc.TaskView, status_code=201, summary="Create a task", dependencies=SUPERVISOR)
+@router.post("", response_model=svc.TaskView, status_code=201, summary="Create a job", dependencies=SUPERVISOR)
 def create_task(body: svc.TaskSave, request: Request, store: Annotated[TwinStore, Depends(twin_store)]) -> svc.TaskView:
+    """Each skill must be in the library with a published version (or the pinned one): 422 otherwise."""
     try:
-        return svc.save_task(
-            store, _actor(request), body, owner_id=_principal(request).user_id, known_skills=_skill_slugs()
-        )
+        return svc.save_task(store, _actor(request), body, owner_id=_principal(request).user_id)
     except svc.TaskError as exc:
         raise ApiError(422, str(exc)) from exc
 
@@ -96,19 +98,24 @@ def get_run(
     request: Request,
     store: Annotated[TwinStore, Depends(twin_store)],
 ) -> TaskRunDetail:
-    """The run, the task as it ran, and the FurnaceMind conversation with the answer (charts, dataset previews)."""
+    """The run with its steps, the job as it ran, and the FurnaceMind conversation with the answer (charts, dataset
+    previews)."""
     try:
         run, conversation = svc.run_detail(store, run_id)
     except NotFound as exc:
         raise ApiError(404, "No run with this id.") from exc
     task = store.fm_tasks.get(run.task_id)
     ran = dict((store.fm_tasks.run(run_id).meta or {}).get("task") or {})  # type: ignore[union-attr]
+    skills = list(ran.get("skills") or ([{"slug": ran["skill"], "name": ran["skill"]}] if ran.get("skill") else []))
     return TaskRunDetail(
         run=run,
         task_name=str(ran.get("name") or (task.name if task else "")),
+        revision=ran.get("revision"),
         instruction=str(ran.get("instruction") or ""),
-        skill=ran.get("skill"),
+        skills=[RunSkill.model_validate(s) for s in skills],
         tools=list(ran.get("tools") or []),
+        reasoning_level=ran.get("reasoning_level"),
+        model=ran.get("model"),
         conversation=conversation,
         can_continue=conversation is not None and conversation.owner == _principal(request).username,
     )
@@ -128,7 +135,7 @@ def update_task(
 ) -> svc.TaskView:
     """The owner or an administrator; the next slot is computed again from now."""
     try:
-        return svc.save_task(store, _actor(request), body, task_id=task_id, known_skills=_skill_slugs())
+        return svc.save_task(store, _actor(request), body, task_id=task_id)
     except NotFound as exc:
         raise ApiError(404, "No FurnaceMind task with this id that you may change.") from exc
     except svc.TaskError as exc:

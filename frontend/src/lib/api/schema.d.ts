@@ -1189,12 +1189,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Scheduled FurnaceMind tasks
-         * @description Every task, by name, with its schedule in words, its next slot and its newest run.
+         * Scheduled FurnaceMind jobs
+         * @description Every job, by name, with its skills, its schedule in words, its next slot and its newest run.
          */
         get: operations["furnacemind_list_tasks"];
         put?: never;
-        /** Create a task */
+        /**
+         * Create a job
+         * @description Each skill must be in the library with a published version (or the pinned one): 422 otherwise.
+         */
         post: operations["furnacemind_create_task"];
         delete?: never;
         options?: never;
@@ -1210,9 +1213,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Tools, schedules and templates of the run form
-         * @description The tools a task may use (grouped; which a quick skill's turn may use), schedule presets, task templates and
-         *     reasoning levels. The quick skills are ``GET /api/fm/skills``.
+         * Tools, models, schedules and templates of the form
+         * @description The tools a job may allow (grouped; which a plant skill's turn may use), the library skills with a published
+         *     version, the models (reasoning profiles, the recommended one marked), the intervals, schedule presets and job
+         *     templates.
          */
         get: operations["furnacemind_options"];
         put?: never;
@@ -1232,7 +1236,8 @@ export interface paths {
         };
         /**
          * A run and its answer
-         * @description The run, the task as it ran, and the FurnaceMind conversation with the answer (charts, dataset previews).
+         * @description The run with its steps, the job as it ran, and the FurnaceMind conversation with the answer (charts, dataset
+         *     previews).
          */
         get: operations["furnacemind_get_run"];
         put?: never;
@@ -9111,6 +9116,63 @@ export interface components {
              */
             retry_of: string;
         };
+        /**
+         * JobSkill
+         * @description One skill of a job: a library skill by slug, its published version at each run or a pinned one.
+         */
+        JobSkill: {
+            /**
+             * Slug
+             * @description Library skill (GET /api/fm/skill-files)
+             */
+            slug: string;
+            /**
+             * Version
+             * @description Pinned version; null: the version published at each run
+             */
+            version?: number | null;
+        };
+        /** JobSkillView */
+        JobSkillView: {
+            /** Analysis */
+            analysis?: string | null;
+            /**
+             * Folder
+             * @default
+             */
+            folder: string;
+            /**
+             * Missing
+             * @description Not in the library, or the pinned version does not exist
+             * @default false
+             */
+            missing: boolean;
+            /**
+             * Name
+             * @description The skill's name (its slug when it is no longer in the library)
+             */
+            name: string;
+            /**
+             * Published
+             * @description Version published now; null: none
+             */
+            published?: number | null;
+            /**
+             * Slug
+             * @description Library skill (GET /api/fm/skill-files)
+             */
+            slug: string;
+            /**
+             * Tools
+             * @description Tools the skill names
+             */
+            tools?: string[];
+            /**
+             * Version
+             * @description Pinned version; null: the version published at each run
+             */
+            version?: number | null;
+        };
         /** JobStatsResponse */
         JobStatsResponse: {
             /**
@@ -10014,6 +10076,26 @@ export interface components {
             /** Params */
             params: components["schemas"]["ScaleTrajectory"][];
         };
+        /** LibrarySkillOption */
+        LibrarySkillOption: {
+            /** Analysis */
+            analysis?: string | null;
+            /** Description */
+            description: string;
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Tools */
+            tools: string[];
+            /**
+             * Version
+             * @description Published version
+             */
+            version: number;
+        };
         /** LiveCalibration */
         LiveCalibration: {
             /**
@@ -10703,6 +10785,29 @@ export interface components {
              * @description RMSE of STRATA - TRACE over the days, kg/tHM dry
              */
             strata_trace_rmse_kg_thm?: number | null;
+        };
+        /** ModelOption */
+        ModelOption: {
+            /**
+             * Effort
+             * @description Reasoning effort sent with it
+             */
+            effort?: string | null;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "Low" | "Medium" | "High";
+            /**
+             * Model
+             * @description OpenRouter model id
+             */
+            model?: string | null;
+            /**
+             * Recommended
+             * @default false
+             */
+            recommended: boolean;
         };
         /** ModelStats */
         ModelStats: {
@@ -13484,6 +13589,75 @@ export interface components {
              * @description Top pressure, bar g
              */
             top_pressure_bar_g?: number | null;
+        };
+        /** RunSkill */
+        RunSkill: {
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Version
+             * @description Version the run used; null: none could be resolved
+             */
+            version?: number | null;
+        };
+        /**
+         * RunStep
+         * @description One turn of a run: a skill's note or the composed answer.
+         */
+        RunStep: {
+            /**
+             * Duration S
+             * @description Time the turn took, s
+             */
+            duration_s?: number | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Fallback Used
+             * @description Reasoning profile that answered after the job's model failed
+             */
+            fallback_used?: string | null;
+            /**
+             * Figures
+             * @description Charts, count
+             * @default 0
+             */
+            figures: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "skill" | "compose";
+            /**
+             * Model
+             * @description Model that answered
+             */
+            model?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Retries
+             * @description Model calls tried again, count
+             * @default 0
+             */
+            retries: number;
+            /** Slug */
+            slug?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "complete" | "failed" | "skipped";
+            /**
+             * Tool Calls
+             * @description Tool calls, count
+             * @default 0
+             */
+            tool_calls: number;
+            /** Version */
+            version?: number | null;
         };
         /** RunSubmitted */
         RunSubmitted: {
@@ -16673,14 +16847,26 @@ export interface components {
         TaskOptions: {
             /** Default Tools */
             default_tools: string[];
-            /** Interval Hours */
-            interval_hours: number[];
+            /**
+             * Fallback Models
+             * @description Profiles tried after the job's model, the first other one
+             */
+            fallback_models: string[];
+            /** Interval Minutes */
+            interval_minutes: number[];
+            /**
+             * Library
+             * @description Library skills with a published version
+             */
+            library: components["schemas"]["LibrarySkillOption"][];
+            /** Max Skills */
+            max_skills: number;
             /** Max Tasks */
             max_tasks: number;
+            /** Models */
+            models: components["schemas"]["ModelOption"][];
             /** Presets */
             presets: components["schemas"]["SchedulePreset"][];
-            /** Reasoning Levels */
-            reasoning_levels: string[];
             /** Templates */
             templates: components["schemas"]["TaskTemplate"][];
             /** Tools */
@@ -16702,12 +16888,27 @@ export interface components {
              * @default
              */
             instruction: string;
+            /**
+             * Model
+             * @description Model id of the profile when the run started
+             */
+            model?: string | null;
+            /**
+             * Reasoning Level
+             * @description Model profile of the run
+             */
+            reasoning_level?: string | null;
+            /**
+             * Revision
+             * @description The job's revision the run ran
+             */
+            revision?: number | null;
             run: components["schemas"]["TaskRunView"];
             /**
-             * Skill
-             * @description The quick skill the run started with
+             * Skills
+             * @description The skills the run ran, in order
              */
-            skill?: string | null;
+            skills?: components["schemas"]["RunSkill"][];
             /** Task Name */
             task_name: string;
             /**
@@ -16747,6 +16948,11 @@ export interface components {
             /** Error */
             error?: string | null;
             /**
+             * Fallback Used
+             * @description Reasoning profile that answered after the job's model failed
+             */
+            fallback_used?: string | null;
+            /**
              * Figures
              * @description Charts in the answer, count
              */
@@ -16762,6 +16968,11 @@ export interface components {
             /** Requested By */
             requested_by: string;
             /**
+             * Retries
+             * @description Model calls tried again, count
+             */
+            retries?: number | null;
+            /**
              * Scheduled For
              * @description The slot a scheduled run served (UTC)
              */
@@ -16772,7 +16983,12 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "running" | "complete" | "failed" | "skipped";
+            status: "queued" | "running" | "complete" | "partial" | "failed" | "skipped";
+            /**
+             * Steps
+             * @description The run's turns in order
+             */
+            steps?: components["schemas"]["RunStep"][];
             /**
              * Summary
              * @description First lines of the answer (Markdown)
@@ -16794,7 +17010,7 @@ export interface components {
         };
         /**
          * TaskSave
-         * @description A task as the run form saves it.
+         * @description A job as the job form saves it. ``skill`` (one slug) of an earlier form is read as ``skills``.
          */
         TaskSave: {
             /**
@@ -16805,38 +17021,38 @@ export interface components {
             enabled: boolean;
             /**
              * Instruction
-             * @description What FurnaceMind is asked (Markdown); empty with a skill
+             * @description What the job asks of its skills' notes (Markdown); may be empty when the job has skills
              * @default
              */
             instruction: string;
             /**
              * Name
-             * @description Name of the task
+             * @description Name of the job
              */
             name: string;
             /**
              * Reasoning Level
-             * @description OpenRouter reasoning profile of its turns
+             * @description Model of the job's turns: a reasoning profile (GET /api/fm/tasks/options)
              * @default Medium
              * @enum {string}
              */
             reasoning_level: "Low" | "Medium" | "High";
             schedule?: components["schemas"]["TaskSchedule"];
             /**
-             * Skill
-             * @description Quick skill run first (GET /api/fm/skills slug)
+             * Skills
+             * @description Library skills run in order, at most 5
              */
-            skill?: string | null;
+            skills?: components["schemas"]["JobSkill"][];
             /**
              * Tools
-             * @description Tools the task may use
+             * @description Tools the job allows
              */
             tools?: string[];
         };
         /**
          * TaskSchedule
-         * @description When a task runs, in IST: ``times`` on ``days`` (0 = Monday), every ``every_hours`` hours at ``minute``
-         *     (from 00:``minute``), or ``manual`` (on request only).
+         * @description When a job runs, in IST: ``times`` on ``days`` (0 = Monday), every ``every_minutes`` minutes from 00:``minute``,
+         *     or ``manual`` (on request only). ``every_hours`` of an earlier schedule is read as minutes.
          */
         TaskSchedule: {
             /**
@@ -16845,10 +17061,10 @@ export interface components {
              */
             days?: number[];
             /**
-             * Every Hours
-             * @description kind interval: hours between runs, one of (1, 2, 3, 4, 6, 8, 12, 24)
+             * Every Minutes
+             * @description kind interval: minutes between runs, one of 15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440
              */
-            every_hours?: number | null;
+            every_minutes?: number | null;
             /**
              * Kind
              * @description times, interval or manual
@@ -16858,7 +17074,7 @@ export interface components {
             kind: "times" | "interval" | "manual";
             /**
              * Minute
-             * @description kind interval: minute of the hour
+             * @description kind interval: first run at 00:minute IST, below every_minutes
              * @default 0
              */
             minute: number;
@@ -16880,13 +17096,13 @@ export interface components {
             id: string;
             /**
              * Instruction
-             * @description What FurnaceMind is asked (Markdown); empty with a skill
+             * @description What the job asks of its skills' notes (Markdown); may be empty when the job has skills
              * @default
              */
             instruction: string;
             /**
              * Name
-             * @description Name of the task
+             * @description Name of the job
              */
             name: string;
             /**
@@ -16897,20 +17113,20 @@ export interface components {
             note: string;
             /**
              * Reasoning Level
-             * @description OpenRouter reasoning profile of its turns
+             * @description Model of the job's turns: a reasoning profile (GET /api/fm/tasks/options)
              * @default Medium
              * @enum {string}
              */
             reasoning_level: "Low" | "Medium" | "High";
             schedule?: components["schemas"]["TaskSchedule"];
             /**
-             * Skill
-             * @description Quick skill run first (GET /api/fm/skills slug)
+             * Skills
+             * @description Library skills run in order, at most 5
              */
-            skill?: string | null;
+            skills?: components["schemas"]["JobSkill"][];
             /**
              * Tools
-             * @description Tools the task may use
+             * @description Tools the job allows
              */
             tools?: string[];
         };
@@ -16931,6 +17147,11 @@ export interface components {
             last_run?: components["schemas"]["TaskRunView"] | null;
             /** Last Run At */
             last_run_at?: string | null;
+            /**
+             * Model
+             * @description Model id of the reasoning profile
+             */
+            model?: string | null;
             /** Name */
             name: string;
             /**
@@ -16945,14 +17166,21 @@ export interface components {
              * @enum {string}
              */
             reasoning_level: "Low" | "Medium" | "High";
+            /** Revision */
+            revision: number;
+            /**
+             * Runs Per Day
+             * @description Runs on an average day; null on request only
+             */
+            runs_per_day?: number | null;
             schedule: components["schemas"]["TaskSchedule"];
             /**
              * Schedule Text
              * @description The schedule in words
              */
             schedule_text: string;
-            /** Skill */
-            skill: string | null;
+            /** Skills */
+            skills: components["schemas"]["JobSkillView"][];
             /** Tools */
             tools: string[];
             /**

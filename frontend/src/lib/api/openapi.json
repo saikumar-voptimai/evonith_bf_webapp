@@ -13376,6 +13376,115 @@
         "title": "JobRetried",
         "type": "object"
       },
+      "JobSkill": {
+        "additionalProperties": false,
+        "description": "One skill of a job: a library skill by slug, its published version at each run or a pinned one.",
+        "properties": {
+          "slug": {
+            "description": "Library skill (GET /api/fm/skill-files)",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Slug",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pinned version; null: the version published at each run",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "title": "JobSkill",
+        "type": "object"
+      },
+      "JobSkillView": {
+        "additionalProperties": false,
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "folder": {
+            "default": "",
+            "title": "Folder",
+            "type": "string"
+          },
+          "missing": {
+            "default": false,
+            "description": "Not in the library, or the pinned version does not exist",
+            "title": "Missing",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The skill's name (its slug when it is no longer in the library)",
+            "title": "Name",
+            "type": "string"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Version published now; null: none",
+            "title": "Published"
+          },
+          "slug": {
+            "description": "Library skill (GET /api/fm/skill-files)",
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Slug",
+            "type": "string"
+          },
+          "tools": {
+            "description": "Tools the skill names",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pinned version; null: the version published at each run",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "title": "JobSkillView",
+        "type": "object"
+      },
       "JobStatsResponse": {
         "properties": {
           "end": {
@@ -15249,6 +15358,59 @@
         "title": "LearnTrajectory",
         "type": "object"
       },
+      "LibrarySkillOption": {
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "version": {
+            "description": "Published version",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "folder",
+          "description",
+          "version",
+          "tools"
+        ],
+        "title": "LibrarySkillOption",
+        "type": "object"
+      },
       "LiveCalibration": {
         "properties": {
           "basis": {
@@ -16748,6 +16910,53 @@
           "strata_excess_h"
         ],
         "title": "ModelGaps",
+        "type": "object"
+      },
+      "ModelOption": {
+        "properties": {
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reasoning effort sent with it",
+            "title": "Effort"
+          },
+          "key": {
+            "enum": [
+              "Low",
+              "Medium",
+              "High"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "OpenRouter model id",
+            "title": "Model"
+          },
+          "recommended": {
+            "default": false,
+            "title": "Recommended",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "ModelOption",
         "type": "object"
       },
       "ModelStats": {
@@ -22451,6 +22660,156 @@
           }
         },
         "title": "RunSettings",
+        "type": "object"
+      },
+      "RunSkill": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Version the run used; null: none could be resolved",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "title": "RunSkill",
+        "type": "object"
+      },
+      "RunStep": {
+        "description": "One turn of a run: a skill's note or the composed answer.",
+        "properties": {
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time the turn took, s",
+            "title": "Duration S"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "fallback_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reasoning profile that answered after the job's model failed",
+            "title": "Fallback Used"
+          },
+          "figures": {
+            "default": 0,
+            "description": "Charts, count",
+            "title": "Figures",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "skill",
+              "compose"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model that answered",
+            "title": "Model"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "retries": {
+            "default": 0,
+            "description": "Model calls tried again, count",
+            "title": "Retries",
+            "type": "integer"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "failed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_calls": {
+            "default": 0,
+            "description": "Tool calls, count",
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "status"
+        ],
+        "title": "RunStep",
         "type": "object"
       },
       "RunSubmitted": {
@@ -28704,29 +29063,49 @@
             "title": "Default Tools",
             "type": "array"
           },
-          "interval_hours": {
+          "fallback_models": {
+            "description": "Profiles tried after the job's model, the first other one",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fallback Models",
+            "type": "array"
+          },
+          "interval_minutes": {
             "items": {
               "type": "integer"
             },
-            "title": "Interval Hours",
+            "title": "Interval Minutes",
             "type": "array"
+          },
+          "library": {
+            "description": "Library skills with a published version",
+            "items": {
+              "$ref": "#/components/schemas/LibrarySkillOption"
+            },
+            "title": "Library",
+            "type": "array"
+          },
+          "max_skills": {
+            "title": "Max Skills",
+            "type": "integer"
           },
           "max_tasks": {
             "title": "Max Tasks",
             "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelOption"
+            },
+            "title": "Models",
+            "type": "array"
           },
           "presets": {
             "items": {
               "$ref": "#/components/schemas/SchedulePreset"
             },
             "title": "Presets",
-            "type": "array"
-          },
-          "reasoning_levels": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Reasoning Levels",
             "type": "array"
           },
           "templates": {
@@ -28749,8 +29128,11 @@
           "default_tools",
           "presets",
           "templates",
-          "reasoning_levels",
-          "interval_hours",
+          "models",
+          "fallback_models",
+          "interval_minutes",
+          "library",
+          "max_skills",
           "max_tasks"
         ],
         "title": "TaskOptions",
@@ -28781,10 +29163,7 @@
             "title": "Instruction",
             "type": "string"
           },
-          "run": {
-            "$ref": "#/components/schemas/TaskRunView"
-          },
-          "skill": {
+          "model": {
             "anyOf": [
               {
                 "type": "string"
@@ -28793,8 +29172,43 @@
                 "type": "null"
               }
             ],
-            "description": "The quick skill the run started with",
-            "title": "Skill"
+            "description": "Model id of the profile when the run started",
+            "title": "Model"
+          },
+          "reasoning_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model profile of the run",
+            "title": "Reasoning Level"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job's revision the run ran",
+            "title": "Revision"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TaskRunView"
+          },
+          "skills": {
+            "description": "The skills the run ran, in order",
+            "items": {
+              "$ref": "#/components/schemas/RunSkill"
+            },
+            "title": "Skills",
+            "type": "array"
           },
           "task_name": {
             "title": "Task Name",
@@ -28893,6 +29307,18 @@
             ],
             "title": "Error"
           },
+          "fallback_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reasoning profile that answered after the job's model failed",
+            "title": "Fallback Used"
+          },
           "figures": {
             "anyOf": [
               {
@@ -28947,6 +29373,18 @@
             "title": "Requested By",
             "type": "string"
           },
+          "retries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model calls tried again, count",
+            "title": "Retries"
+          },
           "scheduled_for": {
             "anyOf": [
               {
@@ -28977,11 +29415,20 @@
               "queued",
               "running",
               "complete",
+              "partial",
               "failed",
               "skipped"
             ],
             "title": "Status",
             "type": "string"
+          },
+          "steps": {
+            "description": "The run's turns in order",
+            "items": {
+              "$ref": "#/components/schemas/RunStep"
+            },
+            "title": "Steps",
+            "type": "array"
           },
           "summary": {
             "default": "",
@@ -29027,7 +29474,7 @@
       },
       "TaskSave": {
         "additionalProperties": false,
-        "description": "A task as the run form saves it.",
+        "description": "A job as the job form saves it. ``skill`` (one slug) of an earlier form is read as ``skills``.",
         "properties": {
           "enabled": {
             "default": true,
@@ -29037,13 +29484,13 @@
           },
           "instruction": {
             "default": "",
-            "description": "What FurnaceMind is asked (Markdown); empty with a skill",
+            "description": "What the job asks of its skills' notes (Markdown); may be empty when the job has skills",
             "maxLength": 4000,
             "title": "Instruction",
             "type": "string"
           },
           "name": {
-            "description": "Name of the task",
+            "description": "Name of the job",
             "maxLength": 80,
             "minLength": 1,
             "title": "Name",
@@ -29051,7 +29498,7 @@
           },
           "reasoning_level": {
             "default": "Medium",
-            "description": "OpenRouter reasoning profile of its turns",
+            "description": "Model of the job's turns: a reasoning profile (GET /api/fm/tasks/options)",
             "enum": [
               "Low",
               "Medium",
@@ -29063,21 +29510,17 @@
           "schedule": {
             "$ref": "#/components/schemas/TaskSchedule"
           },
-          "skill": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Quick skill run first (GET /api/fm/skills slug)",
-            "title": "Skill"
+          "skills": {
+            "description": "Library skills run in order, at most 5",
+            "items": {
+              "$ref": "#/components/schemas/JobSkill"
+            },
+            "maxItems": 5,
+            "title": "Skills",
+            "type": "array"
           },
           "tools": {
-            "description": "Tools the task may use",
+            "description": "Tools the job allows",
             "items": {
               "type": "string"
             },
@@ -29093,7 +29536,7 @@
       },
       "TaskSchedule": {
         "additionalProperties": false,
-        "description": "When a task runs, in IST: ``times`` on ``days`` (0 = Monday), every ``every_hours`` hours at ``minute``\n(from 00:``minute``), or ``manual`` (on request only).",
+        "description": "When a job runs, in IST: ``times`` on ``days`` (0 = Monday), every ``every_minutes`` minutes from 00:``minute``,\nor ``manual`` (on request only). ``every_hours`` of an earlier schedule is read as minutes.",
         "properties": {
           "days": {
             "description": "kind times: weekdays, 0 = Monday",
@@ -29103,7 +29546,7 @@
             "title": "Days",
             "type": "array"
           },
-          "every_hours": {
+          "every_minutes": {
             "anyOf": [
               {
                 "type": "integer"
@@ -29112,8 +29555,8 @@
                 "type": "null"
               }
             ],
-            "description": "kind interval: hours between runs, one of (1, 2, 3, 4, 6, 8, 12, 24)",
-            "title": "Every Hours"
+            "description": "kind interval: minutes between runs, one of 15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440",
+            "title": "Every Minutes"
           },
           "kind": {
             "default": "times",
@@ -29128,7 +29571,7 @@
           },
           "minute": {
             "default": 0,
-            "description": "kind interval: minute of the hour",
+            "description": "kind interval: first run at 00:minute IST, below every_minutes",
             "maximum": 59.0,
             "minimum": 0.0,
             "title": "Minute",
@@ -29139,7 +29582,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 12,
+            "maxItems": 24,
             "title": "Times",
             "type": "array"
           }
@@ -29162,13 +29605,13 @@
           },
           "instruction": {
             "default": "",
-            "description": "What FurnaceMind is asked (Markdown); empty with a skill",
+            "description": "What the job asks of its skills' notes (Markdown); may be empty when the job has skills",
             "maxLength": 4000,
             "title": "Instruction",
             "type": "string"
           },
           "name": {
-            "description": "Name of the task",
+            "description": "Name of the job",
             "maxLength": 80,
             "minLength": 1,
             "title": "Name",
@@ -29182,7 +29625,7 @@
           },
           "reasoning_level": {
             "default": "Medium",
-            "description": "OpenRouter reasoning profile of its turns",
+            "description": "Model of the job's turns: a reasoning profile (GET /api/fm/tasks/options)",
             "enum": [
               "Low",
               "Medium",
@@ -29194,21 +29637,17 @@
           "schedule": {
             "$ref": "#/components/schemas/TaskSchedule"
           },
-          "skill": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Quick skill run first (GET /api/fm/skills slug)",
-            "title": "Skill"
+          "skills": {
+            "description": "Library skills run in order, at most 5",
+            "items": {
+              "$ref": "#/components/schemas/JobSkill"
+            },
+            "maxItems": 5,
+            "title": "Skills",
+            "type": "array"
           },
           "tools": {
-            "description": "Tools the task may use",
+            "description": "Tools the job allows",
             "items": {
               "type": "string"
             },
@@ -29265,6 +29704,18 @@
             ],
             "title": "Last Run At"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model id of the reasoning profile",
+            "title": "Model"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -29295,6 +29746,22 @@
             "title": "Reasoning Level",
             "type": "string"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "runs_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Runs on an average day; null on request only",
+            "title": "Runs Per Day"
+          },
           "schedule": {
             "$ref": "#/components/schemas/TaskSchedule"
           },
@@ -29303,16 +29770,12 @@
             "title": "Schedule Text",
             "type": "string"
           },
-          "skill": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Skill"
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/JobSkillView"
+            },
+            "title": "Skills",
+            "type": "array"
           },
           "tools": {
             "items": {
@@ -29332,12 +29795,13 @@
           "owner",
           "name",
           "instruction",
-          "skill",
+          "skills",
           "tools",
           "schedule",
           "schedule_text",
           "reasoning_level",
           "enabled",
+          "revision",
           "created_at",
           "updated_at"
         ],
@@ -37322,7 +37786,7 @@
     },
     "/api/fm/tasks": {
       "get": {
-        "description": "Every task, by name, with its schedule in words, its next slot and its newest run.",
+        "description": "Every job, by name, with its skills, its schedule in words, its next slot and its newest run.",
         "operationId": "furnacemind_list_tasks",
         "responses": {
           "200": {
@@ -37360,12 +37824,13 @@
             "description": "Server error (problem+json)"
           }
         },
-        "summary": "Scheduled FurnaceMind tasks",
+        "summary": "Scheduled FurnaceMind jobs",
         "tags": [
           "furnacemind"
         ]
       },
       "post": {
+        "description": "Each skill must be in the library with a published version (or the pinned one): 422 otherwise.",
         "operationId": "furnacemind_create_task",
         "requestBody": {
           "content": {
@@ -37409,7 +37874,7 @@
             "description": "Server error (problem+json)"
           }
         },
-        "summary": "Create a task",
+        "summary": "Create a job",
         "tags": [
           "furnacemind"
         ]
@@ -37417,7 +37882,7 @@
     },
     "/api/fm/tasks/options": {
       "get": {
-        "description": "The tools a task may use (grouped; which a quick skill's turn may use), schedule presets, task templates and\nreasoning levels. The quick skills are ``GET /api/fm/skills``.",
+        "description": "The tools a job may allow (grouped; which a plant skill's turn may use), the library skills with a published\nversion, the models (reasoning profiles, the recommended one marked), the intervals, schedule presets and job\ntemplates.",
         "operationId": "furnacemind_options",
         "responses": {
           "200": {
@@ -37451,7 +37916,7 @@
             "description": "Server error (problem+json)"
           }
         },
-        "summary": "Tools, schedules and templates of the run form",
+        "summary": "Tools, models, schedules and templates of the form",
         "tags": [
           "furnacemind"
         ]
@@ -37459,7 +37924,7 @@
     },
     "/api/fm/tasks/runs/{run_id}": {
       "get": {
-        "description": "The run, the task as it ran, and the FurnaceMind conversation with the answer (charts, dataset previews).",
+        "description": "The run with its steps, the job as it ran, and the FurnaceMind conversation with the answer (charts, dataset\npreviews).",
         "operationId": "furnacemind_get_run",
         "parameters": [
           {
