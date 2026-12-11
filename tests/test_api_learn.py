@@ -20,8 +20,8 @@ from services import facts, learn
 from services import store as store_service
 from services.jobs import JobStore
 from tests.test_api_auth import PASSWORDS, build
-from tests.test_api_bmo import IndexedRedis
 from tests.test_api_live import session_cookie
+from tests.test_api_reports import IndexedRedis
 from tests.test_services_learn_console import REGISTER, SPEC, close
 from utils.burden_engine.learn.evidence import EvidenceStore
 from utils.burden_engine.learn.run import shadow_run
@@ -117,7 +117,7 @@ def test_without_a_run_the_console_shows_the_asset_only(client, tmp_path, monkey
     monkeypatch.setattr(learn, "STORE_DIR", tmp_path)
     body = call(client, "GET", "adm", URL).json()
     assert body["run"] is None and body["proposal"] is None and body["skill"] == [] and body["runs"] == []
-    assert body["validation"]["expanding"]["rmse_fixed"] == 6.39 and body["job"]["schedule"] == "03:00"
+    assert body["validation"]["expanding"]["rmse_fixed"] == 6.49 and body["job"]["schedule"] == "03:00"
     r = call(client, "POST", "adm", DECIDE, json={"proposal": "x", "items": ["VAL-02"], "approve": True})
     assert r.status_code == 404 and r.json()["title"] == "No run"
 

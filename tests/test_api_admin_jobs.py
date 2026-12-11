@@ -19,8 +19,8 @@ from services import host_health, source_health
 from services import store as store_service
 from services.jobs import JobStore
 from tests.test_api_auth import PASSWORDS, build
-from tests.test_api_bmo import IndexedRedis
 from tests.test_api_live import session_cookie
+from tests.test_api_reports import IndexedRedis
 
 HISTORY = "/api/admin/jobs"
 HEALTH = "/api/admin/health"
@@ -38,9 +38,20 @@ def twin(tmp_path):
     store.dispose()
 
 
+def rising_clock():
+    """Real time that moves on at least 1 ms per reading: two jobs submitted in one clock tick keep their order."""
+    last = [datetime.now(UTC) - timedelta(seconds=1)]
+
+    def clock() -> datetime:
+        last[0] = max(datetime.now(UTC), last[0] + timedelta(milliseconds=1))
+        return last[0]
+
+    return clock
+
+
 @pytest.fixture()
 def jobs() -> JobStore:
-    return JobStore(IndexedRedis())
+    return JobStore(IndexedRedis(), clock=rising_clock())
 
 
 @pytest.fixture()
@@ -59,7 +70,7 @@ def client(twin, jobs, monkeypatch):
     )
     monkeypatch.setattr(host_health, "snapshot", lambda: fake_host)
     source_health.HEALTH.reset()
-    app = build()
+    app = build(BF_REDIS_URL="")  # no Redis, whatever the repository's .env holds (by the setting's alias)
     with TestClient(app, base_url="https://testserver") as c:
         app.state.live.store = jobs
         c.cookies_by_user = {u: session_cookie(app, u) for u in PASSWORDS}  # type: ignore[attr-defined]

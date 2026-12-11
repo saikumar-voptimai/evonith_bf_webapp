@@ -47,6 +47,17 @@ class MemoryRedis:
         return len(mapping)
 
 
+class IndexedRedis(MemoryRedis):
+    """``MemoryRedis`` with the reads of the job index (``JobStore.list``, ``list_kind``)."""
+
+    async def zrevrange(self, key: str, start: int, stop: int) -> list[str]:
+        ranked = sorted(self.sorted.get(key, {}).items(), key=lambda kv: kv[1], reverse=True)
+        return [member for member, _ in ranked[start : stop + 1]]
+
+    async def mget(self, keys: list[str]) -> list[Any]:
+        return [self.values.get(k) for k in keys]
+
+
 @pytest.fixture()
 def twin(tmp_path):
     engine = build_engine(f"sqlite:///{tmp_path / 'twin.db'}")

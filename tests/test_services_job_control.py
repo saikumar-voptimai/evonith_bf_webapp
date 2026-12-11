@@ -16,7 +16,7 @@ from data.twin.models import TwinBase
 from data.twin.repositories import Actor, TwinStore
 from services import host_health, job_audit, job_history, schedule, system_health
 from services.jobs import JobStore
-from tests.test_api_bmo import IndexedRedis
+from tests.test_api_reports import IndexedRedis
 
 T0 = datetime(2026, 10, 29, 4, 0, tzinfo=UTC)
 ADMIN = Actor("adm", "admin", "127.0.0.1")

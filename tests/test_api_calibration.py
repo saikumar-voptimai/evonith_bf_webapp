@@ -22,8 +22,8 @@ from services import day_calibration, job_audit
 from services import store as store_service
 from services.jobs import JobStore
 from tests.test_api_auth import PASSWORDS, build
-from tests.test_api_bmo import IndexedRedis
 from tests.test_api_live import session_cookie
+from tests.test_api_reports import IndexedRedis
 from tests.test_services_calibration_console import DAY, FIELDS, VALUES, nightly, reference
 from utils.burden_engine import strata_network
 
