@@ -256,6 +256,66 @@ def test_seed_upgrade_adds_the_missing_tables_and_keeps_the_records(tmp_path):
     store.dispose()
 
 
+def test_seed_upgrade_rebuilds_a_changed_table_with_its_rows(tmp_path):
+    """twin_0011 on a demo store: a task's one skill becomes its skill list, a run may be partial; rows stay."""
+    import json
+
+    from sqlalchemy import text
+
+    module, _ = _demo_seed()
+    url = f"sqlite:///{(tmp_path / 'demo.sqlite').as_posix()}"
+    store = _sqlite_store(tmp_path, "demo.sqlite")
+    conversation = store.fm.create(owner="op", reasoning_level="Medium")
+    old_task = (
+        "CREATE TABLE fm_task (id CHAR(32) NOT NULL, owner VARCHAR(128) NOT NULL, owner_id VARCHAR(64), "
+        "name VARCHAR(80) NOT NULL, instruction TEXT DEFAULT '' NOT NULL, skill VARCHAR(64), "
+        "tools JSON DEFAULT '[]' NOT NULL, schedule JSON DEFAULT '{}' NOT NULL, reasoning_level VARCHAR(16) NOT NULL, "
+        "enabled BOOLEAN DEFAULT (1) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, "
+        "next_run_at DATETIME, last_run_at DATETIME, CONSTRAINT pk_fm_task PRIMARY KEY (id))"
+    )
+    old_run = (
+        "CREATE TABLE fm_task_run (id INTEGER NOT NULL, task_id CHAR(32) NOT NULL, \"trigger\" VARCHAR(16) NOT NULL, "
+        "requested_by VARCHAR(128) NOT NULL, scheduled_for DATETIME, created_at DATETIME NOT NULL, "
+        "started_at DATETIME, finished_at DATETIME, status VARCHAR(16) NOT NULL, conversation_id CHAR(32), "
+        "job_id VARCHAR(64), summary TEXT DEFAULT '' NOT NULL, error TEXT, meta JSON DEFAULT '{}' NOT NULL, "
+        "CONSTRAINT pk_fm_task_run PRIMARY KEY (id), "
+        "CONSTRAINT ck_fm_task_run_status CHECK (status IN ('queued', 'running', 'complete', 'failed', 'skipped')), "
+        "CONSTRAINT fk_fm_task_run_task_id_fm_task FOREIGN KEY(task_id) REFERENCES fm_task (id) ON DELETE CASCADE)"
+    )
+    with store.engine.begin() as con:  # as twin_0010 left them, with a task of one skill and its run
+        con.execute(text("DROP TABLE fm_task_run"))
+        con.execute(text("DROP TABLE fm_task"))
+        con.execute(text(old_task))
+        con.execute(text(old_run))
+        task = "INSERT INTO fm_task (id, owner, name, skill, reasoning_level, created_at, updated_at) VALUES "
+        con.execute(text(task + "('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'sup', 'Pulse', 'shift_pulse', 'Medium', '2026-12-11', '2026-12-11')"))
+        con.execute(text(task + "('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'sup', 'Ask', NULL, 'Medium', '2026-12-11', '2026-12-11')"))
+        con.execute(
+            text(
+                "INSERT INTO fm_task_run (id, task_id, \"trigger\", requested_by, created_at, status, conversation_id) "
+                "VALUES (1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'user', 'sup', '2026-12-11', 'complete', :c)"
+            ),
+            {"c": conversation.id.hex},
+        )
+    store.dispose()
+
+    assert module.upgrade(url) == ["fm_task", "fm_task_run"]
+    assert module.upgrade(url) == []
+    store = _sqlite_store(tmp_path, "demo.sqlite")
+    with store.engine.connect() as con:
+        rows = con.execute(text("SELECT name, skills, revision FROM fm_task ORDER BY name")).all()
+        assert [(n, json.loads(s), r) for n, s, r in rows] == [
+            ("Ask", [], 1),
+            ("Pulse", [{"slug": "shift_pulse", "version": None}], 1),
+        ]
+        run = con.execute(text("SELECT status, task_id FROM fm_task_run")).one()
+        sql = con.execute(text("SELECT sql FROM sqlite_master WHERE name = 'fm_task_run'")).scalar()
+    assert tuple(run) == ("complete", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") and "'partial'" in sql and "REFERENCES fm_task (id)" in sql
+    assert [t.name for t in store.fm_tasks.list()] == ["Ask", "Pulse"]
+    assert len(store.fm.recent("op")) == 1
+    store.dispose()
+
+
 def test_sqlite_store_gives_aware_times(tmp_path):
     """Times read from a SQLite twin store carry UTC, as from PostgreSQL (the SPA would read naive ones as local)."""
     from datetime import UTC, datetime

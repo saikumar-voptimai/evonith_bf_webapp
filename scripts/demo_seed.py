@@ -18,9 +18,11 @@ copied: the demo starts with none of them (the yard falls back to the operator-i
     python scripts/demo_seed.py --days 4 --report-days 10 [--keep-failed]
     python scripts/demo_seed.py --upgrade        # add the tables of a later release, keep the records
 
-A store seeded before a release that added tables (twin_0010: the scheduled FurnaceMind tasks) is brought up to date
-by ``upgrade`` (``scripts/dev.py --demo`` runs it at every start): the missing tables are created empty and the store
-is stamped at the head; what the demo holds stays.
+A store seeded before a release that added tables (twin_0010: the scheduled FurnaceMind tasks; twin_0011: the
+skills) or changed one (twin_0011: a job's skills, a run's partial state) is brought up to date by ``upgrade``
+(``scripts/dev.py --demo`` runs it at every start): the missing tables are created empty, a table whose definition
+changed is rebuilt with its rows (``CARRY`` fills a new column from the old ones), and the store is stamped at the
+head; what the demo holds stays.
 """
 
 from __future__ import annotations
@@ -159,10 +161,54 @@ def _stamp_head(con: Any) -> None:
     con.execute(text("INSERT INTO alembic_version (version_num) VALUES (:v)"), {"v": head_revision()})
 
 
+#: Values of a column a rebuilt table gains, as SQL over the old table's columns (SQLite), per table and column.
+CARRY: dict[str, dict[str, str]] = {
+    # twin_0011: a task's one quick skill becomes the first (and only) skill of the job.
+    "fm_task": {
+        "skills": "CASE WHEN skill IS NULL OR skill = '' THEN '[]' "
+        "ELSE json_array(json_object('slug', skill, 'version', NULL)) END",
+    },
+}
+
+
+def _create_sql(table: Any, dialect: Any) -> str:
+    """``table``'s CREATE TABLE as the model writes it on SQLite (no ``twin`` schema), whitespace folded."""
+    import re
+
+    from sqlalchemy.schema import CreateTable
+
+    sql = str(CreateTable(table).compile(dialect=dialect))
+    sql = re.sub(r'(TABLE|REFERENCES) (?:"twin"|twin)\.', r"\1 ", sql)  # SQLite has no ``twin`` schema
+    return re.sub(r"\s+", " ", sql).strip().rstrip(";")
+
+
+def _rebuild(con: Any, table: Any) -> None:
+    """Rebuild ``table`` from the model: the rows of the columns both have are copied, ``CARRY`` fills new ones, the
+    columns the model dropped go."""
+    from sqlalchemy import inspect, text
+
+    old = f"{table.name}__before_upgrade"
+    before = {c["name"] for c in inspect(con).get_columns(table.name)}
+    for (index,) in con.execute(
+        text("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = :t AND sql IS NOT NULL"),
+        {"t": table.name},
+    ).all():
+        con.execute(text(f'DROP INDEX "{index}"'))  # index names are global in SQLite: the new table reuses them
+    con.execute(text(f'ALTER TABLE "{table.name}" RENAME TO "{old}"'))
+    table.create(con)
+    carry = {k: v for k, v in CARRY.get(table.name, {}).items() if k not in before}
+    columns = [c.name for c in table.columns if c.name in before or c.name in carry]
+    values = [carry.get(name, f'"{name}"') for name in columns]
+    names = ", ".join(f'"{n}"' for n in columns)
+    con.execute(text(f'INSERT INTO "{table.name}" ({names}) SELECT {", ".join(values)} FROM "{old}"'))
+    con.execute(text(f'DROP TABLE "{old}"'))
+
+
 def upgrade(target_url: str = DEMO_URL) -> list[str]:
-    """Create the tables of ``target_url`` the code has and the store lacks, and stamp it at the head; the records
-    stay. Returns the tables created (none when the store is current)."""
-    from sqlalchemy import inspect
+    """Bring the store at ``target_url`` to the code's tables and stamp it at the head; the records stay. A table the
+    store lacks is created; a table whose definition differs (a column or a check added, dropped or changed) is
+    rebuilt with its rows. Returns the tables created or rebuilt (none when the store is current)."""
+    from sqlalchemy import inspect, text
 
     from data.twin.engine import build_engine
     from data.twin.models import TwinBase
@@ -170,14 +216,30 @@ def upgrade(target_url: str = DEMO_URL) -> list[str]:
     target = build_engine(target_url)
     try:
         present = set(inspect(target).get_table_names())
-        missing = [t.name for t in TwinBase.metadata.sorted_tables if t.name not in present]
-        if missing:
-            TwinBase.metadata.create_all(target)  # checks first: only the missing tables are created
-            with target.begin() as con:
+        changed: list[str] = []
+        with target.begin() as con:
+            # A renamed table keeps the references of the others pointing at its name (the rebuilt table).
+            con.execute(text("PRAGMA legacy_alter_table = ON"))
+            stored = dict(con.execute(text("SELECT name, sql FROM sqlite_master WHERE type = 'table'")).all())
+            for table in TwinBase.metadata.sorted_tables:
+                if table.name not in present:
+                    table.create(con)
+                    changed.append(table.name)
+                elif _create_sql(table, con.dialect) != _create_sql_text(stored.get(table.name) or ""):
+                    _rebuild(con, table)
+                    changed.append(table.name)
+            if changed:
                 _stamp_head(con)
-        return missing
+        return changed
     finally:
         target.dispose()
+
+
+def _create_sql_text(sql: str) -> str:
+    """A stored CREATE TABLE with whitespace folded (as ``_create_sql``)."""
+    import re
+
+    return re.sub(r"\s+", " ", sql).strip().rstrip(";")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -196,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.upgrade:
         if not DEMO_DB.is_file():
             sys.exit(f"no demo store at {DEMO_DB}: seed it first")
-        print("tables created:", ", ".join(upgrade()) or "none (the store is current)")
+        print("tables created or rebuilt:", ", ".join(upgrade()) or "none (the store is current)")
         return 0
     DEMO_DB.parent.mkdir(parents=True, exist_ok=True)
     copied = seed(_source_url(), days=args.days, report_days=args.report_days, keep_failed=args.keep_failed)

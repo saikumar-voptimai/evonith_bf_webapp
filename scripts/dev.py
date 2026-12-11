@@ -133,7 +133,7 @@ def _demo_env(env: dict[str, str], *, reseed: bool) -> dict[str, str]:
         demo_seed.DEMO_DB.parent.mkdir(parents=True, exist_ok=True)
         print("seeding the demo store:", demo_seed.seed(source))
     elif created := demo_seed.upgrade():
-        print("demo store brought up to date, tables created:", ", ".join(created))
+        print("demo store brought up to date, tables created or rebuilt:", ", ".join(created))
     parts = urlsplit(env.get("BF_REDIS_URL") or DEFAULT_REDIS_URL)
     return env | {
         "BF_DEMO": "1",
