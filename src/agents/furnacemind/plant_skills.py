@@ -39,7 +39,7 @@ import plotly.graph_objects as go
 import yaml
 from plotly.subplots import make_subplots
 
-from agents.furnacemind import plant_facts, tool_state
+from agents.furnacemind import plant_facts, skill_forms, tool_state
 from agents.furnacemind import skill_stats as st
 from agents.furnacemind.plant_facts import config
 
@@ -287,7 +287,12 @@ def _prompt(
     form: str,
     sections: Sequence[tuple[str, str]],
     notes: Notes,
+    values: Mapping[str, Any] | None = None,
+    editable: bool = True,
 ) -> str:
+    """The skill's question: the fixed rules, the note's layout (``form``, or the skill's edited layout set by
+    ``skill_forms.override`` when ``editable``; ``values`` fill its variables) and the data sections."""
+    layout = skill_forms.fill((skill_forms.current_override() if editable else None) or form, values or {})
     lines = [
         f"SKILL: {title} — {scope}",
         "The numbers below are computed from the plant's own records. Use them as given and do not recompute them; "
@@ -301,7 +306,7 @@ def _prompt(
         ]
     else:
         lines.append("Write the note in this form (headings in bold, at most 14 lines):")
-    lines.append(form.strip())
+    lines.append(layout.strip())
     for heading, body in sections:
         if body and body.strip():
             lines += ["", f"{heading}:", body.strip()]
@@ -397,13 +402,7 @@ def shift_pulse(data: PlantData, cfg: Mapping[str, Any], shift_date: str, label:
     hours = (end - start).total_seconds() / 3600.0
     status = f"running, first {hours:.1f} h of 8" if running else "completed"
     chart = _bar_chart(known, f"Shift {name} against the {n_base} shifts before it", unusual)
-    form = f"""
-**Shift {name}** ({status}) — one line: how the shift ran against the week before (fuel rate, ETA CO, production).
-**What moved** — up to 3 bullets from MOVERS: quantity, now against usual with units, × usual spread, better or worse.
-**Plant limits** — each line under PLANT LIMITS, else "within the plant limits".
-**Next shift** — up to 2 actions as ACTION / REASON / MAGNITUDE, only where a controllable moved (blast volume,
-O₂, PCI, steam, hot blast temperature, charging); otherwise name what to watch.
-"""
+    form = skill_forms.FORMS["shift_pulse"]
     sections = [
         (
             "SHIFT",
@@ -431,6 +430,7 @@ O₂, PCI, steam, hot blast temperature, charging); otherwise name what to watch
             form=form,
             sections=sections,
             notes=notes,
+            values={"shift": name, "status": status},
         ),
         chart,
         "shift_pulse",
@@ -530,13 +530,7 @@ def thermal_watch(data: PlantData, cfg: Mapping[str, Any]) -> SkillOutput:
             height=560,
             showlegend=False,
         )
-    form = """
-**Thermal state** — one line: the state, the last tap with its time, the trend in °C/h.
-**Silicon** — one line: level and direction against the normal range.
-**What moved before** — up to 3 quantities from DRIVERS that moved 2× usual spread or more, with direction.
-**Action** — 1-2 actions as ACTION / REASON / MAGNITUDE; size them with PLANT FACTS where one applies; when the state
-is within range and nothing moved, say "hold and watch the next two taps".
-"""
+    form = skill_forms.FORMS["thermal_watch"]
     sections = [
         (
             "WINDOW",
@@ -702,13 +696,7 @@ def gas_flow_lens(data: PlantData, cfg: Mapping[str, Any]) -> SkillOutput:
                 col=1,
             )
         chart.update_layout(title=f"Gas distribution, {_span(start, now)}", height=560)
-    form = """
-**Gas flow** — one line: even, one-sided (name the level and sector) or unsettled (pressure swings).
-**Wall and uptakes** — the level whose A–D spread moved most, the hottest sector and whether it is the usual one.
-**Pressure and permeability** — ΔP, permeability and the swings against usual, one line.
-**Action** — up to 2 as ACTION / REASON / MAGNITUDE (for example review the burden distribution toward the hot
-sector, check tuyeres on that side, steady the blast); when everything is usual, say what to watch.
-"""
+    form = skill_forms.FORMS["gas_flow_lens"]
     sections = [
         ("WINDOW", f"{_span(start, now)} (15-min readings) against {_span(base_start, start)} (hourly)"),
         (
@@ -847,13 +835,7 @@ def wall_heat_map(data: PlantData, cfg: Mapping[str, Any]) -> SkillOutput:
             yaxis={"autorange": "reversed"},
             height=420,
         )
-    form = """
-**Wall** — one line: where the heat load stands against usual (rows and quadrants that rose or fell).
-**Hot spots** — the cells under RISES and up to 3 staves under STAVES, with their change.
-**Cooling water** — circuits under COOLING WATER DROPS, else "flows and pressures usual".
-**Action** — up to 2 as ACTION / REASON / MAGNITUDE (for example check the circuit or the stave, review peripheral
-gas flow on that quadrant); when nothing rose, say what to watch.
-"""
+    form = skill_forms.FORMS["wall_heat_map"]
     sections = [
         ("WINDOW", f"{_span(start, now)} against {_span(base_start, start)}, hourly; heat load as logged by the plant"),
         ("ROWS AND QUADRANTS", st.readings_table(rows, unusual, far)),
@@ -1077,12 +1059,7 @@ def slag_burden_check(data: PlantData, cfg: Mapping[str, Any]) -> SkillOutput:
             height=540,
             showlegend=False,
         )
-    form = """
-**Slag** — one line: basicity and Al₂O₃ against the plant bands and practice, and the direction.
-**Burden** — one line: the blend and coke per tonne of ferrous against the week, and any sinter change.
-**Link** — one line: whether the slag change follows the burden or sinter change (same direction, same time), or not.
-**Action** — up to 2 as ACTION / REASON / MAGNITUDE (flux, blend, or a sample to repeat); else what to watch.
-"""
+    form = skill_forms.FORMS["slag_burden_check"]
     sections = [
         ("WINDOW", f"{_span(start, now)} against {_span(base_start, start)}"),
         (
@@ -1167,6 +1144,7 @@ def fuel_drivers(data: PlantData, cfg: Mapping[str, Any]) -> SkillOutput:
                 chart_id=None,
                 chart_title="",
                 form="**Fuel Drivers** — say which data is missing and stop.",
+                editable=False,
                 sections=[],
                 notes=notes,
             )
@@ -1185,6 +1163,7 @@ def fuel_drivers(data: PlantData, cfg: Mapping[str, Any]) -> SkillOutput:
                 chart_id=None,
                 chart_title="",
                 form="**Fuel Drivers** — say which data is missing and stop.",
+                editable=False,
                 sections=[],
                 notes=notes,
             )
@@ -1253,14 +1232,7 @@ def fuel_drivers(data: PlantData, cfg: Mapping[str, Any]) -> SkillOutput:
         height=420,
         showlegend=False,
     )
-    form = """
-**Fuel gap** — one line: the highest-fuel days against the lowest, split into coke, nut coke and PCI.
-**What differed** — up to 4 drivers from DRIVERS with the largest × usual spread; give the coke effect the plant
-fact states where there is one.
-**Explained** — one line: how much of the coke gap the plant facts account for (EXPLAINED); the rest points to what
-these records do not hold (coke and sinter quality, burden distribution, blast moisture) — name it as unmeasured.
-**Levers** — up to 2 actions as ACTION / REASON / MAGNITUDE.
-"""
+    form = skill_forms.FORMS["fuel_drivers"]
     explained_line = (
         f"- The plant facts account for {st.fmt_signed(total, 1, 'kg/tHM')} of the "
         f"{st.fmt_signed(coke_gap, 1, 'kg/tHM')} "
@@ -1415,15 +1387,7 @@ def trial_board(data: PlantData, cfg: Mapping[str, Any]) -> SkillOutput:
             margin={"l": 10, "r": 30, "t": 60, "b": 50},
         )
     header = plant_facts.register_header()
-    form = """
-**Trial board** — one line: how many trials are on the register's list, how many open facts they would settle, and
-how many further tests the facts name without a design.
-For each of the first 4 trials on the list: **code — title**: the change, the facts it would settle and why they are
-open, the benefit, the design, and whether the day-to-day range under LEVER RANGES already covers the step (then the
-routine variation can be read before a planned step).
-**Start with** — the trial to run first and why: what it settles, its benefit, and the disruption its design implies.
-Use only the trials, facts and benefits listed here; never invent a trial, a title or a number.
-"""
+    form = skill_forms.FORMS["trial_board"]
     sections = [
         (
             "REGISTER",

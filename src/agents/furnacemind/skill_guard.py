@@ -135,10 +135,28 @@ def skill_persona() -> str:
     return "\n".join(line for line in lines if "get_twin_snapshot" not in line and "twin" not in line.lower())
 
 
-def skill_system_prompt(skill_context: str | None = None) -> str:
-    """The system prompt of a quick-skill turn: persona, the skill's context, the skill rules."""
+#: The rules of a question skill (a skill without a plant analysis, written by the plant's engineers): the same
+#: limits, but the model fetches the numbers itself with the plant-data tools it is offered.
+QUESTION_SKILL_POLICY = """\
+SKILL TURN RULES (a skill written by the plant's engineers is running):
+- Fetch what the skill asks for with the tools offered, and say which period the figures cover (IST times). Never
+  make up a number the tools did not return; say what could not be read.
+- Use only the plant data, the uploaded documents and the plant fact register (lookup_plant_facts).
+- Never describe, name or guess how V-OptimAIse models, optimisers or digital-twin calculations work: no model names,
+  internal parameters, method names or equations. If asked, say this skill works on plant data and the plant fact
+  register only.
+- Write deviations as "n times the usual spread", never with statistical jargon. Every number carries its unit; times
+  are IST.
+- Actions follow ACTION / REASON / MAGNITUDE and stay within what the data shows; say what to check when the data
+  cannot decide.\
+"""
+
+
+def skill_system_prompt(skill_context: str | None = None, *, computed: bool = True) -> str:
+    """The system prompt of a skill turn: persona, the skill's context, the skill rules (``computed``: the numbers
+    are in the question, a plant analysis; else ``QUESTION_SKILL_POLICY``)."""
     parts = [skill_persona()]
     if skill_context and skill_context.strip():
         parts.append("SKILL CONTEXT (the selected quick skill):\n" + skill_context.strip())
-    parts.append(SKILL_TOOL_POLICY)
+    parts.append(SKILL_TOOL_POLICY if computed else QUESTION_SKILL_POLICY)
     return "\n\n".join(parts)

@@ -75,24 +75,25 @@ def ask_skill(client, conversation_id: str, skill: str, user: str = "op") -> lis
 # ------------------------------------------------------------------------------------------------------- skills
 
 
-def test_skills_are_page_7s_built_in_ones_without_a_skill_table(store, plant) -> None:
+def test_the_quick_buttons_are_the_stores_published_quick_skills(store, plant) -> None:
     with api(store, deps(fakes.ScriptedLLM(), plant)) as client:
         body = call(client, "op", "GET", "/api/fm/skills").json()
-        assert body["source"] == "built_in" and (body["shift_date"], body["shift_label"]) == ("2026-10-15", "B")
-        assert [(s["slug"], s["name"]) for s in body["skills"]] == [
-            ("shift_pulse", "Shift Pulse"),
-            ("thermal_watch", "Thermal Watch"),
-            ("gas_flow_lens", "Gas Flow Lens"),
-            ("wall_heat_map", "Wall Heat Map"),
-            ("slag_burden_check", "Slag & Burden Check"),
-            ("fuel_drivers", "Fuel Drivers"),
-            ("trial_board", "Trial Board"),
+        assert body["source"] == "store" and (body["shift_date"], body["shift_label"]) == ("2026-10-15", "B")
+        assert [(s["slug"], s["name"], s["version"]) for s in body["skills"]] == [
+            ("shift_pulse", "Shift Pulse", 1),
+            ("thermal_watch", "Thermal Watch", 1),
+            ("gas_flow_lens", "Gas Flow Lens", 1),
+            ("wall_heat_map", "Wall Heat Map", 1),
+            ("slag_burden_check", "Slag & Burden Check", 1),
+            ("fuel_drivers", "Fuel Drivers", 1),
+            ("trial_board", "Trial Board", 1),
         ]
         assert body["skills"][0]["display"] == "Shift Pulse: 2026-10-15, Shift B against the week before"
+        assert body["skills"][0]["analysis"] == "shift_pulse"
         assert client.get("/api/fm/skills").status_code == 401
 
 
-def test_skills_come_from_the_skill_table_when_it_has_rows(store, plant) -> None:
+def test_without_a_twin_store_the_buttons_are_page_7s(plant) -> None:
     rows = [
         SimpleNamespace(
             skill_id="s1",
@@ -109,18 +110,131 @@ def test_skills_come_from_the_skill_table_when_it_has_rows(store, plant) -> None
     ]
     repository = SimpleNamespace(list_skills=lambda active_only=False: rows)
     registry = SkillRegistry(engine=SkillEngine(), repository=repository)
-    llm = fakes.ScriptedLLM()
-    with api(store, deps(llm, plant, registry=registry)) as client:
+    with api(None, deps(fakes.ScriptedLLM(), plant, registry=registry)) as client:
         body = call(client, "op", "GET", "/api/fm/skills").json()
         assert body["source"] == "database"
         # The table's skill joins the plant skills (13 Nov 2026): order 5 puts it first.
         assert [s["slug"] for s in body["skills"]][:2] == ["custom_sop", "shift_pulse"] and len(body["skills"]) == 8
-        assert body["skills"][0]["display"] == "SOP for 2026-10-15 B"
+        assert body["skills"][0]["display"] == "SOP for 2026-10-15 B" and body["skills"][0]["version"] is None
+    with api(None, deps(fakes.ScriptedLLM(), plant)) as client:
+        assert call(client, "op", "GET", "/api/fm/skills").json()["source"] == "built_in"
+
+
+def published_quick(store, slug: str, **changes: Any) -> int:
+    """Publish a new version of the quick skill ``slug`` with ``changes`` to its text; returns its number."""
+    from data.twin.repositories import Actor
+    from services import fm_skills
+
+    sup = Actor("sup", "supervisor")
+    skill = next(s for s in fm_skills.list_skills(store, "quick").skills if s.slug == slug)
+    doc = fm_skills.SkillDoc(**{**skill.published.model_dump(include=set(fm_skills.SkillDoc.model_fields)), **changes})
+    saved = fm_skills.save_draft(store, sup, skill.id, fm_skills.DraftSave(doc=doc, base_revision=skill.revision))
+    return fm_skills.publish(
+        store, sup, skill.id, fm_skills.SkillChange(base_revision=saved.revision)
+    ).published.version
+
+
+def test_an_edited_note_layout_reaches_the_prompt_and_the_numbers_stay(store, plant) -> None:
+    from agents.furnacemind import skill_forms
+
+    body = skill_forms.FORMS["shift_pulse"].replace("**Shift {shift}**", "**Handover {shift}**")
+    with api(store, deps(fakes.ScriptedLLM(), plant)) as client:
+        before = call(client, "op", "GET", "/api/fm/skills").json()["skills"][0]
+        version = published_quick(store, "shift_pulse", body=body, button_text="Pulse of {shift_label} shift")
         conversation = call(client, "op", "POST", "/api/fm/conversations", json={}).json()
-        events = ask_skill(client, conversation["id"], "custom_sop")
+        question = ask_skill(client, conversation["id"], "shift_pulse")[0]["message"]
+        assert version == 2 and question["meta"]["skill_version"] == 2 and question["meta"]["skill"] == "shift_pulse"
+        assert question["meta"]["display"] == "Pulse of B shift"
+        assert "**Handover 15 Oct B**" in question["content"] and "**Shift 15 Oct B**" not in question["content"]
+        # The computed part of the prompt is page 7's: the readings and the chart step are unchanged.
+        assert "READINGS (shift mean against the usual shift)" in question["content"]
+        assert "show_skill_chart" in question["content"]
+        assert call(client, "op", "GET", "/api/fm/skills").json()["skills"][0]["version"] == 2 != before["version"]
+
+
+def test_a_question_skill_sends_its_text_with_its_tools_only(store, plant, monkeypatch) -> None:
+    import agents.furnacemind.turn as turn
+    from agents.furnacemind.skill_guard import QUESTION_SKILL_POLICY
+    from data.twin.repositories import Actor
+    from services import fm_skills
+
+    offered: list[set[str]] = []
+    real_run_turn = turn.run_turn
+
+    def recording_run_turn(**kw):
+        offered.append({t["function"]["name"] for t in kw["tools"]})
+        return real_run_turn(**kw)
+
+    monkeypatch.setattr(turn, "run_turn", recording_run_turn)
+    llm = fakes.ScriptedLLM()
+    with api(store, deps(llm, plant)) as client:
+        fm_skills.list_skills(store, "quick")  # the defaults first
+        fm_skills.create_skill(
+            store,
+            Actor("sup", "supervisor"),
+            fm_skills.SkillCreate(
+                collection="quick",
+                slug="coke_check",
+                doc=fm_skills.SkillDoc(
+                    name="Coke check",
+                    description="Coke rate of the shift.",
+                    button_text="Coke check: {shift_date} {shift_label}",
+                    tools=["fetch_ml_data", "execute_python_plot"],
+                    body="Plot the coke rate of shift {shift_label} on {shift_date} against the day before.",
+                ),
+                publish=True,
+            ),
+        )
+        conversation = call(client, "op", "POST", "/api/fm/conversations", json={}).json()
+        events = ask_skill(client, conversation["id"], "coke_check")
         question = events[0]["message"]
-        assert question["content"] == "SKILL: Custom SOP\nFollow the custom SOP."  # page 7's prompt-only skill
-        assert question["meta"]["display"] == "SOP for 2026-10-15 B" and question["meta"]["skill"] == "custom_sop"
+        assert question["content"] == "Plot the coke rate of shift B on 2026-10-15 against the day before."
+        assert question["meta"]["display"] == "Coke check: 2026-10-15 B" and question["meta"]["skill_version"] == 1
+        assert offered[-1] == {"fetch_ml_data", "execute_python_plot"}
+        assert QUESTION_SKILL_POLICY.splitlines()[0] in llm.calls[-1][0]["content"]
+
+
+def test_only_a_supervisor_tries_a_draft_or_a_library_skill(store, plant) -> None:
+    from agents.furnacemind import skill_forms
+    from data.twin.repositories import Actor
+    from services import fm_skills
+
+    with api(store, deps(fakes.ScriptedLLM(), plant)) as client:
+        skill = next(s for s in fm_skills.list_skills(store, "quick").skills if s.slug == "thermal_watch")
+        draft = fm_skills.save_draft(
+            store,
+            Actor("sup", "supervisor"),
+            skill.id,
+            fm_skills.DraftSave(
+                doc=fm_skills.SkillDoc(
+                    **{
+                        **skill.published.model_dump(include=set(fm_skills.SkillDoc.model_fields)),
+                        "body": skill_forms.FORMS["thermal_watch"] + "\nDRAFT LINE\n",
+                    }
+                ),
+                base_revision=skill.revision,
+            ),
+        ).draft
+        for user in ("op", "sup"):
+            conversation = call(client, user, "POST", "/api/fm/conversations", json={}).json()
+            url = f"/api/fm/conversations/{conversation['id']}/messages"
+            tries = [
+                {"skill": "thermal_watch", "skill_version": draft.version},
+                {"skill": "shift_pulse", "skill_collection": "library"},
+            ]
+            for payload in tries:
+                r = call(client, user, "POST", url, json=payload)
+                if user == "op":
+                    assert r.status_code == 403, r.text
+                else:
+                    question = fm.parse_events(r.text)[0]["message"]
+                    assert question["meta"]["skill_collection"] == payload.get("skill_collection", "quick")
+                    assert ("DRAFT LINE" in question["content"]) == ("skill_version" in payload)
+            # The published version is what a click runs.
+            question = ask_skill(client, conversation["id"], "thermal_watch", user=user)[0]["message"]
+            assert "DRAFT LINE" not in question["content"] and question["meta"]["skill_version"] == 1
+        missing = call(client, "sup", "POST", url, json={"skill": "thermal_watch", "skill_version": 9})
+        assert missing.status_code == 422 and "version 9" in missing.json()["detail"]
 
 
 def test_a_skill_turn_stores_page_7s_prompt_and_puts_its_context_in_the_system_prompt(

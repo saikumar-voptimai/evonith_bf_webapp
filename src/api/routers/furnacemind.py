@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from api.auth import auth_state, client_address, require_role
 from api.errors import ApiError
-from api.store import twin_store
+from api.store import optional_twin_store, twin_store
 from data.twin.repositories import Actor, NotFound, TwinStore
 from services import furnacemind as fm
 from services.auth import Principal
@@ -57,6 +57,12 @@ class MessageCreate(BaseModel):
         description="Slug of a quick skill (GET /api/fm/skills) to run instead of a typed question; its prompt "
         "becomes the question",
     )
+    skill_collection: Literal["quick", "library"] = Field(
+        "quick", description="library: a skill of the scheduled jobs' library (supervisor; trying it out)"
+    )
+    skill_version: int | None = Field(
+        None, ge=1, description="A version of the skill instead of the published one, e.g. its draft (supervisor)"
+    )
     reasoning_level: fm.ReasoningLevel | None = Field(
         None, description="Reasoning profile of this turn (default: the conversation's)"
     )
@@ -66,6 +72,11 @@ class MessageCreate(BaseModel):
         if bool(self.content.strip()) == bool(self.skill):
             raise ValueError("Give either a question (content) or a quick skill (skill).")
         return self
+
+    @property
+    def trial(self) -> bool:
+        """A library skill or a version other than the published one: what an editor tries before publishing."""
+        return bool(self.skill) and (self.skill_collection != "quick" or self.skill_version is not None)
 
 
 class FeedbackSave(BaseModel):
@@ -132,11 +143,12 @@ def get_conversation(
 
 
 @router.get("/skills", response_model=fm.FmSkillList, summary="Quick skills")
-def list_skills() -> fm.FmSkillList:
-    """Page 7's quick skills: the active rows of the skills table, else the built-in ones (Unit Cost, Shift to Best,
-    Heatloads), with the text a click shows at page 7's default shift (IST)."""
+def list_skills(store: Annotated[TwinStore | None, Depends(optional_twin_store)]) -> fm.FmSkillList:
+    """The quick buttons above the chat input, in their order: the published quick skills (``/api/fm/skill-files``),
+    else, without a twin store, page 7's (the skills table over the code's), with the text a click shows at the
+    default shift (IST)."""
     try:
-        return fm.list_skills()
+        return fm.list_skills(store)
     except Exception as exc:  # noqa: BLE001 - the skill stack (engine, its parameters) cannot load
         raise ApiError(503, f"FurnaceMind skills are not available: {type(exc).__name__}: {exc}") from exc
 
@@ -226,8 +238,15 @@ async def post_message(
     One turn per conversation at a time. With ``skill`` the quick skill runs first in the turn thread and its prompt is
     stored as the question (``message.user`` follows once it is stored)."""
     principal = _principal(request)
+    if body.trial and principal.role not in ("supervisor", "admin"):
+        raise ApiError(403, "Trying a library skill or an unpublished version needs the supervisor role.")
     key = _conversation_id(conversation_id)
     row = _visible(await asyncio.to_thread(store.fm.get, key), principal, write=True)
+    skill = (
+        fm.SkillPick(slug=body.skill, collection=body.skill_collection, version=body.skill_version)
+        if body.skill
+        else None
+    )
     try:
         turn = await asyncio.to_thread(
             fm.begin_turn,
@@ -236,10 +255,13 @@ async def post_message(
             content=body.content,
             reasoning_level=body.reasoning_level,
             user_id=principal.user_id,
-            skill=body.skill,
+            skill=skill,
         )
     except fm.UnknownSkill as exc:
-        raise ApiError(422, f"No active quick skill '{body.skill}'; list them with GET /api/fm/skills.") from exc
+        which = f" version {body.skill_version}" if body.skill_version else ""
+        raise ApiError(
+            422, f"No live {body.skill_collection} skill '{body.skill}'{which}; list them with GET /api/fm/skills."
+        ) from exc
     except fm.Busy as exc:
         raise ApiError(409, "A turn of this conversation is running; wait for its answer.") from exc
     except fm.NotConfigured as exc:

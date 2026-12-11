@@ -43,7 +43,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
@@ -51,7 +51,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from data.twin.repositories import Actor, TwinStore
+from data.twin.repositories import Actor, NotFound, TwinStore
 from services.twin_views import utc
 from utils import demo
 
@@ -186,12 +186,16 @@ class FmSkill(BaseModel):
     name: str = Field(..., description="Button label")
     description: str = Field("", description="What the skill does")
     display: str = Field(..., description="Text the chat shows for the click (the shift filled in)")
+    version: int | None = Field(None, description="Published version the button runs; null: page 7's skill")
+    analysis: str | None = Field(None, description="Plant analysis that computes its numbers; null: a question")
 
 
 class FmSkillList(BaseModel):
-    skills: list[FmSkill] = Field(default_factory=list, description="Active quick skills in page 7's order")
-    source: Literal["database", "built_in"] = Field(
-        ..., description="database: the furnace_mind.skills table; built_in: page 7's fallback skills"
+    skills: list[FmSkill] = Field(default_factory=list, description="Active quick skills in their order")
+    source: Literal["store", "database", "built_in"] = Field(
+        ...,
+        description="store: the published quick buttons (services.fm_skills); without a twin store page 7's: "
+        "database (the furnace_mind.skills table) or built_in (the code's)",
     )
     shift_date: date = Field(..., description="IST date of the shift the shift skills compare (page 7's default)")
     shift_label: str = Field(..., description="Letter of that shift: A 06:00-14:00, B 14:00-22:00, C 22:00-06:00 IST")
@@ -720,8 +724,31 @@ def default_shift() -> tuple[date, str]:
     return last_completed_shift()
 
 
-def list_skills() -> FmSkillList:
-    """The quick skills page 7 shows above its chat input, with the text a click shows at the default shift."""
+def list_skills(store: TwinStore | None = None) -> FmSkillList:
+    """The quick buttons above the chat input, with the text a click shows at the default shift: the twin store's
+    published quick skills (``services.fm_skills``, 12 Dec 2026); without a twin store page 7's (the skills table over
+    the code's)."""
+    if store is not None:
+        from services import fm_skills
+
+        shift_date, shift_label = default_shift()
+        values = fm_skills.values_for((shift_date, shift_label))
+        return FmSkillList(
+            skills=[
+                FmSkill(
+                    slug=b.slug,
+                    name=b.name,
+                    description=b.description,
+                    display=b.display(values),
+                    version=b.version,
+                    analysis=b.analysis,
+                )
+                for b in fm_skills.quick_buttons(store)
+            ],
+            source="store",
+            shift_date=shift_date,
+            shift_label=shift_label,
+        )
     registry = dependencies().skills()
     definitions = registry.available_skills()
     shift_date, shift_label = default_shift()
@@ -809,9 +836,19 @@ class NotConfigured(RuntimeError):
     """The agent stack cannot start (LLM key, Qdrant settings, missing package)."""
 
 
+@dataclass(frozen=True)
+class SkillPick:
+    """Which skill a turn runs: a live skill of ``collection`` by slug, its published version or ``version``."""
+
+    slug: str
+    collection: str = "quick"
+    version: int | None = None
+
+
 @dataclass
 class SkillTurn:
-    """A quick skill to run at the start of a turn (page 7's click): the registry, the skill and the shift."""
+    """A skill to run at the start of a turn (a click, a scheduled job's step): the registry, the skill and the
+    shift. ``resolved`` is the twin store's version (``services.fm_skills``); None: page 7's skill (``definition``)."""
 
     registry: Any
     definition: Any
@@ -819,6 +856,7 @@ class SkillTurn:
     shift_label: str
     #: ``system_prompt`` dependency, called with ``skill_id`` and ``skill_context``.
     system_prompt: Callable[..., str]
+    resolved: Any = None
 
 
 @dataclass
@@ -882,7 +920,7 @@ def begin_turn(
     content: str,
     reasoning_level: str | None,
     user_id: str | None,
-    skill: str | None = None,
+    skill: str | SkillPick | None = None,
     shift: tuple[date, str] | None = None,
     prepared: Callable[[str], _Prepared] = prepare,
 ) -> TurnRequest:
@@ -890,10 +928,10 @@ def begin_turn(
 
     Synchronous (agent start, database write): call it in a thread from async code. Raises ``Busy`` while a turn of
     the conversation runs, ``NotConfigured`` when the agent cannot start and ``UnknownSkill`` for a ``skill`` that is
-    not active (nothing is stored then). With ``skill`` (a slug of ``list_skills``) nothing is stored here: the skill
-    runs at the start of the turn and its prompt becomes the question; ``shift`` (IST date, label) replaces page 7's
-    shift for the shift skills (a scheduled task's closed shift). The reservation ends with the turn
-    (``run_turn_sync``), or here when the turn cannot begin.
+    not active (nothing is stored then). With ``skill`` (a slug of ``list_skills``, or a ``SkillPick``: a library
+    skill, a version) nothing is stored here: the skill runs at the start of the turn and its prompt becomes the
+    question; ``shift`` (IST date, label) replaces page 7's shift for the shift skills (a scheduled job's closed
+    shift). The reservation ends with the turn (``run_turn_sync``), or here when the turn cannot begin.
     """
     key = str(conversation.id)
     with _RUNNING_LOCK:
@@ -902,7 +940,7 @@ def begin_turn(
         _RUNNING.add(key)
     level = reasoning_level or conversation.reasoning_level
     try:
-        skill_turn = _skill_turn(skill, shift) if skill else None
+        skill_turn = _skill_turn(skill, shift, store) if skill else None
         ready = prepared(level)
         row = (
             None
@@ -926,20 +964,39 @@ def begin_turn(
     )
 
 
-def _skill_turn(slug: str, shift: tuple[date, str] | None = None) -> SkillTurn:
-    """The active skill ``slug`` (page 7's slug rules), at ``shift`` (date, label) or page 7's default shift."""
+def _skill_turn(
+    skill: str | SkillPick, shift: tuple[date, str] | None = None, store: TwinStore | None = None
+) -> SkillTurn:
+    """The skill to run, at ``shift`` (date, label) or page 7's default shift: the twin store's version
+    (``services.fm_skills.resolve``) when there is a store, else page 7's active skill ``slug``."""
+    pick = skill if isinstance(skill, SkillPick) else SkillPick(slug=skill)
     deps = dependencies()
+    resolved = None
+    if store is not None:
+        from services import fm_skills
+
+        try:
+            resolved = fm_skills.resolve(store, pick.collection, pick.slug, pick.version)
+        except NotFound as exc:
+            raise UnknownSkill(pick.slug) from exc
+    elif pick.collection != "quick" or pick.version is not None:
+        raise UnknownSkill(pick.slug)  # library skills and versions live in the twin store
     try:
         registry = deps.skills()
-        definitions = registry.available_skills()
+        if resolved is None:
+            definitions = registry.available_skills()
+        else:
+            from agents.furnacemind.skill_registry import _BUILTIN_SKILLS
+
+            definitions = list(_BUILTIN_SKILLS)
     except Exception as exc:  # noqa: BLE001 - the skill stack cannot load: reported as 503
         raise NotConfigured(f"{type(exc).__name__}: {exc}") from exc
-    wanted = slug.strip().lower()
+    wanted = pick.slug.strip().lower() if resolved is None else (resolved.analysis or "")
     definition = next((d for d in definitions if d.slug == wanted), None)
-    if definition is None:
-        raise UnknownSkill(slug)
+    if definition is None and (resolved is None or resolved.analysis):
+        raise UnknownSkill(pick.slug)
     shift_date, shift_label = shift or default_shift()
-    return SkillTurn(registry, definition, shift_date, shift_label, deps.system_prompt)
+    return SkillTurn(registry, definition, shift_date, shift_label, deps.system_prompt, resolved)
 
 
 def _release(conversation_id: str) -> None:
@@ -975,11 +1032,15 @@ def start_skill(
 
     skill = request.skill
     assert skill is not None
+    resolved = skill.resolved
     try:
-        with tools_state.bind(state):
-            execution = skill.registry.execute_definition(
-                skill.definition, shift_date=skill.shift_date, shift_label=skill.shift_label
-            )
+        if resolved is None:
+            with tools_state.bind(state):
+                execution = skill.registry.execute_definition(
+                    skill.definition, shift_date=skill.shift_date, shift_label=skill.shift_label
+                )
+        else:
+            execution = _stored_skill_execution(skill, state)
         if demo.enabled():  # demo mode: the question the model reads carries no plant or supplier name
             execution = replace(
                 execution,
@@ -997,12 +1058,14 @@ def start_skill(
             selected_skill_context=execution.skill_context,
         )
     except Exception as exc:
-        raise _SkillFailed(skill.definition.slug) from exc
+        raise _SkillFailed(resolved.slug if resolved is not None else skill.definition.slug) from exc
     meta: dict[str, Any] = {
         "reasoning_level": request.reasoning_level,
         "skill": execution.skill_id,
         "display": execution.display,
     }
+    if resolved is not None:
+        meta.update(skill_version=resolved.version, skill_collection=resolved.collection)
     ids, slugs = list(skill.registry.last_context_skill_ids), list(skill.registry.last_context_skill_slugs)
     if ids or slugs:
         meta.update(
@@ -1013,8 +1076,50 @@ def start_skill(
         )
     row = store.fm.append(request.conversation_id, role="user", content=execution.prompt, meta=meta)
     emit(FmUserMessageEvent(conversation_id=request.conversation_id, message=message_view(row)))
-    system = skill.system_prompt(skill_id=execution.skill_id, skill_context=context or execution.skill_context)
+    if resolved is not None and resolved.analysis is None:  # a question skill: no numbers computed for it
+        if resolved.guarded:
+            from agents.furnacemind.skill_guard import skill_system_prompt
+
+            system = skill_system_prompt(context or execution.skill_context, computed=False)
+        else:
+            system = request.system_prompt
+    else:
+        system = skill.system_prompt(skill_id=execution.skill_id, skill_context=context or execution.skill_context)
     return demo.redact_text(system) if demo.enabled() else system
+
+
+def _stored_skill_execution(skill: SkillTurn, state: dict[str, Any]) -> Any:
+    """The question of a twin-store skill: with an analysis, page 7's prompt with the version's note layout
+    (``skill_forms.override``); without one, the version's body. Variables filled at the turn's shift."""
+    from agents.furnacemind import skill_forms
+    from agents.furnacemind import tool_state as tools_state
+    from agents.furnacemind.skill_registry import SkillExecution
+    from services import fm_skills
+
+    resolved = skill.resolved
+    values = fm_skills.values_for((skill.shift_date, skill.shift_label))
+    display = resolved.display(values)
+    if resolved.analysis:
+        with tools_state.bind(state), skill_forms.override(resolved.render(values)):
+            execution = skill.registry.execute_definition(
+                skill.definition, shift_date=skill.shift_date, shift_label=skill.shift_label
+            )
+        return replace(execution, display=display, skill_id=resolved.slug)
+    return SkillExecution(prompt=resolved.render(values), display=display, skill_id=resolved.slug)
+
+
+def skill_turn_tools(skill: SkillTurn, tools: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The tools a skill turn is offered: page 7's skill tools (plant data only, user decision 13 Nov 2026); for a
+    twin-store skill those it names (an analysis also its chart), plant data only unless it is a library question
+    skill that names other tools."""
+    from agents.furnacemind.skill_guard import skill_tools
+
+    resolved = skill.resolved
+    if resolved is None:
+        return skill_tools(tools)
+    allowed = set(resolved.tools) | ({"show_skill_chart"} if resolved.analysis else set())
+    base = skill_tools(tools) if resolved.guarded else [dict(t) for t in tools]
+    return [t for t in base if _tool_name(t) in allowed]
 
 
 def run_turn_sync(store: TwinStore, request: TurnRequest, emit: Callable[[BaseModel], None]) -> FmMessage | None:
@@ -1029,11 +1134,9 @@ def run_turn_sync(store: TwinStore, request: TurnRequest, emit: Callable[[BaseMo
         system = request.system_prompt
         tools = request.tools
         if request.skill is not None:
-            from agents.furnacemind.skill_guard import skill_tools
-
             system = start_skill(store, request, state, emit)
             # A quick skill works on plant data only: no live-twin or optimiser tool (user decision 13 Nov 2026).
-            tools = skill_tools(request.tools)
+            tools = skill_turn_tools(request.skill, request.tools)
         if request.allowed_tools is not None:  # a scheduled task offers its own tools only
             tools = [dict(t) for t in tools if _tool_name(t) in request.allowed_tools]
         if request.system_note:

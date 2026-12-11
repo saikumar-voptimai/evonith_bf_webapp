@@ -48,12 +48,15 @@ TABLES = (
     "whatif_case",
     "fm_task",
     "fm_task_run",
+    "fm_skill",
+    "fm_skill_version",
 )
 FM_TABLES = {"fm_conversation", "fm_message"}  # twin_0006 (SV-5.1)
 COMMENTARY = {"optimiser_commentary"}  # twin_0007 (SV-3.2)
 FEEDBACK = {"fm_feedback"}  # twin_0008 (SV-5.2)
 WHATIF = {"whatif_case"}  # twin_0009 (SV-4.3)
 FM_TASKS = {"fm_task", "fm_task_run"}  # twin_0010 (scheduled FurnaceMind tasks)
+FM_SKILLS = {"fm_skill", "fm_skill_version"}  # twin_0011 (FurnaceMind skills with versions)
 T0 = datetime(2026, 10, 27, 0, 30, tzinfo=UTC)  # 06:00 IST, start of shift A
 H = timedelta(hours=1)
 ALICE = Actor("alice", "admin", "10.0.0.5")
@@ -115,13 +118,19 @@ def test_migration_upgrades_downgrades_and_upgrades_again(pg_server) -> None:
         config = alembic_config(url)
         command.upgrade(config, "head")
         assert twin_tables(url) == {*TABLES, "alembic_version"}
-        assert TwinStore.from_url(url).revision() == "twin_0010"
+        assert TwinStore.from_url(url).revision() == "twin_0011"
         assert {"scheduled_for", "run_s"} <= job_columns(url)
         assert {"before", "after"} <= job_columns(url, "audit_log")
+        assert {"skills", "revision"} <= job_columns(url, "fm_task") and "skill" not in job_columns(url, "fm_task")
+
+        command.downgrade(config, "-1")  # twin_0011: the skills with versions; a task's one skill again
+        assert TwinStore.from_url(url).revision() == "twin_0010"
+        assert twin_tables(url) == {*TABLES, "alembic_version"} - FM_SKILLS
+        assert "skill" in job_columns(url, "fm_task") and not {"skills", "revision"} & job_columns(url, "fm_task")
 
         command.downgrade(config, "-1")  # twin_0010: the scheduled FurnaceMind tasks and their runs
         assert TwinStore.from_url(url).revision() == "twin_0009"
-        before_0010 = {*TABLES, "alembic_version"} - FM_TASKS
+        before_0010 = {*TABLES, "alembic_version"} - FM_TASKS - FM_SKILLS
         assert twin_tables(url) == before_0010
 
         command.downgrade(config, "-1")  # twin_0009: the saved what-if cases (SV-4.3)
@@ -807,6 +816,59 @@ def test_furnacemind_feedback_is_one_row_per_answer_with_its_audit_rows(store) -
     with store.engine.begin() as connection:
         connection.execute(text("DELETE FROM twin.fm_conversation WHERE id = :id"), {"id": conversation.id})
         assert connection.execute(text("SELECT count(*) FROM twin.fm_feedback")).scalar_one() == 0
+
+
+@needs_postgres
+def test_a_tasks_one_skill_becomes_its_skill_list_and_back(pg_server) -> None:
+    with fresh_database(pg_server) as url:
+        config = alembic_config(url)
+        command.upgrade(config, "twin_0010")
+        engine = create_engine(url, poolclass=NullPool)
+        insert = (
+            "INSERT INTO twin.fm_task (id, owner, name, skill, reasoning_level, created_at, updated_at) "
+            "VALUES (:id, 'sup', :name, :skill, 'Medium', now(), now())"
+        )
+        with engine.begin() as connection:
+            connection.execute(text(insert), {"id": uuid.uuid4(), "name": "with", "skill": "shift_pulse"})
+            connection.execute(text(insert), {"id": uuid.uuid4(), "name": "without", "skill": None})
+        command.upgrade(config, "head")
+        read = "SELECT name, skills, revision FROM twin.fm_task ORDER BY name"
+        with engine.connect() as connection:
+            assert [tuple(r) for r in connection.execute(text(read))] == [
+                ("with", [{"slug": "shift_pulse", "version": None}], 1),
+                ("without", [], 1),
+            ]
+        command.downgrade(config, "-1")
+        with engine.connect() as connection:
+            rows = connection.execute(text("SELECT name, skill FROM twin.fm_task ORDER BY name")).all()
+        engine.dispose()
+        assert [tuple(r) for r in rows] == [("with", "shift_pulse"), ("without", None)]
+
+
+@needs_postgres
+def test_a_published_skill_version_is_only_ever_superseded(store) -> None:
+    from services import fm_skills
+
+    skill = fm_skills.list_skills(store, "quick").skills[0]
+    key = {"id": skill.id}
+    refused = (
+        "UPDATE twin.fm_skill_version SET body = 'x' WHERE skill_id = :id",
+        "UPDATE twin.fm_skill_version SET status = 'superseded', body = 'x' WHERE skill_id = :id",
+        "UPDATE twin.fm_skill_version SET status = 'draft' WHERE skill_id = :id",
+        "DELETE FROM twin.fm_skill_version WHERE skill_id = :id",
+    )
+    for sql in refused:
+        with pytest.raises(IntegrityError, match="never changed"), store.engine.begin() as connection:
+            connection.execute(text(sql), key)
+    second = (
+        "INSERT INTO twin.fm_skill_version (skill_id, version, status, name, content_hash, created_by, created_at) "
+        "VALUES (:id, 9, 'published', 'x', 'h', 'x', now())"
+    )
+    with pytest.raises(IntegrityError, match="uq_fm_skill_version_published"), store.engine.begin() as connection:
+        connection.execute(text(second), key)
+    with store.engine.begin() as connection:  # superseding is the one change allowed
+        connection.execute(text("UPDATE twin.fm_skill_version SET status = 'superseded' WHERE skill_id = :id"), key)
+    assert fm_skills.get_skill(store, skill.id).published is None
 
 
 @needs_postgres

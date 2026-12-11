@@ -38,6 +38,8 @@ from data.twin.models import (
     FmConversation,
     FmFeedback,
     FmMessage,
+    FmSkill,
+    FmSkillVersion,
     FmTask,
     FmTaskRun,
     Job,
@@ -1371,7 +1373,7 @@ class FmTaskRepository(_Repository):
             summary="",
             meta=dict(meta or {}),
         )
-        if status in ("complete", "failed", "skipped"):
+        if status in ("complete", "partial", "failed", "skipped"):
             row.finished_at = now
         with self._sessions.begin() as session:
             session.add(row)
@@ -1390,13 +1392,84 @@ class FmTaskRepository(_Repository):
                 setattr(row, key, value)
             if meta:
                 row.meta = {**dict(row.meta or {}), **dict(meta)}
-            if clean.get("status") in ("complete", "failed") and row.finished_at is not None:
+            if clean.get("status") in ("complete", "partial", "failed") and row.finished_at is not None:
                 task = session.get(FmTask, row.task_id)
                 if task is not None:
                     task.last_run_at = row.finished_at
             session.flush()
             session.refresh(row)
         return row
+
+
+class FmSkillRepository(_Repository):
+    """FurnaceMind skills and their versions (``services.fm_skills``, 12 Dec 2026): reads. The writes are user writes
+    with their audit row, made by the service through ``services.audit.admin_write``."""
+
+    def list(self, collection: str, *, archived: bool = False) -> list[FmSkill]:
+        """The live skills of ``collection`` (``archived``: the archived ones instead), quick buttons in their order,
+        library skills by folder and slug."""
+        query = select(FmSkill).where(
+            FmSkill.collection == collection,
+            FmSkill.archived_at.is_not(None) if archived else FmSkill.archived_at.is_(None),
+        )
+        query = query.order_by(FmSkill.position, FmSkill.folder, FmSkill.slug)
+        with self._sessions() as session:
+            return list(session.scalars(query))
+
+    def get(self, skill_id: uuid.UUID | str) -> FmSkill | None:
+        try:
+            key = uuid.UUID(str(skill_id))
+        except ValueError:
+            return None
+        with self._sessions() as session:
+            return session.get(FmSkill, key)
+
+    def by_slug(self, collection: str, slug: str) -> FmSkill | None:
+        """The live skill of ``collection`` with ``slug``."""
+        query = select(FmSkill).where(
+            FmSkill.collection == collection, FmSkill.slug == slug, FmSkill.archived_at.is_(None)
+        )
+        with self._sessions() as session:
+            return session.scalars(query).first()
+
+    def held(self, collection: str) -> bool:
+        """Whether ``collection`` has ever held a skill (archived ones count)."""
+        query = select(FmSkill.id).where(FmSkill.collection == collection).limit(1)
+        with self._sessions() as session:
+            return session.scalars(query).first() is not None
+
+    def count(self, collection: str) -> int:
+        """Live skills of ``collection``."""
+        query = select(func.count()).where(FmSkill.collection == collection, FmSkill.archived_at.is_(None))
+        with self._sessions() as session:
+            return int(session.scalar(query) or 0)
+
+    def versions(self, skill_id: uuid.UUID | str) -> list[FmSkillVersion]:
+        """Every version of the skill, newest first."""
+        key = uuid.UUID(str(skill_id))
+        query = select(FmSkillVersion).where(FmSkillVersion.skill_id == key).order_by(FmSkillVersion.version.desc())
+        with self._sessions() as session:
+            return list(session.scalars(query))
+
+    def version(self, skill_id: uuid.UUID | str, number: int) -> FmSkillVersion | None:
+        key = uuid.UUID(str(skill_id))
+        query = select(FmSkillVersion).where(FmSkillVersion.skill_id == key, FmSkillVersion.version == int(number))
+        with self._sessions() as session:
+            return session.scalars(query).first()
+
+    def current(self, skill_ids: Iterable[uuid.UUID | str]) -> dict[uuid.UUID, dict[str, FmSkillVersion]]:
+        """The draft and the published version of each skill: ``{skill_id: {"draft": ..., "published": ...}}``."""
+        keys = [uuid.UUID(str(k)) for k in skill_ids]
+        out: dict[uuid.UUID, dict[str, FmSkillVersion]] = {k: {} for k in keys}
+        if not keys:
+            return out
+        query = select(FmSkillVersion).where(
+            FmSkillVersion.skill_id.in_(keys), FmSkillVersion.status.in_(("draft", "published"))
+        )
+        with self._sessions() as session:
+            for row in session.scalars(query):
+                out[row.skill_id][row.status] = row
+        return out
 
 
 class TwinStore:
@@ -1417,6 +1490,7 @@ class TwinStore:
         self.fm = FurnaceMindRepository(sessions)
         self.whatif = WhatIfRepository(sessions)
         self.fm_tasks = FmTaskRepository(sessions)
+        self.fm_skills = FmSkillRepository(sessions)
 
     @classmethod
     def from_url(cls, url: str | None = None, *, application_name: str = "twin") -> TwinStore | None:

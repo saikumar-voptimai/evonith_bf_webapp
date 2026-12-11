@@ -17,8 +17,10 @@
 | ``fm_message`` | Their messages in order: text and parts (tool calls and results, figures, dataset previews) | API |
 | ``fm_feedback`` | The owner's rating (up or down) and comment on an answer, with its audit row | API (SV-5.2) |
 | ``whatif_case`` | An administrator's saved what-if case (FORGE, STRATA) and its latest result | API, worker (SV-4.3) |
-| ``fm_task`` | A scheduled FurnaceMind task: instruction, quick skill, tools allowed, schedule (IST) | API |
-| ``fm_task_run`` | One run of a task: trigger, status, the conversation holding its answer | API, worker |
+| ``fm_task`` | A scheduled FurnaceMind job: its skills, instruction, tools allowed, model, schedule (IST) | API |
+| ``fm_task_run`` | One run of a job: trigger, status, the steps, the conversation holding its answer | API, worker |
+| ``fm_skill`` | A FurnaceMind skill: a quick button of the chat or a skill of the jobs' library (folder) | API |
+| ``fm_skill_version`` | Its versions: a draft, the published one (never changed), the superseded ones | API |
 
 Times are ``timestamptz`` in UTC. Columns queried by time range are indexed (``ix_<table>_<column>``). Values that are
 plotted or filtered have typed columns with the unit in the name (``k_trace`` kg/tHM); everything else of a result is
@@ -100,8 +102,13 @@ REASONING_LEVELS = ("Low", "Medium", "High")
 WHATIF_KINDS = ("forge", "strata")
 #: Server default of the JSON list columns (message parts).
 EMPTY_JSON_LIST = text("'[]'")
-#: State of a scheduled FurnaceMind task's run: waiting for the worker, answering, answered, failed, not run.
-FM_TASK_RUN_STATES = ("queued", "running", "complete", "failed", "skipped")
+#: State of a scheduled FurnaceMind job's run: waiting for the worker, answering, answered, answered with a step
+#: that failed, failed, not run.
+FM_TASK_RUN_STATES = ("queued", "running", "complete", "partial", "failed", "skipped")
+#: Where a FurnaceMind skill is used: a quick button of the chat page (at most 10) or the jobs' library (at most 20).
+FM_SKILL_COLLECTIONS = ("quick", "library")
+#: State of a skill version: being edited, in use, replaced by a later published version.
+FM_SKILL_VERSION_STATES = ("draft", "published", "superseded")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -620,10 +627,11 @@ class WhatIfCase(TwinBase):
 
 
 class FmTask(TwinBase):
-    """A scheduled FurnaceMind task (``services.fm_tasks``, 11 Dec 2026): what the agent is asked (an instruction, a
-    quick skill or both: the skill first, the instruction as the follow-up), the tools it may use, and when it runs
-    (``schedule``, IST). ``next_run_at`` is the next slot the worker's dispatcher takes (null: run by hand only, or
-    disabled). Saves and deletes write their audit row (``fm.task.save``, ``fm.task.delete``) in the same transaction.
+    """A scheduled FurnaceMind job (``services.fm_tasks``, 11-12 Dec 2026): the library skills it runs in order (each
+    a step of its own), the instruction that composes their notes (or the question alone), the tools it may use, the
+    model (``reasoning_level``: the configured profile) and when it runs (``schedule``, IST). ``next_run_at`` is the
+    next slot the worker's dispatcher takes (null: run by hand only, or disabled). Saves and deletes write their audit
+    row (``fm.task.save``, ``fm.task.delete``) in the same transaction.
     """
 
     __tablename__ = "fm_task"
@@ -634,8 +642,9 @@ class FmTask(TwinBase):
     owner_id: Mapped[str | None] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(80))
     instruction: Mapped[str] = mapped_column(Text, default="", server_default="")
-    #: Slug of a quick skill (``GET /api/fm/skills``) run first; null: the instruction alone.
-    skill: Mapped[str | None] = mapped_column(String(64))
+    #: Library skills run first, in order: ``[{"slug": "shift_pulse", "version": null}]`` (null: the latest
+    #: published version; a number pins that version).
+    skills: Mapped[list[dict[str, Any]]] = mapped_column(JSON_DOC, default=list, server_default=EMPTY_JSON_LIST)
     #: Names of the agent's tools the task may use.
     tools: Mapped[list[str]] = mapped_column(JSON_DOC, default=list, server_default=EMPTY_JSON_LIST)
     #: ``{"kind": "times", "times": ["06:15"], "days": [0, ..., 6]}``, ``{"kind": "interval", "every_hours": 4,
@@ -643,6 +652,8 @@ class FmTask(TwinBase):
     schedule: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default=EMPTY_JSON)
     reasoning_level: Mapped[str] = mapped_column(String(16))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    #: Counts the saves (1 on creation); each run records the revision it ran.
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     next_run_at: Mapped[datetime | None]
@@ -688,6 +699,96 @@ class FmTaskRun(TwinBase):
     )
 
 
+class FmSkill(TwinBase):
+    """A FurnaceMind skill (``services.fm_skills``, 12 Dec 2026): a quick button of the chat page (``collection``
+    quick, ``position`` its order) or a skill of the scheduled jobs' library (``folder``). Its text lives in its
+    versions (``FmSkillVersion``). ``slug`` names it for good (jobs and files name skills by it); one skill per slug
+    and collection is live (not archived). Changes write their audit row (``fm.skill.*``) in the same transaction.
+    """
+
+    __tablename__ = "fm_skill"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    collection: Mapped[str] = mapped_column(String(16))
+    slug: Mapped[str] = mapped_column(String(64))
+    #: Library folder (one level), empty for a quick button.
+    folder: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    #: Order of the quick buttons (ascending); 0 in the library.
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    #: Counts every change (draft saved, published, moved, archived): an edit states the revision it started from.
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    created_by: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+    #: Set when the skill is taken out of use; its slug is then free again.
+    archived_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint(_in("collection", FM_SKILL_COLLECTIONS), name="collection"),
+        Index("ix_fm_skill_updated_at", "updated_at"),
+        Index(
+            "uq_fm_skill_live_slug",
+            "collection",
+            "slug",
+            unique=True,
+            postgresql_where=text("archived_at IS NULL"),
+            sqlite_where=text("archived_at IS NULL"),
+        ),
+    )
+
+
+class FmSkillVersion(TwinBase):
+    """A version of a FurnaceMind skill: the header (name, description, button text, the plant analysis that computes
+    its numbers, the tools) and the body (Markdown: the instructions, for an analysis the note's layout). A skill has
+    at most one draft (edited in place) and one published version (the one in use); publishing supersedes the
+    previous one. On PostgreSQL a trigger refuses any change to a published or superseded version other than its
+    supersession, and the delete of any but a draft."""
+
+    __tablename__ = "fm_skill_version"
+
+    id: Mapped[int] = mapped_column(BIG_ID, Identity(), primary_key=True)
+    skill_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(f"{SCHEMA}.fm_skill.id", ondelete="CASCADE"))
+    version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(60))
+    description: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    #: Text the chat shows for a click (``{shift_date}`` and other variables filled in); empty: the name.
+    button_text: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    #: Key of the plant analysis (``agents.furnacemind.plant_skills.SKILLS``) that computes the numbers; null: the
+    #: body is the question.
+    analysis: Mapped[str | None] = mapped_column(String(32))
+    #: Names of the agent's tools the skill may use.
+    tools: Mapped[list[str]] = mapped_column(JSON_DOC, default=list, server_default=EMPTY_JSON_LIST)
+    body: Mapped[str] = mapped_column(Text, default="", server_default="")
+    #: SHA-256 of the header and body: a save that changes nothing writes nothing.
+    content_hash: Mapped[str] = mapped_column(String(64))
+    change_note: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    created_by: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime]
+    published_by: Mapped[str | None] = mapped_column(String(128))
+    published_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        UniqueConstraint("skill_id", "version"),
+        CheckConstraint(_in("status", FM_SKILL_VERSION_STATES), name="status"),
+        Index("ix_fm_skill_version_created_at", "created_at"),
+        Index(
+            "uq_fm_skill_version_draft",
+            "skill_id",
+            unique=True,
+            postgresql_where=text("status = 'draft'"),
+            sqlite_where=text("status = 'draft'"),
+        ),
+        Index(
+            "uq_fm_skill_version_published",
+            "skill_id",
+            unique=True,
+            postgresql_where=text("status = 'published'"),
+            sqlite_where=text("status = 'published'"),
+        ),
+    )
+
+
 #: Tables whose rows are written once; the migration's trigger refuses UPDATE and DELETE on PostgreSQL.
 APPEND_ONLY = ("shift_record", "plan_decision", "audit_log")
 
@@ -710,6 +811,8 @@ TIME_INDEXED = {
     "whatif_case": ("updated_at",),
     "fm_task": ("updated_at",),
     "fm_task_run": ("created_at",),
+    "fm_skill": ("updated_at",),
+    "fm_skill_version": ("created_at",),
 }
 
 

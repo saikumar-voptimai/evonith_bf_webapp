@@ -28,7 +28,7 @@ Message = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Message], Awaitable[None]]
 
-_BUFFERED = ("application/json", "application/problem+json", "text/csv", "text/plain")
+_BUFFERED = ("application/json", "application/problem+json", "text/csv", "text/plain", "text/markdown")
 
 
 def _content_type(headers: list[tuple[bytes, bytes]]) -> str:
