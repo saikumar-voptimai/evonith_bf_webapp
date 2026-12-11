@@ -185,7 +185,8 @@ def test_a_skill_turn_stores_page_7s_prompt_and_puts_its_context_in_the_system_p
         assert "shift_pulse" in state[plant_skills.CHARTS]  # the skill's chart waits for show_skill_chart
 
         stored = call(client, "op", "GET", f"/api/fm/conversations/{conversation['id']}").json()
-        assert stored["messages"][0] == question and stored["title"].startswith("SKILL: Shift Pulse")
+        # The conversation takes the skill's display text as its title, not its prompt (demo branch, 20 Nov 2026).
+        assert stored["messages"][0] == question and stored["title"].startswith("Shift Pulse")
 
 
 def test_a_skill_request_is_validated(store, plant) -> None:
