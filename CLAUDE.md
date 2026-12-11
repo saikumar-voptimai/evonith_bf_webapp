@@ -438,7 +438,9 @@ or se, and a fact whose text names a method or model is left out (`METHOD_WORDS`
 equal by `tests/test_furnacemind_skill_guard.py`, plus STRATA / FORGE / TRACE). The code's skills show whether or not
 the `furnace_mind.skills` table has rows; a row with the same slug renames or hides one, rows of the retired skills
 are ignored; `scripts/furnacemind_skills_sync.py` (dry run; `--apply` after the release is deployed) tidies the
-table. Trial Board and `lookup_plant_facts` read the register's trial list (`plant_facts.trials` / `shown_trial`:
+table. That is page 7's source only: the SPA's buttons are the published quick skills of the twin store's skill store
+(section 12, *FurnaceMind skills and scheduled jobs*), where each analysis' note layout is the skill's editable body
+(`agents/furnacemind/skill_forms.py`, the same prompts as before by default; the numbers stay in Python). Trial Board and `lookup_plant_facts` read the register's trial list (`plant_facts.trials` / `shown_trial`:
 plant wording, benefit as a Rs/tHM range, no model or validation fact); titles of the codes not on the list (Q1-Q12,
 T4, T9) go in `skills.trial_board.trial_titles`. Tests
 `tests/test_furnacemind_plant_skills.py` (synthetic data `tests/plant_skill_fakes.py`), `test_skill_registry.py`.
@@ -1395,29 +1397,64 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   mutates what it draws; the reactive figure made the effect re-run itself) and retries a failed library load once;
   `vite.config.ts` pre-bundles `plotly.js-dist-min` and `echarts` (a dependency Vite discovers later is re-optimised
   and the open tab's import answers 504 "Outdated Optimize Dep").
-- **Scheduled FurnaceMind tasks** (11 Dec 2026, branch `feature/fm-scheduled-tasks`, for the demo first; page
-  `/furnacemind/tasks`, nav *Scheduled tasks* under Furnace): a task asks FurnaceMind an instruction, runs a quick
-  skill, or both, at set times (IST times on chosen weekdays, every N hours, or on request only) with the tools it
-  allows (`services/fm_tasks.TOOLS`, 16 tools in groups; equal to `get_openai_tool_schemas()` and `SKILL_TOOLS`,
-  tested). Tables `twin.fm_task` / `twin.fm_task_run` (twin_0010); `services/fm_tasks.py` (schedule math
-  `next_run` / `describe`, presets, six templates, `save_task` / `delete_task` audited `fm.task.save` /
-  `fm.task.delete`, `dispatch`, `execute_run`); routes `api/routers/fm_tasks.py` (`/api/fm/tasks`: read user, write
-  supervisor, change owner or admin; `POST /{id}/runs` = Run now, 409 while a run goes); job kind `fm.task`
-  (`worker/kinds/fm_tasks.py`, supervisor, 900 s, one try). The worker's dispatch loop (every 30 s; `BF_WORKER_FM_TASKS=0`
-  turns it off, tests) claims each due slot once (`FmTaskRepository.claim`), skips a slot more than 30 min late or
-  one whose previous run still goes (run `skipped` with the reason), and closes a run without an end after 30 min as
-  failed. A run is a FurnaceMind conversation of the task's owner titled "Task: <name> · <IST time>": the skill turn
-  first (the task's tools and `show_skill_chart`) on the shift that closed before the run's time
-  (`fm_tasks.closed_shift`, so a 14:15 handover reads shift A; page 7 opens on the running shift), then the instruction
-  turn, through `services.furnacemind` with
-  `TurnRequest.allowed_tools` (only those tools are offered) and `system_note` (no one answers questions; times IST);
-  the agent graph refuses a real tool the turn did not offer (`graph._execute_tools`, the error goes back to the
-  model). Each run stores its summary (first 600 characters), duration, tool calls, figures, datasets and model; the
-  page shows the answer with its charts and datasets (preview CSV only: the worker held the frames) and links to the
-  conversation in FurnaceMind (`/furnacemind?c=<id>`, `FurnaceMindChat.start(openId)`). SPA `lib/fmtasks/`
-  (`tasks.ts` pure helpers, `tasks.svelte.ts` page state following `job.progress` / `job.done` of `fm.task` and
-  polling every 10 s while a run goes, `TaskEditor`, `RunAnswer`). The rail marks the most specific item
-  (`NavRail`). Tests `tests/test_services_fm_tasks.py`, `tests/test_api_fm_tasks.py`, `lib/fmtasks/tasks.test.ts`.
+- **FurnaceMind skills and scheduled jobs** (11-12 Dec 2026, branch `feature/fm-scheduled-tasks`, for the demo first;
+  the pattern of Optimus 2.O's skill versions and job runs). **Skills** (`services/fm_skills.py`, page
+  `/furnacemind/skills`, nav *Skills* under Furnace): a skill is a header (name, description, button text, an optional
+  plant analysis of the seven, the tools it may use) and a Markdown body; two collections of one store, `quick` (the
+  chat's buttons, at most 10, in order) and `library` (what jobs run, at most 20, in one level of folders), copies
+  between them by *Copy to*. Tables `twin.fm_skill` / `twin.fm_skill_version` (twin_0011): at most one draft and one
+  published version per skill, publishing supersedes the one before, a trigger keeps published versions unchanged
+  (PostgreSQL), `restore` makes a draft of an old version; every write states the skill's `base_revision` (409 when
+  it moved on) and is audited (`fm.skill.create` / `save` / `publish` / `discard` / `restore` / `archive` /
+  `unarchive` / `move` / `reorder` / `seed`); archiving a library skill a job uses is refused and names the jobs. Text
+  checks: quick buttons and analysis skills use `skill_guard.SKILL_TOOLS` only, no `METHOD_WORDS`, only the
+  variables the analysis gives (`skill_forms`, `values_for`). Files: YAML front matter + body (`to_markdown` /
+  `from_markdown`, `template_markdown`, `export_zip`, names replaced in demo); an upload whose slug is in the collection
+  becomes that skill's draft. `ensure_defaults` (API start and first read, idempotent) seeds v1 of the seven plant
+  skills in both collections (names from `SkillRegistry.available_skills()`) and three question skills in the
+  library (`handover_note`, `daily_kpi_summary`, `twin_brief`). Routes `api/routers/fm_skills.py`
+  (`/api/fm/skill-files`: read user, write supervisor; `/options`, `/template`, `/export.zip`, `/{id}`, `/history`,
+  `/versions/{n}`, `/export`, `PUT /{id}/draft`, `/publish`, `/restore/{n}`, `/archive`, `/unarchive`, `PATCH` folder,
+  `PUT /order`, `/copy`, `POST /import` with the file's text as JSON). The chat (`GET /api/fm/skills`) lists the
+  published quick skills with `version` / `editable` (the code's built-ins, read-only, without the store); a skill
+  turn records `meta.skill_version`; *Try draft* opens `/furnacemind?try=<id>&v=<n>` (supervisor). SPA
+  `lib/fmskills/` (`skills.ts`, `skills.svelte.ts`, `SkillEditor`, `SkillHistory` with a line diff against the
+  published version). **Jobs** (page `/furnacemind/tasks`, nav *Scheduled jobs*; the code keeps *task*): up to 5
+  library skills in order, each the latest published version or a pinned one (`fm_task.skills` [{slug, version}],
+  `revision`), then an instruction that combines their notes (either alone is enough), at IST times on chosen
+  weekdays, every 15 min to 1 day (`every_minutes` ∈ `INTERVAL_MINUTES`, slots from IST midnight + `minute`;
+  `every_hours` still read) or on request only, on a model of the reasoning profiles (default Medium) with the tools
+  it allows (`services/fm_tools.TOOLS`, 16 tools in groups; equal to `get_openai_tool_schemas()` and `SKILL_TOOLS`,
+  tested). Tables `twin.fm_task` / `twin.fm_task_run` (twin_0010, 0011: run status `partial`); `services/fm_tasks.py`
+  (schedule math `next_run` / `slots_between` / `describe` / `runs_per_day`, presets, seven templates naming library
+  slugs, `save_task` / `delete_task` audited `fm.task.save` / `fm.task.delete`, `dispatch`, `execute_run`); routes
+  `api/routers/fm_tasks.py` (`/api/fm/tasks`: read user, write supervisor, change owner or admin; `POST /{id}/runs` =
+  Run now, 409 while a run goes); job kind `fm.task` (`worker/kinds/fm_tasks.py`, supervisor, 1800 s, one try). The
+  worker's dispatch loop (every 30 s; `BF_WORKER_FM_TASKS=0` turns it off, tests) claims each due slot once
+  (`FmTaskRepository.claim`); of the due slots the newest runs when at most min(30 min, interval) late, the older ones
+  go into one `skipped` run naming them ("the worker was not running"), a slot whose previous run still goes is
+  skipped, and a run without an end after 40 min is closed as failed. A run (`agents/furnacemind/job_graph.py`, a
+  LangGraph: prepare → one step per skill → compose → check) is a FurnaceMind conversation of the job's owner titled
+  "Job: <name> · <IST time>": `prepare` pins the versions and stores the job's snapshot in the run; each skill step is
+  one turn on the shift that closed before the slot (`fm_tasks.closed_shift`, so a 14:15 handover reads shift A) with
+  the tools its skill names that the job allows (an analysis also `show_skill_chart`; `skill_turn_tools`); a failed
+  step leaves the run `partial` and the next step runs; `compose`
+  (an instruction, or several skills) gets the notes and the job's tools, and when it fails the notes are the answer.
+  Turns go through `services.furnacemind` with `TurnRequest.allowed_tools` (only those tools are offered; the graph
+  refuses another, `graph._execute_tools`), `system_note` (no one answers questions; step i of n; times IST) and
+  `answer_without_tools` (a turn that reaches the iteration limit gets one more call without tools,
+  `graph.FINAL_ANSWER_REQUEST`). Every model call of a job goes through `agents/llm/resilient.ResilientChat`:
+  retryable errors (`agents/llm/errors.is_retryable`: 429, 5xx, timeouts, connection, empty completions) are tried 3
+  times with 20 / 60 s pauses, then the first `fallback_models` profile that is not the job's answers once; the run
+  and each step record `retries` and `fallback_used`. Settings `config/furnacemind_jobs.yml` (retry, fallback models,
+  run budget 1500 s, note length, catch-up). Each run stores its summary (first 600 characters), duration, tool
+  calls, figures, datasets, model and steps; the page shows the steps, the answer with its charts and datasets
+  (preview CSV only: the worker held the frames) and links to the conversation in FurnaceMind (`/furnacemind?c=<id>`,
+  `FurnaceMindChat.start(openId)`). SPA `lib/fmtasks/` (`tasks.ts` pure helpers, `tasks.svelte.ts` page state
+  following `job.progress` / `job.done` of `fm.task` and polling every 10 s while a run goes, `TaskEditor` with the
+  ordered skills, tool warnings and the model, `RunAnswer` with the steps). The rail marks the most specific item
+  (`NavRail`). Tests `tests/test_services_fm_skills.py`, `test_api_fm_skills.py`, `test_services_fm_tasks.py`,
+  `test_api_fm_tasks.py`, `test_furnacemind_job_graph.py`, `lib/fmskills/skills.test.ts`, `lib/fmtasks/tasks.test.ts`.
 - Retirement of Streamlit pages (SV-6.7): `docs/retirement.md` lists per page the Svelte replacement, parity tests,
   gate, shadow use and sign-off (none retired yet; G2 / G3 pending). Retire with `retirement=Retirement(date,
   routes)` on the `AppPageDescriptor`: the page leaves the navigation, the Welcome tiles, the feedback list and
@@ -1491,8 +1528,10 @@ Nothing here changes the app outside demo mode.
   missing; `--reseed` rebuilds) copies from the normal store, anonymised: optimiser runs of 4 days, twin windows, shift
   reports and records of 10 days, leaving out shifts whose closing twin window did not evaluate (`--keep-failed` keeps
   them), stamped at the head migration; an existing store gets the tables of a later release at every `--demo` start
-  (`demo_seed.upgrade`, also `--upgrade`; its records stay). Scheduled FurnaceMind tasks run in the demo (the dispatch
-  loop is not a scheduled kind), so a task made before the presentation has answers. Times read from a SQLite store get UTC attached (`data/twin/models.py`,
+  (`demo_seed.upgrade`, also `--upgrade`; its records stay: a table whose definition changed is rebuilt with its rows,
+  `CARRY` fills a new column from the old ones, e.g. `fm_task.skills` from the retired `skill`). Scheduled FurnaceMind
+  jobs run in the demo (the dispatch loop is not a scheduled kind), so a job made before the presentation has answers;
+  the skill store is seeded on the demo store at the first read. Times read from a SQLite store get UTC attached (`data/twin/models.py`,
   `_utc_on_sqlite`). Tests `tests/test_utils_demo.py`, `frontend/src/lib/plant.test.ts`, `nav.test.ts` (demo mode).
 - Live readings (status, live model, FurnaceMind's data tools) are the plant's own, with names replaced; the numbers are
   real plant figures and prices.
