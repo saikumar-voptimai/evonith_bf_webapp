@@ -14,6 +14,7 @@ import {
 	previewRows,
 	questionText,
 	runningLabel,
+	skillLabel,
 	toolTrace,
 	type DatasetPart,
 	type Message,
@@ -163,6 +164,17 @@ describe('messages', () => {
 		});
 		expect(parseStreamEvent('{"type":"later.kind"}')).toBeNull();
 		expect(parseStreamEvent('not json')).toBeNull();
+	});
+});
+
+describe('skill questions', () => {
+	it('name a scheduled job’s library skill with its version', () => {
+		const ask = (meta: Record<string, unknown>) => message(1, [], { role: 'user', content: 'q', meta });
+		expect(skillLabel(ask({ skill: 'shift_pulse' }))).toBe('Quick skill');
+		expect(skillLabel(ask({ skill: 'shift_pulse', skill_collection: 'library', skill_version: 2 }))).toBe(
+			'Library skill v2'
+		);
+		expect(skillLabel(ask({ skill: 'x', skill_collection: 'library' }))).toBe('Library skill');
 	});
 });
 

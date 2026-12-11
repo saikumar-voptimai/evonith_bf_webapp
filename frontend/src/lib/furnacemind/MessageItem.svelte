@@ -20,6 +20,7 @@ time, duration and model, a status when the model was unavailable, and the feedb
 		isSkillQuestion,
 		messageArtifacts,
 		questionText,
+		skillLabel,
 		type ArtifactRef,
 		type Message
 	} from './furnacemind.ts';
@@ -49,7 +50,9 @@ time, duration and model, a status when the model was unavailable, and the feedb
 	<div class="question">
 		<div class="bubble">
 			{#if isSkillQuestion(message)}
-				<span class="skill"><Sparkles size={14} strokeWidth={2} aria-hidden="true" /> Quick skill</span>
+				<span class="skill"
+					><Sparkles size={14} strokeWidth={2} aria-hidden="true" /> {skillLabel(message)}</span
+				>
 			{/if}
 			<p>{questionText(message)}</p>
 		</div>

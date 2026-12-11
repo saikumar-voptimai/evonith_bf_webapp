@@ -88,6 +88,14 @@ export function isSkillQuestion(message: Message): boolean {
 	return typeof message.meta?.['skill'] === 'string';
 }
 
+/** The label of a skill question: `Quick skill`, or `Library skill v2` for a scheduled job's step. */
+export function skillLabel(message: Message): string {
+	const meta = message.meta ?? {};
+	if (meta['skill_collection'] !== 'library') return 'Quick skill';
+	const version = meta['skill_version'];
+	return typeof version === 'number' ? `Library skill v${version}` : 'Library skill';
+}
+
 export interface TraceStep {
 	call: ToolCallPart;
 	result: ToolResultPart | null;

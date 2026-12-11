@@ -121,7 +121,7 @@
 									{#if last}
 										<StatusChip size="sm" {...runStatus(last)} />
 									{/if}
-									<span>{nextText(t)}</span>
+									{#if t.next_run_at}<span>{nextText(t)}</span>{/if}
 								</span>
 							</button>
 						</li>
@@ -142,7 +142,11 @@
 				/>
 			</Panel>
 		{:else}
-			<Panel title={task.name} icon={CalendarClock} note="{task.schedule_text} · {nextText(task)}">
+			<Panel
+				title={task.name}
+				icon={CalendarClock}
+				note={task.next_run_at ? `${task.schedule_text} · ${nextText(task)}` : task.schedule_text}
+			>
 				{#snippet actions()}
 					{#if canCreate}
 						<Button
