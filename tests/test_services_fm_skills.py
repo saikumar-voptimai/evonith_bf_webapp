@@ -254,7 +254,7 @@ def test_the_template_is_a_valid_library_skill() -> None:
     parsed = svc.from_markdown(svc.template_markdown())
     assert parsed.slug == "my_kpi_summary" and parsed.collection == "library" and parsed.folder == "Reports"
     assert parsed.doc.name == "My KPI summary"
-    assert parsed.doc.tools == ["fetch_ml_data", "execute_python_plot"]
+    assert parsed.doc.tools == ["fetch_online_data", "execute_python_plot"]
     assert svc.problems("library", parsed.doc) == []
 
 
@@ -308,6 +308,24 @@ def test_a_collection_exports_as_a_zip_of_files(store) -> None:
 
 
 # --------------------------------------------------------------------------------------------------------- run
+
+
+def test_a_store_is_ready_once_it_holds_the_skill_tables(store, tmp_path, monkeypatch) -> None:
+    from data.twin.models import FmSkill
+
+    assert svc.ready(store)
+    old = sqlite_store(tmp_path / "old.db")
+    try:
+        FmSkillVersion.__table__.drop(old.engine)
+        FmSkill.__table__.drop(old.engine)
+        assert not svc.ready(old)
+        FmSkill.__table__.create(old.engine)  # the release migrates: asked again after READY_RECHECK_S
+        FmSkillVersion.__table__.create(old.engine)
+        assert not svc.ready(old)
+        monkeypatch.setattr(svc, "READY_RECHECK_S", 0.0)
+        assert svc.ready(old)
+    finally:
+        old.dispose()
 
 
 def test_a_turn_resolves_the_published_a_pinned_or_the_draft_version(store) -> None:

@@ -93,6 +93,29 @@ def test_the_quick_buttons_are_the_stores_published_quick_skills(store, plant) -
         assert client.get("/api/fm/skills").status_code == 401
 
 
+def test_a_store_without_the_skill_tables_keeps_page_7s_buttons(tmp_path, plant) -> None:
+    """A twin store a release has not migrated to twin_0011: the chat's buttons and skill turns are page 7's, the
+    skill and job routes say what is missing."""
+    from data.twin.models import FmSkill, FmSkillVersion
+
+    old = sqlite_store(tmp_path / "old.db")
+    FmSkillVersion.__table__.drop(old.engine)
+    FmSkill.__table__.drop(old.engine)
+    try:
+        with api(old, deps(fakes.ScriptedLLM(), plant)) as client:
+            body = call(client, "op", "GET", "/api/fm/skills").json()
+            assert body["source"] == "built_in" and body["skills"][0]["slug"] == "shift_pulse"
+            assert all(s["version"] is None for s in body["skills"])
+            for url in ("/api/fm/skill-files?collection=quick", "/api/fm/tasks", "/api/fm/tasks/options"):
+                r = call(client, "op", "GET", url)
+                assert r.status_code == 503 and "twin_0011" in r.json()["detail"], url
+            conversation = call(client, "op", "POST", "/api/fm/conversations", json={}).json()["id"]
+            events = ask_skill(client, conversation, "shift_pulse")
+            assert events[-1]["type"] == "message.assistant", events[-1]
+    finally:
+        old.dispose()
+
+
 def test_without_a_twin_store_the_buttons_are_page_7s(plant) -> None:
     rows = [
         SimpleNamespace(

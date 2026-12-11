@@ -56,6 +56,23 @@ def test_plot_tool_schema_exposes_no_import_contract_to_model() -> None:
     assert "preloaded df, pd, px, go, make_subplots, and np" in description
 
 
+def test_plot_code_may_name_the_frame_df_or_fm_df() -> None:
+    """The fetch tools tell the model the frame is stored as fm_df, so a model's plot code often names it so (a
+    scheduled job's KPI step, 12 Dec 2026): both names are the current frame."""
+    import pandas as pd
+
+    from agents.furnace_tools import execute_python_plot
+    from agents.furnacemind import tool_state
+
+    frame = pd.DataFrame({"fuel_rate": [550.0, 560.0]}, index=pd.date_range("2026-12-11", periods=2, freq="h"))
+    for name in ("df", "fm_df"):
+        state: dict = {"fm_df": frame}
+        with tool_state.bind(state):
+            result = execute_python_plot(f"fig = px.line({name}.reset_index(), x='index', y='fuel_rate')")
+        assert "error" not in result.lower(), result
+        assert state.get("fm_fig") is not None
+
+
 def test_default_plot_style_assigns_distinct_colors_to_plain_multiseries() -> None:
     """Plain model-generated multi-line figures should still be readable."""
     fig = _FakeFigure([None, None, None])

@@ -412,7 +412,7 @@ Thumbs up/down voting with optional text feedback on AI responses. Currently sto
 | 6 | `load_static_shift_data` | Load 8-hour shift data from static ML dataset |
 | 7 | `search_shift_history` | Semantic search on Qdrant shift summaries (384-dim) |
 | 8 | `search_knowledge_docs` | Semantic search on uploaded operator docs (1024-dim) |
-| 9 | `execute_python_plot` | Execute sandboxed Plotly code; result in `fm_fig` |
+| 9 | `execute_python_plot` | Execute sandboxed Plotly code (the current frame as `df`, also `fm_df`); result in `fm_fig` |
 
 Since then also `render_heatload_plot`, the live-twin tools (`agents/twin_tools.py`, section 12), `show_skill_chart`
 (shows the chart a quick skill prepared, `fm_skill_charts` of the tools' state) and `lookup_plant_facts` (the plant
@@ -1410,9 +1410,12 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   checks: quick buttons and analysis skills use `skill_guard.SKILL_TOOLS` only, no `METHOD_WORDS`, only the
   variables the analysis gives (`skill_forms`, `values_for`). Files: YAML front matter + body (`to_markdown` /
   `from_markdown`, `template_markdown`, `export_zip`, names replaced in demo); an upload whose slug is in the collection
-  becomes that skill's draft. `ensure_defaults` (API start and first read, idempotent) seeds v1 of the seven plant
+  becomes that skill's draft. `ensure_defaults` (first read of a collection, idempotent) seeds v1 of the seven plant
   skills in both collections (names from `SkillRegistry.available_skills()`) and three question skills in the
-  library (`handover_note`, `daily_kpi_summary`, `twin_brief`). Routes `api/routers/fm_skills.py`
+  library (`handover_note`, `daily_kpi_summary`: the KPIs from the live process data, means printed by the plot
+  sandbox, `twin_brief`). A store a release has not yet migrated to twin_0011 (`fm_skills.ready`, asked again each
+  minute): the chat keeps the code's buttons, `/api/fm/skill-files` and `/api/fm/tasks` answer 503
+  (`api.store.fm_skill_store`), the worker's dispatcher waits. Routes `api/routers/fm_skills.py`
   (`/api/fm/skill-files`: read user, write supervisor; `/options`, `/template`, `/export.zip`, `/{id}`, `/history`,
   `/versions/{n}`, `/export`, `PUT /{id}/draft`, `/publish`, `/restore/{n}`, `/archive`, `/unarchive`, `PATCH` folder,
   `PUT /order`, `/copy`, `POST /import` with the file's text as JSON). The chat (`GET /api/fm/skills`) lists the

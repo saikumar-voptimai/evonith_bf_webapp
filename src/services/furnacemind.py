@@ -727,10 +727,10 @@ def default_shift() -> tuple[date, str]:
 def list_skills(store: TwinStore | None = None) -> FmSkillList:
     """The quick buttons above the chat input, with the text a click shows at the default shift: the twin store's
     published quick skills (``services.fm_skills``, 12 Dec 2026); without a twin store page 7's (the skills table over
-    the code's)."""
-    if store is not None:
-        from services import fm_skills
+    the code's; also while the store lacks the skill tables, ``fm_skills.ready``)."""
+    from services import fm_skills
 
+    if store is not None and fm_skills.ready(store):
         shift_date, shift_label = default_shift()
         values = fm_skills.values_for((shift_date, shift_label))
         return FmSkillList(
@@ -970,13 +970,14 @@ def _skill_turn(
     skill: str | SkillPick, shift: tuple[date, str] | None = None, store: TwinStore | None = None
 ) -> SkillTurn:
     """The skill to run, at ``shift`` (date, label) or page 7's default shift: the twin store's version
-    (``services.fm_skills.resolve``) when there is a store, else page 7's active skill ``slug``."""
+    (``services.fm_skills.resolve``) when there is a store with the skill tables, else page 7's active skill
+    ``slug``."""
+    from services import fm_skills
+
     pick = skill if isinstance(skill, SkillPick) else SkillPick(slug=skill)
     deps = dependencies()
     resolved = None
-    if store is not None:
-        from services import fm_skills
-
+    if store is not None and fm_skills.ready(store):
         try:
             resolved = fm_skills.resolve(store, pick.collection, pick.slug, pick.version)
         except NotFound as exc:

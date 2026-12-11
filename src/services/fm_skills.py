@@ -35,7 +35,10 @@ import io
 import json
 import logging
 import re
+import threading
+import time
 import uuid
+import weakref
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -46,9 +49,10 @@ from zoneinfo import ZoneInfo
 import yaml
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 from agents.furnacemind import skill_forms
-from data.twin.models import FmSkill, FmSkillVersion
+from data.twin.models import FmSkill, FmSkillVersion, FmTask
 from data.twin.repositories import Actor, NotFound, TwinStore
 from services.fm_tools import TOOLS, ToolOption, ordered
 
@@ -1059,6 +1063,33 @@ def _file_part(value: str) -> str:
 
 # --------------------------------------------------------------------------------------------------------- run
 
+#: Seconds before a store that was not ready (not migrated, or not reachable) is asked again; ready stays ready.
+READY_RECHECK_S = 60.0
+_READY: weakref.WeakKeyDictionary[TwinStore, tuple[bool, float]] = weakref.WeakKeyDictionary()
+_READY_LOCK = threading.Lock()
+
+
+def ready(store: TwinStore) -> bool:
+    """Whether ``store`` holds the skill and job tables of ``twin_0011``. A store a release has not migrated yet
+    (``alembic -n twin upgrade head``) is not: the chat then shows the code's quick buttons, the skill and job routes
+    answer 503 and the worker's dispatcher waits. Asked again after ``READY_RECHECK_S`` until it is."""
+    now = time.monotonic()
+    with _READY_LOCK:
+        held = _READY.get(store)
+    if held is not None and (held[0] or now - held[1] < READY_RECHECK_S):
+        return held[0]
+    try:
+        with store.sessions() as session:
+            session.execute(select(FmSkillVersion.id).limit(1)).first()
+            session.execute(select(FmTask.skills).limit(1)).first()
+        ok = True
+    except (ProgrammingError, OperationalError) as exc:
+        log.info("FurnaceMind skill and job tables not available: %s", str(exc).splitlines()[0][:200])
+        ok = False
+    with _READY_LOCK:
+        _READY[store] = (ok, now)
+    return ok
+
 
 @dataclass(frozen=True)
 class ResolvedSkill:
@@ -1215,12 +1246,18 @@ LIBRARY_EXTRAS: tuple[tuple[str, str, SkillDoc], ...] = (
             name="Daily KPI summary",
             description="Fuel rate, coke rate, PCI, ETA CO and production over the last 24 hours, with a chart.",
             button_text="Daily KPI summary: {date}",
-            tools=["fetch_ml_data", "execute_python_plot"],
+            tools=["fetch_online_data", "execute_python_plot"],
             body=(
-                "Summarise the last 24 hours up to {time} IST on {date} from the hourly plant dataset: fuel rate, "
-                "coke rate, PCI, ETA CO and production, each as the mean with its unit and the change against the "
-                "24 hours before, and one chart of the hourly values. End with the one KPI to watch in the next "
-                "shift and why."
+                "Summarise the 24 hours up to {time} IST on {date} against the 24 hours before.\n\n"
+                '1. Call fetch_online_data with lookback "48h", window "1 hour" and measurement_groups '
+                '["process_params"].\n'
+                "2. Call execute_python_plot once with code that prints, for fuel_rate, coke_rate, "
+                "coal_rate_actual_value (PCI), body_etaco (ETA CO) and production_per_hour, the mean of the last 24 "
+                "rows and of the 24 rows before (df.iloc[-24:] and df.iloc[-48:-24]), and assigns fig = a line chart "
+                "of the five against time.\n"
+                "3. Write the note: each KPI's mean with its unit (fuel, coke and PCI in kg/tHM, ETA CO in %, "
+                "production in t/h) and the change against the 24 hours before, then the one KPI to watch in the "
+                "next shift and why. Use only the printed numbers."
             ),
         ),
     ),
@@ -1339,6 +1376,7 @@ __all__ = [
     "problems",
     "publish",
     "quick_buttons",
+    "ready",
     "reorder",
     "resolve",
     "restore",

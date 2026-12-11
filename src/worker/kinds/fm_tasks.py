@@ -1,13 +1,16 @@
-"""Scheduled FurnaceMind tasks in the worker (``services.fm_tasks``, 11 Dec 2026).
+"""Scheduled FurnaceMind jobs in the worker (``services.fm_tasks``, 11-12 Dec 2026; the code keeps *task*).
 
-fm.task       one run: the task's quick skill and instruction as FurnaceMind turns of its owner, in a thread (the model
-              calls and the tools' data fetches block); progress "Running the quick skill", "Answering"
-dispatch_loop every 30 s (on 30 s boundaries) the due slots of the enabled tasks are taken (``fm_tasks.dispatch``)
+fm.task       one run: the job's library skills in order, then its instruction, as FurnaceMind turns of its owner
+              (``fm_tasks.execute_run`` = the run graph of ``agents.furnacemind.job_graph``), in a thread (the model
+              calls and the tools' data fetches block); progress per step ("Step 1 of 2: Shift Pulse", "Composing
+              the answer")
+dispatch_loop every 30 s (on 30 s boundaries) the due slots of the enabled jobs are taken (``fm_tasks.dispatch``)
               and their runs submitted as ``fm.task`` jobs by ``scheduler`` with the slot as ``scheduled_for``
 
-The dispatcher runs in every worker that has a twin store unless ``BF_WORKER_FM_TASKS=0`` (the test suite); two workers
-cannot take one slot (``FmTaskRepository.claim``). A run the job cannot start (no twin store) or that stops at the time
-limit ends as failed.
+The dispatcher runs in every worker that has a twin store with the job tables (``fm_skills.ready``: a store not yet at
+``twin_0011`` is asked again each minute) unless ``BF_WORKER_FM_TASKS=0`` (the test suite); two workers cannot take one
+slot (``FmTaskRepository.claim``). A run the job cannot start (no twin store) or that stops at the time limit ends as
+failed.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import os
 import time
 from typing import Any
 
-from services import fm_tasks
+from services import fm_skills, fm_tasks
 from services.jobs import FmTaskParams, JobStore
 from services.store import twin_store
 from worker.runtime import JobContext, handles
@@ -77,7 +80,7 @@ async def dispatch_loop(ctx: dict[str, Any]) -> None:
         await asyncio.sleep(DISPATCH_S - (time.time() % DISPATCH_S))
         try:
             store = await asyncio.to_thread(twin_store, "twin-worker")
-            if store is None:
+            if store is None or not await asyncio.to_thread(fm_skills.ready, store):
                 continue
             runs = await asyncio.to_thread(fm_tasks.dispatch, store)
             for run in runs:

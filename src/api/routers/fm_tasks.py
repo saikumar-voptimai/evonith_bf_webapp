@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from api.auth import auth_state, client_address, require_role
 from api.errors import ApiError
 from api.live import job_store
-from api.store import twin_store
+from api.store import fm_skill_store
 from data.twin.repositories import Actor, NotFound, TwinStore
 from services import fm_tasks as svc
 from services import furnacemind as fm
@@ -70,7 +70,7 @@ def _actor(request: Request) -> Actor:
 
 
 @router.get("/options", response_model=svc.TaskOptions, summary="Tools, models, schedules and templates of the form")
-def options(store: Annotated[TwinStore, Depends(twin_store)]) -> svc.TaskOptions:
+def options(store: Annotated[TwinStore, Depends(fm_skill_store)]) -> svc.TaskOptions:
     """The tools a job may allow (grouped; which a plant skill's turn may use), the library skills with a published
     version, the models (reasoning profiles, the recommended one marked), the intervals, schedule presets and job
     templates."""
@@ -78,13 +78,15 @@ def options(store: Annotated[TwinStore, Depends(twin_store)]) -> svc.TaskOptions
 
 
 @router.get("", response_model=list[svc.TaskView], summary="Scheduled FurnaceMind jobs")
-def list_tasks(store: Annotated[TwinStore, Depends(twin_store)]) -> list[svc.TaskView]:
+def list_tasks(store: Annotated[TwinStore, Depends(fm_skill_store)]) -> list[svc.TaskView]:
     """Every job, by name, with its skills, its schedule in words, its next slot and its newest run."""
     return svc.list_tasks(store)
 
 
 @router.post("", response_model=svc.TaskView, status_code=201, summary="Create a job", dependencies=SUPERVISOR)
-def create_task(body: svc.TaskSave, request: Request, store: Annotated[TwinStore, Depends(twin_store)]) -> svc.TaskView:
+def create_task(
+    body: svc.TaskSave, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
+) -> svc.TaskView:
     """Each skill must be in the library with a published version (or the pinned one): 422 otherwise."""
     try:
         return svc.save_task(store, _actor(request), body, owner_id=_principal(request).user_id)
@@ -96,7 +98,7 @@ def create_task(body: svc.TaskSave, request: Request, store: Annotated[TwinStore
 def get_run(
     run_id: Annotated[int, Path(ge=1, description="Run id")],
     request: Request,
-    store: Annotated[TwinStore, Depends(twin_store)],
+    store: Annotated[TwinStore, Depends(fm_skill_store)],
 ) -> TaskRunDetail:
     """The run with its steps, the job as it ran, and the FurnaceMind conversation with the answer (charts, dataset
     previews)."""
@@ -122,7 +124,7 @@ def get_run(
 
 
 @router.get("/{task_id}", response_model=svc.TaskView, summary="A task")
-def get_task(task_id: TaskId, store: Annotated[TwinStore, Depends(twin_store)]) -> svc.TaskView:
+def get_task(task_id: TaskId, store: Annotated[TwinStore, Depends(fm_skill_store)]) -> svc.TaskView:
     try:
         return svc.get_task(store, task_id)
     except NotFound as exc:
@@ -131,7 +133,7 @@ def get_task(task_id: TaskId, store: Annotated[TwinStore, Depends(twin_store)]) 
 
 @router.put("/{task_id}", response_model=svc.TaskView, summary="Change a task", dependencies=SUPERVISOR)
 def update_task(
-    task_id: TaskId, body: svc.TaskSave, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    task_id: TaskId, body: svc.TaskSave, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.TaskView:
     """The owner or an administrator; the next slot is computed again from now."""
     try:
@@ -143,7 +145,7 @@ def update_task(
 
 
 @router.delete("/{task_id}", status_code=204, summary="Delete a task", dependencies=SUPERVISOR)
-def delete_task(task_id: TaskId, request: Request, store: Annotated[TwinStore, Depends(twin_store)]) -> Response:
+def delete_task(task_id: TaskId, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]) -> Response:
     """The owner or an administrator. The runs go with the task; their conversations stay with their owner."""
     try:
         svc.delete_task(store, _actor(request), task_id)
@@ -155,7 +157,7 @@ def delete_task(task_id: TaskId, request: Request, store: Annotated[TwinStore, D
 @router.get("/{task_id}/runs", response_model=list[svc.TaskRunView], summary="Runs of a task")
 def list_runs(
     task_id: TaskId,
-    store: Annotated[TwinStore, Depends(twin_store)],
+    store: Annotated[TwinStore, Depends(fm_skill_store)],
     limit: Annotated[int, Query(ge=1, le=100, description="Runs, count")] = svc.RUNS_SHOWN,
 ) -> list[svc.TaskRunView]:
     """Newest first, the skipped slots included."""
@@ -174,7 +176,7 @@ def list_runs(
 async def run_now(
     task_id: TaskId,
     request: Request,
-    store: Annotated[TwinStore, Depends(twin_store)],
+    store: Annotated[TwinStore, Depends(fm_skill_store)],
     jobs: Annotated[JobStore, Depends(job_store)],
 ) -> TaskRunStarted:
     """Queue a run for the worker (job ``fm.task``); 409 while the task's previous run has not ended."""

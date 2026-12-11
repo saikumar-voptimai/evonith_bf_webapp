@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from api.auth import auth_state, client_address, require_role
 from api.errors import ApiError
-from api.store import twin_store
+from api.store import fm_skill_store
 from data.twin.repositories import Actor, NotFound, TwinStore
 from services import fm_skills as svc
 
@@ -69,7 +69,7 @@ def _attachment(body: str | bytes, name: str, media_type: str) -> Response:
 
 @router.get("", response_model=svc.SkillList, summary="Skills of a collection")
 def list_skill_files(
-    store: Annotated[TwinStore, Depends(twin_store)], collection: Collection = "quick"
+    store: Annotated[TwinStore, Depends(fm_skill_store)], collection: Collection = "quick"
 ) -> svc.SkillList:
     """The collection's live skills (quick buttons in their order, the library by folder) with their published and
     draft versions, and the archived ones. The defaults are written the first time a collection is read."""
@@ -93,7 +93,7 @@ def skill_file_template() -> Response:
     summary="The skill files of a collection or a library folder",
 )
 def export_skill_files(
-    store: Annotated[TwinStore, Depends(twin_store)],
+    store: Annotated[TwinStore, Depends(fm_skill_store)],
     collection: Collection = "library",
     folder: Annotated[str | None, Query(max_length=svc.FOLDER_CHARS, description="Library folder")] = None,
 ) -> Response:
@@ -102,18 +102,18 @@ def export_skill_files(
 
 
 @router.get("/{skill_id}", response_model=svc.SkillView, summary="One skill")
-def get_skill_file(skill_id: SkillId, store: Annotated[TwinStore, Depends(twin_store)]) -> svc.SkillView:
+def get_skill_file(skill_id: SkillId, store: Annotated[TwinStore, Depends(fm_skill_store)]) -> svc.SkillView:
     return _call(svc.get_skill, store, skill_id)
 
 
 @router.get("/{skill_id}/history", response_model=svc.SkillHistory, summary="Every version of a skill")
-def skill_history(skill_id: SkillId, store: Annotated[TwinStore, Depends(twin_store)]) -> svc.SkillHistory:
+def skill_history(skill_id: SkillId, store: Annotated[TwinStore, Depends(fm_skill_store)]) -> svc.SkillHistory:
     return _call(svc.history, store, skill_id)
 
 
 @router.get("/{skill_id}/versions/{number}", response_model=svc.VersionView, summary="One version of a skill")
 def skill_version(
-    skill_id: SkillId, number: Annotated[int, Path(ge=1)], store: Annotated[TwinStore, Depends(twin_store)]
+    skill_id: SkillId, number: Annotated[int, Path(ge=1)], store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.VersionView:
     return _call(svc.version, store, skill_id, number)
 
@@ -121,7 +121,7 @@ def skill_version(
 @router.get("/{skill_id}/export", response_class=Response, responses=MARKDOWN, summary="A skill's file")
 def export_skill_file(
     skill_id: SkillId,
-    store: Annotated[TwinStore, Depends(twin_store)],
+    store: Annotated[TwinStore, Depends(fm_skill_store)],
     number: Annotated[
         int | None, Query(alias="version", ge=1, description="Default: the published, else the draft")
     ] = None,
@@ -141,7 +141,7 @@ def export_skill_file(
     "", response_model=svc.SkillView, status_code=201, dependencies=SUPERVISOR, summary="Create a skill (supervisor)"
 )
 def create_skill_file(
-    body: svc.SkillCreate, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    body: svc.SkillCreate, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.SkillView:
     """Its first version is a draft, or published at once with ``publish``. Refused (422) when the collection is
     full; a slug in use gets a number."""
@@ -152,7 +152,7 @@ def create_skill_file(
     "/import", response_model=svc.SkillView, dependencies=SUPERVISOR, summary="Upload a skill file (supervisor)"
 )
 def import_skill_file(
-    body: svc.SkillImport, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    body: svc.SkillImport, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.SkillView:
     """The file's text (the browser reads it): its slug in the collection → that skill's draft; else a new skill
     (draft). Nothing is published."""
@@ -161,14 +161,14 @@ def import_skill_file(
 
 @router.put("/order", response_model=svc.SkillList, dependencies=SUPERVISOR, summary="Order the quick buttons")
 def order_quick_buttons(
-    body: svc.SkillOrder, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    body: svc.SkillOrder, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.SkillList:
     return _call(svc.reorder, store, _actor(request), body)
 
 
 @router.put("/{skill_id}/draft", response_model=svc.SkillView, dependencies=SUPERVISOR, summary="Save the draft")
 def save_skill_draft(
-    skill_id: SkillId, body: svc.DraftSave, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    skill_id: SkillId, body: svc.DraftSave, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.SkillView:
     """Made when there is none (the next version number), else changed in place. A draft equal to the published
     version is dropped."""
@@ -179,7 +179,7 @@ def save_skill_draft(
 def discard_skill_draft(
     skill_id: SkillId,
     request: Request,
-    store: Annotated[TwinStore, Depends(twin_store)],
+    store: Annotated[TwinStore, Depends(fm_skill_store)],
     base_revision: Annotated[int, Query(ge=1)],
 ) -> svc.SkillView:
     return _call(svc.discard_draft, store, _actor(request), skill_id, svc.SkillChange(base_revision=base_revision))
@@ -187,7 +187,7 @@ def discard_skill_draft(
 
 @router.post("/{skill_id}/publish", response_model=svc.SkillView, dependencies=SUPERVISOR, summary="Publish the draft")
 def publish_skill(
-    skill_id: SkillId, body: svc.SkillChange, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    skill_id: SkillId, body: svc.SkillChange, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.SkillView:
     """The draft becomes the version in use; the version before is kept as superseded."""
     return _call(svc.publish, store, _actor(request), skill_id, body)
@@ -204,14 +204,14 @@ def restore_skill_version(
     number: Annotated[int, Path(ge=1)],
     body: svc.SkillChange,
     request: Request,
-    store: Annotated[TwinStore, Depends(twin_store)],
+    store: Annotated[TwinStore, Depends(fm_skill_store)],
 ) -> svc.SkillView:
     return _call(svc.restore, store, _actor(request), skill_id, number, body)
 
 
 @router.post("/{skill_id}/archive", response_model=svc.SkillView, dependencies=SUPERVISOR, summary="Archive a skill")
 def archive_skill(
-    skill_id: SkillId, body: svc.SkillChange, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    skill_id: SkillId, body: svc.SkillChange, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.SkillView:
     """Frees its place in the collection and its slug; refused while a scheduled job runs it."""
     return _call(svc.archive, store, _actor(request), skill_id, body)
@@ -221,14 +221,14 @@ def archive_skill(
     "/{skill_id}/unarchive", response_model=svc.SkillView, dependencies=SUPERVISOR, summary="Bring a skill back"
 )
 def unarchive_skill(
-    skill_id: SkillId, body: svc.SkillChange, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    skill_id: SkillId, body: svc.SkillChange, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.SkillView:
     return _call(svc.unarchive, store, _actor(request), skill_id, body)
 
 
 @router.patch("/{skill_id}", response_model=svc.SkillView, dependencies=SUPERVISOR, summary="Move to a folder")
 def move_skill(
-    skill_id: SkillId, body: svc.SkillMove, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    skill_id: SkillId, body: svc.SkillMove, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.SkillView:
     return _call(svc.move, store, _actor(request), skill_id, body)
 
@@ -241,7 +241,7 @@ def move_skill(
     summary="Copy to the other collection",
 )
 def copy_skill(
-    skill_id: SkillId, body: svc.SkillCopy, request: Request, store: Annotated[TwinStore, Depends(twin_store)]
+    skill_id: SkillId, body: svc.SkillCopy, request: Request, store: Annotated[TwinStore, Depends(fm_skill_store)]
 ) -> svc.SkillView:
     """A new skill in ``collection`` whose draft is the source's published version (else its draft)."""
     return _call(svc.copy_to, store, _actor(request), skill_id, body)

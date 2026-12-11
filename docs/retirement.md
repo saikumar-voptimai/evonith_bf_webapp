@@ -67,7 +67,8 @@ the name and date of the shift-team approval. "Deleted on" is retirement + 30 da
   `tests/test_services_furnacemind.py::test_reference_questions_make_the_same_tool_calls_through_page_7_and_the_api`,
   `tests/test_services_furnacemind.py::test_service_prompt_is_page_7s_prompt_without_the_user_layers`,
   `tests/test_services_furnacemind.py::test_history_window_counts_artifact_entries_like_page_7`,
-  `tests/test_api_furnacemind_page.py::test_skills_are_page_7s_built_in_ones_without_a_skill_table`,
+  `tests/test_api_furnacemind_page.py::test_without_a_twin_store_the_buttons_are_page_7s`,
+  `tests/test_api_furnacemind_page.py::test_the_quick_buttons_are_the_stores_published_quick_skills`,
   `tests/test_api_furnacemind_page.py::test_a_skill_turn_stores_page_7s_prompt_and_puts_its_context_in_the_system_prompt`,
   `tests/test_api_furnacemind_page.py::test_the_full_dataset_downloads_as_page_7s_csv_while_the_process_holds_it`,
   `tests/test_services_reports.py::test_the_report_data_equal_the_reports_tab`.

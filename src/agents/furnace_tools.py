@@ -2456,7 +2456,8 @@ def execute_python_plot(code: str) -> str:
       go            — plotly.graph_objects
       make_subplots — plotly.subplots.make_subplots
       np            — numpy
-      df            — current DataFrame (most recently fetched dataset)
+      df            — current DataFrame (most recently fetched dataset); also as fm_df, the name the
+                      fetch tools' descriptions give it (a model that writes fm_df still plots)
 
     RULES — the sandbox will reject code that violates these:
       - DO NOT use 'import', '__import__', 'open(', 'os', 'subprocess', 'sys', 'eval', 'exec'
@@ -2486,6 +2487,7 @@ def execute_python_plot(code: str) -> str:
             "px": px,
             "go": go,
             "df": df,
+            "fm_df": df,
             "np": np,
             "make_subplots": make_subplots,
             "_stdout_buf": stdout_buf,
