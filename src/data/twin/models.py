@@ -17,6 +17,8 @@
 | ``fm_message`` | Their messages in order: text and parts (tool calls and results, figures, dataset previews) | API |
 | ``fm_feedback`` | The owner's rating (up or down) and comment on an answer, with its audit row | API (SV-5.2) |
 | ``whatif_case`` | An administrator's saved what-if case (FORGE, STRATA) and its latest result | API, worker (SV-4.3) |
+| ``fm_task`` | A scheduled FurnaceMind task: instruction, quick skill, tools allowed, schedule (IST) | API |
+| ``fm_task_run`` | One run of a task: trigger, status, the conversation holding its answer | API, worker |
 
 Times are ``timestamptz`` in UTC. Columns queried by time range are indexed (``ix_<table>_<column>``). Values that are
 plotted or filtered have typed columns with the unit in the name (``k_trace`` kg/tHM); everything else of a result is
@@ -53,6 +55,7 @@ from sqlalchemy import (
     false,
     func,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -97,6 +100,8 @@ REASONING_LEVELS = ("Low", "Medium", "High")
 WHATIF_KINDS = ("forge", "strata")
 #: Server default of the JSON list columns (message parts).
 EMPTY_JSON_LIST = text("'[]'")
+#: State of a scheduled FurnaceMind task's run: waiting for the worker, answering, answered, failed, not run.
+FM_TASK_RUN_STATES = ("queued", "running", "complete", "failed", "skipped")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -614,6 +619,75 @@ class WhatIfCase(TwinBase):
     )
 
 
+class FmTask(TwinBase):
+    """A scheduled FurnaceMind task (``services.fm_tasks``, 11 Dec 2026): what the agent is asked (an instruction, a
+    quick skill or both: the skill first, the instruction as the follow-up), the tools it may use, and when it runs
+    (``schedule``, IST). ``next_run_at`` is the next slot the worker's dispatcher takes (null: run by hand only, or
+    disabled). Saves and deletes write their audit row (``fm.task.save``, ``fm.task.delete``) in the same transaction.
+    """
+
+    __tablename__ = "fm_task"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    #: Username who saved it; its runs' conversations are theirs (they can ask a follow-up).
+    owner: Mapped[str] = mapped_column(String(128))
+    owner_id: Mapped[str | None] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(80))
+    instruction: Mapped[str] = mapped_column(Text, default="", server_default="")
+    #: Slug of a quick skill (``GET /api/fm/skills``) run first; null: the instruction alone.
+    skill: Mapped[str | None] = mapped_column(String(64))
+    #: Names of the agent's tools the task may use.
+    tools: Mapped[list[str]] = mapped_column(JSON_DOC, default=list, server_default=EMPTY_JSON_LIST)
+    #: ``{"kind": "times", "times": ["06:15"], "days": [0, ..., 6]}``, ``{"kind": "interval", "every_hours": 4,
+    #: "minute": 15}`` or ``{"kind": "manual"}`` (``services.fm_tasks.TaskSchedule``).
+    schedule: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default=EMPTY_JSON)
+    reasoning_level: Mapped[str] = mapped_column(String(16))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+    next_run_at: Mapped[datetime | None]
+    last_run_at: Mapped[datetime | None]
+
+    __table_args__ = (
+        CheckConstraint(_in("reasoning_level", REASONING_LEVELS), name="reasoning_level"),
+        Index("ix_fm_task_updated_at", "updated_at"),
+        Index("ix_fm_task_next_run_at", "next_run_at"),
+    )
+
+
+class FmTaskRun(TwinBase):
+    """One run of a scheduled FurnaceMind task: by the schedule (``scheduled_for`` its slot) or by a user. The
+    answer is a FurnaceMind conversation of the task's owner (``conversation_id``); ``summary`` its first lines.
+    ``meta`` keeps the task as it ran (name, instruction, skill, tools) and the turn's figures (duration, tool calls,
+    model)."""
+
+    __tablename__ = "fm_task_run"
+
+    id: Mapped[int] = mapped_column(BIG_ID, Identity(), primary_key=True)
+    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(f"{SCHEMA}.fm_task.id", ondelete="CASCADE"))
+    trigger: Mapped[str] = mapped_column(String(16))
+    requested_by: Mapped[str] = mapped_column(String(128))
+    scheduled_for: Mapped[datetime | None]
+    created_at: Mapped[datetime]
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    status: Mapped[str] = mapped_column(String(16))
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(f"{SCHEMA}.fm_conversation.id", ondelete="SET NULL")
+    )
+    job_id: Mapped[str | None] = mapped_column(String(64))
+    summary: Mapped[str] = mapped_column(Text, default="", server_default="")
+    error: Mapped[str | None] = mapped_column(Text)
+    meta: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default=EMPTY_JSON)
+
+    __table_args__ = (
+        CheckConstraint(_in("trigger", RUN_TRIGGERS), name="trigger"),
+        CheckConstraint(_in("status", FM_TASK_RUN_STATES), name="status"),
+        Index("ix_fm_task_run_created_at", "created_at"),
+        Index("ix_fm_task_run_task_id_created_at", "task_id", "created_at"),
+    )
+
+
 #: Tables whose rows are written once; the migration's trigger refuses UPDATE and DELETE on PostgreSQL.
 APPEND_ONLY = ("shift_record", "plan_decision", "audit_log")
 
@@ -634,6 +708,8 @@ TIME_INDEXED = {
     "fm_message": ("created_at",),
     "fm_feedback": ("updated_at",),
     "whatif_case": ("updated_at",),
+    "fm_task": ("updated_at",),
+    "fm_task_run": ("created_at",),
 }
 
 

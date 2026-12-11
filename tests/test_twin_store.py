@@ -46,11 +46,14 @@ TABLES = (
     "optimiser_commentary",
     "fm_feedback",
     "whatif_case",
+    "fm_task",
+    "fm_task_run",
 )
 FM_TABLES = {"fm_conversation", "fm_message"}  # twin_0006 (SV-5.1)
 COMMENTARY = {"optimiser_commentary"}  # twin_0007 (SV-3.2)
 FEEDBACK = {"fm_feedback"}  # twin_0008 (SV-5.2)
 WHATIF = {"whatif_case"}  # twin_0009 (SV-4.3)
+FM_TASKS = {"fm_task", "fm_task_run"}  # twin_0010 (scheduled FurnaceMind tasks)
 T0 = datetime(2026, 10, 27, 0, 30, tzinfo=UTC)  # 06:00 IST, start of shift A
 H = timedelta(hours=1)
 ALICE = Actor("alice", "admin", "10.0.0.5")
@@ -112,35 +115,38 @@ def test_migration_upgrades_downgrades_and_upgrades_again(pg_server) -> None:
         config = alembic_config(url)
         command.upgrade(config, "head")
         assert twin_tables(url) == {*TABLES, "alembic_version"}
-        assert TwinStore.from_url(url).revision() == "twin_0009"
+        assert TwinStore.from_url(url).revision() == "twin_0010"
         assert {"scheduled_for", "run_s"} <= job_columns(url)
         assert {"before", "after"} <= job_columns(url, "audit_log")
 
+        command.downgrade(config, "-1")  # twin_0010: the scheduled FurnaceMind tasks and their runs
+        assert TwinStore.from_url(url).revision() == "twin_0009"
+        before_0010 = {*TABLES, "alembic_version"} - FM_TASKS
+        assert twin_tables(url) == before_0010
+
         command.downgrade(config, "-1")  # twin_0009: the saved what-if cases (SV-4.3)
         assert TwinStore.from_url(url).revision() == "twin_0008"
-        assert twin_tables(url) == {*TABLES, "alembic_version"} - WHATIF
+        assert twin_tables(url) == before_0010 - WHATIF
 
         command.downgrade(config, "-1")  # twin_0008: the feedback on FurnaceMind answers (SV-5.2)
         assert TwinStore.from_url(url).revision() == "twin_0007"
-        assert twin_tables(url) == {*TABLES, "alembic_version"} - WHATIF - FEEDBACK
+        assert twin_tables(url) == before_0010 - WHATIF - FEEDBACK
 
         command.downgrade(config, "-1")  # twin_0007: the optimiser commentaries (SV-3.2)
         assert TwinStore.from_url(url).revision() == "twin_0006"
-        assert twin_tables(url) == {*TABLES, "alembic_version"} - WHATIF - FEEDBACK - COMMENTARY
+        assert twin_tables(url) == before_0010 - WHATIF - FEEDBACK - COMMENTARY
 
         command.downgrade(config, "-1")  # twin_0006: the FurnaceMind conversations and messages (SV-5.1)
         assert TwinStore.from_url(url).revision() == "twin_0005"
-        assert twin_tables(url) == {*TABLES, "alembic_version"} - WHATIF - FEEDBACK - COMMENTARY - FM_TABLES
+        assert twin_tables(url) == before_0010 - WHATIF - FEEDBACK - COMMENTARY - FM_TABLES
 
         command.downgrade(config, "-1")  # twin_0005: the versions of the operator inputs (SV-3.1)
         assert TwinStore.from_url(url).revision() == "twin_0004"
-        assert twin_tables(url) == {*TABLES, "alembic_version"} - WHATIF - FEEDBACK - COMMENTARY - FM_TABLES - {
-            "operator_inputs"
-        }
+        assert twin_tables(url) == before_0010 - WHATIF - FEEDBACK - COMMENTARY - FM_TABLES - {"operator_inputs"}
 
         command.downgrade(config, "-1")  # twin_0004: the shift reports (SV-2.3)
         assert TwinStore.from_url(url).revision() == "twin_0003"
-        assert twin_tables(url) == {*TABLES, "alembic_version"} - WHATIF - FEEDBACK - COMMENTARY - FM_TABLES - {
+        assert twin_tables(url) == before_0010 - WHATIF - FEEDBACK - COMMENTARY - FM_TABLES - {
             "shift_report",
             "operator_inputs",
         }
@@ -151,7 +157,7 @@ def test_migration_upgrades_downgrades_and_upgrades_again(pg_server) -> None:
 
         command.downgrade(config, "-1")  # twin_0002: the slot and execution time of the jobs
         assert TwinStore.from_url(url).revision() == "twin_0001"
-        assert twin_tables(url) == {*TABLES, "alembic_version"} - WHATIF - FEEDBACK - COMMENTARY - FM_TABLES - {
+        assert twin_tables(url) == before_0010 - WHATIF - FEEDBACK - COMMENTARY - FM_TABLES - {
             "shift_report",
             "operator_inputs",
         }

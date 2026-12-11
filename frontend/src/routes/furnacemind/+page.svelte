@@ -8,9 +8,12 @@
 	 * turn completes and is stored on the server) and stops the poll timer.
 	 *
 	 * Layouts: three columns from 1600 px (conversations, chat, panels), two from 1024 px (the conversations become a
-	 * menu in the chat header), one below.
+	 * menu in the chat header), one below. `?c=<id>` opens that conversation (a scheduled task's answer).
 	 */
 	import Brain from '@lucide/svelte/icons/brain';
+	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
 	import MessagesSquare from '@lucide/svelte/icons/messages-square';
@@ -39,7 +42,7 @@
 	const chat = new FurnaceMindChat();
 
 	// start() writes state it also reads: untracked, so the effect does not restart itself (a request loop)
-	$effect(() => untrack(() => chat.start()));
+	$effect(() => untrack(() => chat.start(page.url.searchParams.get('c'))));
 
 	const EXAMPLES = [
 		'Plot the fuel rate and ETA CO of the last 3 days.',
@@ -135,6 +138,9 @@
 					onclick={() => (artifactsOpen = !artifactsOpen)}
 					aria-expanded={artifactsOpen}>Artifacts</Button
 				>
+				<a class="tasks-link" href={resolve('/furnacemind/tasks')}>
+					<CalendarClock size={15} strokeWidth={2} aria-hidden="true" /> Scheduled tasks
+				</a>
 				<label class="reasoning">
 					<span class="k">Reasoning</span>
 					<select bind:value={chat.reasoning} disabled={chat.busy}>
@@ -318,6 +324,23 @@
 />
 
 <style>
+	.tasks-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 32px;
+		padding: 0 10px;
+		border: 1px solid var(--vo-border-input);
+		border-radius: var(--vo-radius-control);
+		background: var(--vo-surface);
+		color: var(--vo-text);
+		font-size: var(--vo-fs-label);
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.tasks-link:hover {
+		background: var(--vo-bg);
+	}
 	.fm {
 		display: grid;
 		gap: var(--vo-space-4);

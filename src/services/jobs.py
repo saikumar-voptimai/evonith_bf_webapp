@@ -864,6 +864,31 @@ register(
 )
 
 
+class FmTaskParams(BaseModel):
+    """One run of a scheduled FurnaceMind task (``fm.task``, ``services.fm_tasks``)."""
+
+    model_config = {"extra": "forbid"}
+
+    run_id: int = Field(..., ge=1, description="Run of twin.fm_task_run, queued by the dispatcher or a user")
+
+
+register(
+    JobKind(
+        name="fm.task",
+        title="FurnaceMind task",
+        role="supervisor",
+        timeout_s=900,  # a quick skill's turn and the instruction's turn, each up to 8 model calls with tools
+        max_tries=1,
+        params=FmTaskParams,
+        description=(
+            "Runs a scheduled FurnaceMind task (services.fm_tasks): its quick skill and its instruction as FurnaceMind "
+            "turns of the task's owner, with the task's tools only; the answer is a FurnaceMind conversation, the run "
+            "in twin.fm_task_run. Submitted by the worker's dispatcher at the task's slots, or by a supervisor."
+        ),
+    )
+)
+
+
 class JobRecord(BaseModel):
     id: str
     kind: str

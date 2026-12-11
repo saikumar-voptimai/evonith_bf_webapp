@@ -13,6 +13,7 @@ import Blend from '@lucide/svelte/icons/blend';
 import BookOpen from '@lucide/svelte/icons/book-open';
 import Boxes from '@lucide/svelte/icons/boxes';
 import Brain from '@lucide/svelte/icons/brain';
+import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 import ChartLine from '@lucide/svelte/icons/chart-line';
 import ClipboardList from '@lucide/svelte/icons/clipboard-list';
 import Flame from '@lucide/svelte/icons/flame';
@@ -257,6 +258,16 @@ export const NAV: NavGroup[] = [
 				summary: 'Ask questions about furnace data in plain language and get tables and charts back.',
 				issue: 313,
 				legacy: 'FurnaceMind'
+			},
+			{
+				href: '/furnacemind/tasks',
+				label: 'Scheduled tasks',
+				title: 'Scheduled tasks',
+				subtitle: 'FurnaceMind runs your questions and quick skills on a schedule; read the answers here.',
+				icon: CalendarClock,
+				summary:
+					'Tasks that ask FurnaceMind a question or run a quick skill at set times, with the tools it may use, and their answers.',
+				issue: 313
 			}
 		]
 	},

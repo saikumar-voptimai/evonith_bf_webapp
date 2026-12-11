@@ -19,6 +19,7 @@ os.environ.setdefault("BF_WORKER_SKIP_SCHEDULES", "forecast.,twin.,optimiser.,ca
 os.environ.setdefault("BF_WORKER_CATCH_UP", "0")
 os.environ.setdefault("BF_LIVE_PCI", "0")                  # no InfluxDB PCI read for the optimiser's default
 os.environ.setdefault("BF_RECENT_CONTROLS", "0")          # no InfluxDB read of the optimiser's recent controls
+os.environ.setdefault("BF_WORKER_FM_TASKS", "0")  # no scheduled FurnaceMind task dispatch from a test worker
 os.environ.setdefault("BF_WORKER_LIVE_STATUS", "0")       # no InfluxDB snapshot query from a test worker's heartbeat
 # STRATA-Flow network solves one after the other; the parallel tests start their solver processes themselves.
 os.environ.setdefault("BF_STRATA_SOLVERS", "0")

@@ -2,6 +2,7 @@
 
 from worker.kinds import (  # noqa: F401
     calibration,
+    fm_tasks,
     forecasts,
     forge,
     learn,

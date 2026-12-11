@@ -170,10 +170,12 @@ export class FurnaceMindChat {
 		return this.live !== null || !!this.conversation?.running;
 	}
 
-	start(): () => void {
+	/** Load the page and open `openId` (a link from a scheduled task's answer), else the newest conversation. */
+	start(openId: string | null = null): () => void {
 		this.disposed = false;
 		void this.loadSkills();
-		void this.loadList(true);
+		void this.loadList(!openId);
+		if (openId) void this.open(openId);
 		return () => this.stop();
 	}
 

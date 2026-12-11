@@ -16,6 +16,11 @@ copied: the demo starts with none of them (the yard falls back to the operator-i
 
     python scripts/demo_seed.py                  # into src/storage/demo/twin_demo.sqlite (replaced)
     python scripts/demo_seed.py --days 4 --report-days 10 [--keep-failed]
+    python scripts/demo_seed.py --upgrade        # add the tables of a later release, keep the records
+
+A store seeded before a release that added tables (twin_0010: the scheduled FurnaceMind tasks) is brought up to date
+by ``upgrade`` (``scripts/dev.py --demo`` runs it at every start): the missing tables are created empty and the store
+is stamped at the head; what the demo holds stays.
 """
 
 from __future__ import annotations
@@ -101,7 +106,7 @@ def seed(
     keep_failed: bool = False,
 ) -> dict[str, int]:
     """Copy the recent records of ``source_url`` into a fresh store at ``target_url``; rows copied per table."""
-    from sqlalchemy import select, text
+    from sqlalchemy import select
 
     from data.twin.engine import build_engine
     from data.twin.models import TwinBase
@@ -110,10 +115,8 @@ def seed(
     target = build_engine(target_url)
     TwinBase.metadata.drop_all(target)
     TwinBase.metadata.create_all(target)
-    with target.begin() as con:  # stamped at the head, as `alembic -n twin upgrade head` would leave it
-        con.execute(text("DROP TABLE IF EXISTS alembic_version"))
-        con.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
-        con.execute(text("INSERT INTO alembic_version (version_num) VALUES (:v)"), {"v": head_revision()})
+    with target.begin() as con:
+        _stamp_head(con)
     tables = {t.name: t for t in TwinBase.metadata.sorted_tables}
     now = datetime.now(UTC)
     windows = {"days": now - timedelta(days=days), "report_days": now - timedelta(days=report_days)}
@@ -147,6 +150,36 @@ def seed(
     return copied
 
 
+def _stamp_head(con: Any) -> None:
+    """Stamp the store at the head migration, as `alembic -n twin upgrade head` would leave it."""
+    from sqlalchemy import text
+
+    con.execute(text("DROP TABLE IF EXISTS alembic_version"))
+    con.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
+    con.execute(text("INSERT INTO alembic_version (version_num) VALUES (:v)"), {"v": head_revision()})
+
+
+def upgrade(target_url: str = DEMO_URL) -> list[str]:
+    """Create the tables of ``target_url`` the code has and the store lacks, and stamp it at the head; the records
+    stay. Returns the tables created (none when the store is current)."""
+    from sqlalchemy import inspect
+
+    from data.twin.engine import build_engine
+    from data.twin.models import TwinBase
+
+    target = build_engine(target_url)
+    try:
+        present = set(inspect(target).get_table_names())
+        missing = [t.name for t in TwinBase.metadata.sorted_tables if t.name not in present]
+        if missing:
+            TwinBase.metadata.create_all(target)  # checks first: only the missing tables are created
+            with target.begin() as con:
+                _stamp_head(con)
+        return missing
+    finally:
+        target.dispose()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--days", type=int, default=4, help="twin windows and optimiser runs of the last N days")
@@ -156,7 +189,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--keep-failed", action="store_true", help="keep the shifts whose closing twin window did not evaluate"
     )
+    parser.add_argument(
+        "--upgrade", action="store_true", help="add the tables of a later release to the demo store, keep its records"
+    )
     args = parser.parse_args(argv)
+    if args.upgrade:
+        if not DEMO_DB.is_file():
+            sys.exit(f"no demo store at {DEMO_DB}: seed it first")
+        print("tables created:", ", ".join(upgrade()) or "none (the store is current)")
+        return 0
     DEMO_DB.parent.mkdir(parents=True, exist_ok=True)
     copied = seed(_source_url(), days=args.days, report_days=args.report_days, keep_failed=args.keep_failed)
     for name, n in copied.items():

@@ -54,6 +54,26 @@ def messages_for_model(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def tools_for_model(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tool schemas as the model reads them. In demo mode every ``description`` has the names replaced, as the
+    messages (``messages_for_model``); tool names, parameter names and enum values stay, since the model's calls are
+    dispatched by them. Otherwise unchanged."""
+    if not demo.enabled():
+        return tools
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                k: demo.redact_text(v) if k == "description" and isinstance(v, str) else walk(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+
+    return walk(tools)
+
+
 def _field(obj: Any, name: str) -> Any:
     """Read ``name`` from an SDK object or a dictionary (stream chunks in tests)."""
     if isinstance(obj, dict):
@@ -361,7 +381,7 @@ class OpenRouterClient:
 
         kwargs = self._base_kwargs(messages=messages, stop=stop)
         if tools:
-            kwargs["tools"] = tools
+            kwargs["tools"] = tools_for_model(tools)
             if tool_choice is not None:
                 kwargs["tool_choice"] = tool_choice
 
@@ -400,7 +420,7 @@ class OpenRouterClient:
         kwargs = self._base_kwargs(messages=messages, stop=stop)
         kwargs["stream"] = True
         if tools:
-            kwargs["tools"] = tools
+            kwargs["tools"] = tools_for_model(tools)
             if tool_choice is not None:
                 kwargs["tool_choice"] = tool_choice
         try:

@@ -22541,6 +22541,28 @@
         "title": "ScheduleAuditResponse",
         "type": "object"
       },
+      "SchedulePreset": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/TaskSchedule"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "schedule"
+        ],
+        "title": "SchedulePreset",
+        "type": "object"
+      },
       "ServiceRow": {
         "properties": {
           "age_s": {
@@ -28080,6 +28102,655 @@
         "title": "TagValue",
         "type": "object"
       },
+      "TaskOptions": {
+        "properties": {
+          "default_tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Default Tools",
+            "type": "array"
+          },
+          "interval_hours": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Interval Hours",
+            "type": "array"
+          },
+          "max_tasks": {
+            "title": "Max Tasks",
+            "type": "integer"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/SchedulePreset"
+            },
+            "title": "Presets",
+            "type": "array"
+          },
+          "reasoning_levels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasoning Levels",
+            "type": "array"
+          },
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/TaskTemplate"
+            },
+            "title": "Templates",
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolOption"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tools",
+          "default_tools",
+          "presets",
+          "templates",
+          "reasoning_levels",
+          "interval_hours",
+          "max_tasks"
+        ],
+        "title": "TaskOptions",
+        "type": "object"
+      },
+      "TaskRunDetail": {
+        "properties": {
+          "can_continue": {
+            "default": false,
+            "description": "The signed-in user owns the conversation and may ask a follow-up",
+            "title": "Can Continue",
+            "type": "boolean"
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FmConversation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The answer; null before the run has one"
+          },
+          "instruction": {
+            "default": "",
+            "description": "The instruction as the run asked it",
+            "title": "Instruction",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TaskRunView"
+          },
+          "skill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The quick skill the run started with",
+            "title": "Skill"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "tools": {
+            "description": "Tools the run was offered",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run",
+          "task_name"
+        ],
+        "title": "TaskRunDetail",
+        "type": "object"
+      },
+      "TaskRunStarted": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The worker's job of the run"
+          },
+          "run": {
+            "$ref": "#/components/schemas/TaskRunView"
+          }
+        },
+        "required": [
+          "run"
+        ],
+        "title": "TaskRunStarted",
+        "type": "object"
+      },
+      "TaskRunView": {
+        "properties": {
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FurnaceMind conversation with the answer",
+            "title": "Conversation Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "datasets": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dataset previews in the answer, count",
+            "title": "Datasets"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time the turns took, s",
+            "title": "Duration S"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "figures": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Charts in the answer, count",
+            "title": "Figures"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "scheduled_for": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The slot a scheduled run served (UTC)",
+            "title": "Scheduled For"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "complete",
+              "failed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "description": "First lines of the answer (Markdown)",
+            "title": "Summary",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tool calls of the turns, count",
+            "title": "Tool Calls"
+          },
+          "trigger": {
+            "enum": [
+              "schedule",
+              "user"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task_id",
+          "trigger",
+          "requested_by",
+          "created_at",
+          "status"
+        ],
+        "title": "TaskRunView",
+        "type": "object"
+      },
+      "TaskSave": {
+        "additionalProperties": false,
+        "description": "A task as the run form saves it.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "description": "False: the schedule is paused (a run on request still works)",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "instruction": {
+            "default": "",
+            "description": "What FurnaceMind is asked (Markdown); empty with a skill",
+            "maxLength": 4000,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name of the task",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "reasoning_level": {
+            "default": "Medium",
+            "description": "OpenRouter reasoning profile of its turns",
+            "enum": [
+              "Low",
+              "Medium",
+              "High"
+            ],
+            "title": "Reasoning Level",
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/TaskSchedule"
+          },
+          "skill": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Quick skill run first (GET /api/fm/skills slug)",
+            "title": "Skill"
+          },
+          "tools": {
+            "description": "Tools the task may use",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "TaskSave",
+        "type": "object"
+      },
+      "TaskSchedule": {
+        "additionalProperties": false,
+        "description": "When a task runs, in IST: ``times`` on ``days`` (0 = Monday), every ``every_hours`` hours at ``minute``\n(from 00:``minute``), or ``manual`` (on request only).",
+        "properties": {
+          "days": {
+            "description": "kind times: weekdays, 0 = Monday",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "every_hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind interval: hours between runs, one of (1, 2, 3, 4, 6, 8, 12, 24)",
+            "title": "Every Hours"
+          },
+          "kind": {
+            "default": "times",
+            "description": "times, interval or manual",
+            "enum": [
+              "times",
+              "interval",
+              "manual"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "minute": {
+            "default": 0,
+            "description": "kind interval: minute of the hour",
+            "maximum": 59.0,
+            "minimum": 0.0,
+            "title": "Minute",
+            "type": "integer"
+          },
+          "times": {
+            "description": "kind times: HH:MM in IST",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Times",
+            "type": "array"
+          }
+        },
+        "title": "TaskSchedule",
+        "type": "object"
+      },
+      "TaskTemplate": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "description": "False: the schedule is paused (a run on request still works)",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instruction": {
+            "default": "",
+            "description": "What FurnaceMind is asked (Markdown); empty with a skill",
+            "maxLength": 4000,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name of the task",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "description": "What the template is for",
+            "title": "Note",
+            "type": "string"
+          },
+          "reasoning_level": {
+            "default": "Medium",
+            "description": "OpenRouter reasoning profile of its turns",
+            "enum": [
+              "Low",
+              "Medium",
+              "High"
+            ],
+            "title": "Reasoning Level",
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/TaskSchedule"
+          },
+          "skill": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Quick skill run first (GET /api/fm/skills slug)",
+            "title": "Skill"
+          },
+          "tools": {
+            "description": "Tools the task may use",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "id"
+        ],
+        "title": "TaskTemplate",
+        "type": "object"
+      },
+      "TaskView": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instruction": {
+            "title": "Instruction",
+            "type": "string"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskRunView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest run"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Next slot the schedule runs (UTC); null: none",
+            "title": "Next Run At"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "reasoning_level": {
+            "enum": [
+              "Low",
+              "Medium",
+              "High"
+            ],
+            "title": "Reasoning Level",
+            "type": "string"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/TaskSchedule"
+          },
+          "schedule_text": {
+            "description": "The schedule in words",
+            "title": "Schedule Text",
+            "type": "string"
+          },
+          "skill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "owner",
+          "name",
+          "instruction",
+          "skill",
+          "tools",
+          "schedule",
+          "schedule_text",
+          "reasoning_level",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TaskView",
+        "type": "object"
+      },
       "TempRowView": {
         "properties": {
           "q1": {
@@ -28530,6 +29201,42 @@
           "name"
         ],
         "title": "ToolCallPart",
+        "type": "object"
+      },
+      "ToolOption": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "group": {
+            "description": "Group of the run form",
+            "title": "Group",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "description": "Tool name of the agent",
+            "title": "Name",
+            "type": "string"
+          },
+          "skill_turn": {
+            "description": "A quick skill's turn may use it (plant data only)",
+            "title": "Skill Turn",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "group",
+          "description",
+          "skill_turn"
+        ],
+        "title": "ToolOption",
         "type": "object"
       },
       "ToolResultPart": {
@@ -34700,6 +35407,488 @@
           }
         },
         "summary": "Quick skills",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/tasks": {
+      "get": {
+        "description": "Every task, by name, with its schedule in words, its next slot and its newest run.",
+        "operationId": "furnacemind_list_tasks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TaskView"
+                  },
+                  "title": "Response Furnacemind List Tasks",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Scheduled FurnaceMind tasks",
+        "tags": [
+          "furnacemind"
+        ]
+      },
+      "post": {
+        "operationId": "furnacemind_create_task",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Create a task",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/tasks/options": {
+      "get": {
+        "description": "The tools a task may use (grouped; which a quick skill's turn may use), schedule presets, task templates and\nreasoning levels. The quick skills are ``GET /api/fm/skills``.",
+        "operationId": "furnacemind_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Tools, schedules and templates of the run form",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/tasks/runs/{run_id}": {
+      "get": {
+        "description": "The run, the task as it ran, and the FurnaceMind conversation with the answer (charts, dataset previews).",
+        "operationId": "furnacemind_get_run",
+        "parameters": [
+          {
+            "description": "Run id",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "Run id",
+              "minimum": 1,
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "A run and its answer",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/tasks/{task_id}": {
+      "delete": {
+        "description": "The owner or an administrator. The runs go with the task; their conversations stay with their owner.",
+        "operationId": "furnacemind_delete_task",
+        "parameters": [
+          {
+            "description": "Task id (UUID)",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "description": "Task id (UUID)",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Delete a task",
+        "tags": [
+          "furnacemind"
+        ]
+      },
+      "get": {
+        "operationId": "furnacemind_get_task",
+        "parameters": [
+          {
+            "description": "Task id (UUID)",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "description": "Task id (UUID)",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "A task",
+        "tags": [
+          "furnacemind"
+        ]
+      },
+      "put": {
+        "description": "The owner or an administrator; the next slot is computed again from now.",
+        "operationId": "furnacemind_update_task",
+        "parameters": [
+          {
+            "description": "Task id (UUID)",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "description": "Task id (UUID)",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Change a task",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/tasks/{task_id}/runs": {
+      "get": {
+        "description": "Newest first, the skipped slots included.",
+        "operationId": "furnacemind_list_runs",
+        "parameters": [
+          {
+            "description": "Task id (UUID)",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "description": "Task id (UUID)",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Runs, count",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Runs, count",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TaskRunView"
+                  },
+                  "title": "Response Furnacemind List Runs",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Runs of a task",
+        "tags": [
+          "furnacemind"
+        ]
+      },
+      "post": {
+        "description": "Queue a run for the worker (job ``fm.task``); 409 while the task's previous run has not ended.",
+        "operationId": "furnacemind_run_now",
+        "parameters": [
+          {
+            "description": "Task id (UUID)",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "description": "Task id (UUID)",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskRunStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Run a task now",
         "tags": [
           "furnacemind"
         ]

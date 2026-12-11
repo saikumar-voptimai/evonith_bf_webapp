@@ -398,6 +398,28 @@ def _call_model(state: FurnaceMindGraphState) -> FurnaceMindGraphState:
     return state
 
 
+def _offered_tool_names(tools: Any) -> frozenset[str] | None:
+    """Names of the tools a turn offers the model; None when the state names none (every tool may run)."""
+    if not tools:
+        return None
+    names = set()
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        function = tool.get("function")
+        name = (function if isinstance(function, dict) else tool).get("name")
+        if name:
+            names.add(str(name))
+    return frozenset(names) or None
+
+
+def _is_tool(name: str) -> bool:
+    """Whether ``name`` is one of FurnaceMind's tools (lazy import, as ``execute_openai_tool_call``)."""
+    from agents.furnace_tools import get_openai_tool_schemas
+
+    return any(schema.get("function", {}).get("name") == name for schema in get_openai_tool_schemas())
+
+
 def _execute_tools(state: FurnaceMindGraphState) -> FurnaceMindGraphState:
     """LangGraph node that executes tool calls requested by the model.
 
@@ -418,6 +440,7 @@ def _execute_tools(state: FurnaceMindGraphState) -> FurnaceMindGraphState:
     assistant_message = state["messages"][-1]
     pending_visual_message: dict[str, Any] | None = None
     observer = state["observer"]
+    offered = _offered_tool_names(state.get("tools"))
 
     for tool_call in assistant_message.get("tool_calls", []):
         function = tool_call.get("function", {})
@@ -428,6 +451,10 @@ def _execute_tools(state: FurnaceMindGraphState) -> FurnaceMindGraphState:
 
         ok = True
         try:
+            if offered is not None and tool_name not in offered and _is_tool(tool_name):
+                # Only the tools the turn offered run (a quick skill's, a scheduled task's): the model is told so.
+                # A name that is no tool at all goes to the dispatcher, which answers "Unknown tool".
+                raise PermissionError(f"{tool_name} is not available in this turn; use the tools offered.")
             result = execute_openai_tool_call(
                 name=tool_name,
                 arguments=arguments,

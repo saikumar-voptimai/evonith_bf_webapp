@@ -90,6 +90,7 @@ const ROUTES = [
 	{ name: 'status', path: '/status', mocked: false },
 	{ name: 'reports', path: '/reports', mocked: false },
 	{ name: 'furnacemind', path: '/furnacemind', mocked: false },
+	{ name: 'furnacemind-tasks', path: '/furnacemind/tasks', mocked: false },
 	{ name: 'optimiser', path: '/optimiser', mocked: false },
 	{ name: 'admin-facts', path: '/admin/facts', mocked: false },
 	{ name: 'admin-what-if', path: '/admin/what-if', mocked: false },
@@ -690,7 +691,7 @@ try {
 		await dialog.waitFor({ state: 'hidden' });
 	});
 
-	await check('a user sees the five client pages in the rail and no model view (SV-7.2, #325)', async () => {
+	await check('a user sees the six client pages in the rail and no model view (SV-7.2, #325)', async () => {
 		auth.role = 'user';
 		try {
 			await page.setViewportSize({ width: 1366, height: 768 });
@@ -698,7 +699,14 @@ try {
 			await settle(page);
 			const rail = page.locator('nav[aria-label="Main"] .groups');
 			const labels = (await rail.getByRole('link').allInnerTexts()).map((t) => t.trim());
-			const want = ['Furnace status', 'Shift reports', 'FurnaceMind', 'Blend & Fuel Optimiser', 'Models'];
+			const want = [
+				'Furnace status',
+				'Shift reports',
+				'FurnaceMind',
+				'Scheduled tasks',
+				'Blend & Fuel Optimiser',
+				'Models'
+			];
 			expect(labels.join('|') === want.join('|'), `a user's rail is ${JSON.stringify(labels)}`);
 			// Group labels are upper-cased by CSS: compare the text content, not innerText.
 			const groups = (await rail.locator('.group-label').allTextContents()).map((t) => t.trim());

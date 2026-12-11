@@ -38,6 +38,8 @@ from data.twin.models import (
     FmConversation,
     FmFeedback,
     FmMessage,
+    FmTask,
+    FmTaskRun,
     Job,
     OperatorInputs,
     OptimiserCommentary,
@@ -1256,6 +1258,147 @@ class WhatIfRepository(_Repository):
             return True
 
 
+class FmTaskRepository(_Repository):
+    """Scheduled FurnaceMind tasks and their runs (``services.fm_tasks``, 11 Dec 2026).
+
+    Saves and deletes of a task are user writes with their audit row (``services.fm_tasks.save_task`` /
+    ``delete_task`` through ``services.audit.admin_write``); the runs are the scheduler's and the worker's and write
+    no audit row. ``claim`` moves a task's ``next_run_at`` on only when it still holds the slot read, so two
+    dispatchers cannot both take one slot."""
+
+    ACTIVE = ("queued", "running")
+
+    def list(self, *, limit: int = 200) -> list[FmTask]:
+        """Every task, by name."""
+        query = select(FmTask).order_by(FmTask.name, FmTask.created_at).limit(max(1, limit))
+        with self._sessions() as session:
+            return list(session.scalars(query))
+
+    def get(self, task_id: uuid.UUID | str) -> FmTask | None:
+        try:
+            key = uuid.UUID(str(task_id))
+        except ValueError:
+            return None
+        with self._sessions() as session:
+            return session.get(FmTask, key)
+
+    def due(self, now: datetime) -> list[FmTask]:
+        """Enabled tasks whose next slot is at or before ``now``, the oldest slot first."""
+        query = (
+            select(FmTask)
+            .where(FmTask.enabled.is_(True), FmTask.next_run_at.is_not(None), FmTask.next_run_at <= _utc(now))
+            .order_by(FmTask.next_run_at)
+        )
+        with self._sessions() as session:
+            return list(session.scalars(query))
+
+    def claim(self, task_id: uuid.UUID | str, slot: datetime, next_run_at: datetime | None) -> bool:
+        """Move the task's ``next_run_at`` from ``slot`` to ``next_run_at``; False when another dispatcher (or a save)
+        changed it first."""
+        key = uuid.UUID(str(task_id))
+        with self._sessions.begin() as session:
+            row = session.get(FmTask, key, with_for_update=True)
+            if row is None or row.next_run_at is None or _stored_utc(row.next_run_at) != _utc(slot):
+                return False
+            row.next_run_at = _utc(next_run_at)
+            return True
+
+    def runs(self, task_id: uuid.UUID | str, *, limit: int = 30) -> list[FmTaskRun]:
+        """The task's runs, newest first."""
+        key = uuid.UUID(str(task_id))
+        query = (
+            select(FmTaskRun)
+            .where(FmTaskRun.task_id == key)
+            .order_by(FmTaskRun.created_at.desc(), FmTaskRun.id.desc())
+            .limit(max(1, limit))
+        )
+        with self._sessions() as session:
+            return list(session.scalars(query))
+
+    def latest_runs(self, task_ids: Iterable[uuid.UUID | str]) -> dict[uuid.UUID, FmTaskRun]:
+        """The newest run of each task that has one."""
+        out: dict[uuid.UUID, FmTaskRun] = {}
+        with self._sessions() as session:
+            for task_id in task_ids:
+                key = uuid.UUID(str(task_id))
+                row = session.scalars(
+                    select(FmTaskRun)
+                    .where(FmTaskRun.task_id == key)
+                    .order_by(FmTaskRun.created_at.desc(), FmTaskRun.id.desc())
+                    .limit(1)
+                ).first()
+                if row is not None:
+                    out[key] = row
+        return out
+
+    def run(self, run_id: int) -> FmTaskRun | None:
+        with self._sessions() as session:
+            return session.get(FmTaskRun, int(run_id))
+
+    def active_run(self, task_id: uuid.UUID | str) -> FmTaskRun | None:
+        """A run of the task that is queued or running, if any."""
+        key = uuid.UUID(str(task_id))
+        query = (
+            select(FmTaskRun)
+            .where(FmTaskRun.task_id == key, FmTaskRun.status.in_(self.ACTIVE))
+            .order_by(FmTaskRun.created_at.desc())
+            .limit(1)
+        )
+        with self._sessions() as session:
+            return session.scalars(query).first()
+
+    def add_run(
+        self,
+        task_id: uuid.UUID | str,
+        *,
+        trigger: str,
+        requested_by: str,
+        scheduled_for: datetime | None = None,
+        status: str = "queued",
+        error: str | None = None,
+        meta: Mapping[str, Any] | None = None,
+        at: datetime | None = None,
+    ) -> FmTaskRun:
+        now = _utc(at) or utcnow()
+        row = FmTaskRun(
+            task_id=uuid.UUID(str(task_id)),
+            trigger=trigger,
+            requested_by=requested_by,
+            scheduled_for=_utc(scheduled_for),
+            created_at=now,
+            status=status,
+            error=error,
+            summary="",
+            meta=dict(meta or {}),
+        )
+        if status in ("complete", "failed", "skipped"):
+            row.finished_at = now
+        with self._sessions.begin() as session:
+            session.add(row)
+            session.flush()
+            session.refresh(row)
+        return row
+
+    def update_run(self, run_id: int, *, meta: Mapping[str, Any] | None = None, **values: Any) -> FmTaskRun | None:
+        """Change a run's columns (``meta`` is merged); a run that ends also stamps the task's ``last_run_at``."""
+        clean = _checked(FmTaskRun, values)
+        with self._sessions.begin() as session:
+            row = session.get(FmTaskRun, int(run_id), with_for_update=True)
+            if row is None:
+                return None
+            for key, value in clean.items():
+                setattr(row, key, value)
+            if meta:
+                row.meta = {**dict(row.meta or {}), **dict(meta)}
+            if clean.get("status") in ("complete", "failed") and row.finished_at is not None:
+                task = session.get(FmTask, row.task_id)
+                if task is not None:
+                    task.last_run_at = row.finished_at
+            session.flush()
+            session.refresh(row)
+        return row
+
+
 class TwinStore:
     """The repositories of the ``twin`` schema over one engine."""
 
@@ -1273,6 +1416,7 @@ class TwinStore:
         self.audit = AuditRepository(sessions)
         self.fm = FurnaceMindRepository(sessions)
         self.whatif = WhatIfRepository(sessions)
+        self.fm_tasks = FmTaskRepository(sessions)
 
     @classmethod
     def from_url(cls, url: str | None = None, *, application_name: str = "twin") -> TwinStore | None:

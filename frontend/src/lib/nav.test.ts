@@ -65,7 +65,7 @@ describe('client navigation (SV-7.2, #325)', () => {
 
 	it('shows a user the Furnace pages, the two optimisers and the digital twin as Models, in that order', () => {
 		expect(rail('user')).toEqual([
-			['Furnace', ['Furnace status', 'Shift reports', 'FurnaceMind']],
+			['Furnace', ['Furnace status', 'Shift reports', 'FurnaceMind', 'Scheduled tasks']],
 			['Optimisers', ['Blend & Fuel Optimiser']],
 			['Digital twin', ['Models']]
 		]);
@@ -160,7 +160,14 @@ describe('demo mode', () => {
 	it('leaves out the planned Models page and keeps Admin with the demo views', () => {
 		const groups = visibleGroups('admin', true);
 		const rail = groups.flatMap((g) => g.items.map((i) => i.href));
-		expect(rail).toEqual(['/status', '/reports', '/furnacemind', '/optimiser', '/admin']);
+		expect(rail).toEqual([
+			'/status',
+			'/reports',
+			'/furnacemind',
+			'/furnacemind/tasks',
+			'/optimiser',
+			'/admin'
+		]);
 		expect(groups.map((g) => g.label)).not.toContain('Digital twin');
 		const admin = groups.at(-1)?.items[0];
 		expect(admin?.children?.map((v) => v.href)).toEqual([...DEMO_ADMIN_HREFS]);
@@ -168,7 +175,7 @@ describe('demo mode', () => {
 
 	it('shows a user the operator pages only', () => {
 		const rail = visibleGroups('user', true).flatMap((g) => g.items.map((i) => i.href));
-		expect(rail).toEqual(['/status', '/reports', '/furnacemind', '/optimiser']);
+		expect(rail).toEqual(['/status', '/reports', '/furnacemind', '/furnacemind/tasks', '/optimiser']);
 	});
 
 	it('keeps the full navigation outside demo mode', () => {

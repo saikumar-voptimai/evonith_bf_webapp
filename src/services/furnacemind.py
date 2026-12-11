@@ -837,6 +837,15 @@ class TurnRequest:
     history_window: int
     resources: Mapping[str, Any]
     skill: SkillTurn | None = None
+    #: Tool names the turn may use (a scheduled task's, ``services.fm_tasks``); None: every tool of the turn.
+    allowed_tools: frozenset[str] | None = None
+    #: Rules appended to the turn's system prompt (a scheduled task's).
+    system_note: str = ""
+
+
+def _tool_name(tool: Mapping[str, Any]) -> str:
+    function = tool.get("function")
+    return str((function if isinstance(function, Mapping) else tool).get("name") or "")
 
 
 @dataclass
@@ -874,6 +883,7 @@ def begin_turn(
     reasoning_level: str | None,
     user_id: str | None,
     skill: str | None = None,
+    shift: tuple[date, str] | None = None,
     prepared: Callable[[str], _Prepared] = prepare,
 ) -> TurnRequest:
     """Reserve the conversation for one turn, prepare the agent and store the user message.
@@ -881,7 +891,8 @@ def begin_turn(
     Synchronous (agent start, database write): call it in a thread from async code. Raises ``Busy`` while a turn of
     the conversation runs, ``NotConfigured`` when the agent cannot start and ``UnknownSkill`` for a ``skill`` that is
     not active (nothing is stored then). With ``skill`` (a slug of ``list_skills``) nothing is stored here: the skill
-    runs at the start of the turn and its prompt becomes the question. The reservation ends with the turn
+    runs at the start of the turn and its prompt becomes the question; ``shift`` (IST date, label) replaces page 7's
+    shift for the shift skills (a scheduled task's closed shift). The reservation ends with the turn
     (``run_turn_sync``), or here when the turn cannot begin.
     """
     key = str(conversation.id)
@@ -891,7 +902,7 @@ def begin_turn(
         _RUNNING.add(key)
     level = reasoning_level or conversation.reasoning_level
     try:
-        skill_turn = _skill_turn(skill) if skill else None
+        skill_turn = _skill_turn(skill, shift) if skill else None
         ready = prepared(level)
         row = (
             None
@@ -915,8 +926,8 @@ def begin_turn(
     )
 
 
-def _skill_turn(slug: str) -> SkillTurn:
-    """The active skill ``slug`` (page 7's slug rules), at page 7's default shift."""
+def _skill_turn(slug: str, shift: tuple[date, str] | None = None) -> SkillTurn:
+    """The active skill ``slug`` (page 7's slug rules), at ``shift`` (date, label) or page 7's default shift."""
     deps = dependencies()
     try:
         registry = deps.skills()
@@ -927,7 +938,7 @@ def _skill_turn(slug: str) -> SkillTurn:
     definition = next((d for d in definitions if d.slug == wanted), None)
     if definition is None:
         raise UnknownSkill(slug)
-    shift_date, shift_label = default_shift()
+    shift_date, shift_label = shift or default_shift()
     return SkillTurn(registry, definition, shift_date, shift_label, deps.system_prompt)
 
 
@@ -1023,6 +1034,10 @@ def run_turn_sync(store: TwinStore, request: TurnRequest, emit: Callable[[BaseMo
             system = start_skill(store, request, state, emit)
             # A quick skill works on plant data only: no live-twin or optimiser tool (user decision 13 Nov 2026).
             tools = skill_tools(request.tools)
+        if request.allowed_tools is not None:  # a scheduled task offers its own tools only
+            tools = [dict(t) for t in tools if _tool_name(t) in request.allowed_tools]
+        if request.system_note:
+            system = f"{system}\n\n{request.system_note}"
         messages = turn_messages(store, request.conversation_id, system=system, window=request.history_window)
         observer = _StreamObserver(emit, state)
         result = run_turn(

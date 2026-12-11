@@ -880,6 +880,117 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fm/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scheduled FurnaceMind tasks
+         * @description Every task, by name, with its schedule in words, its next slot and its newest run.
+         */
+        get: operations["furnacemind_list_tasks"];
+        put?: never;
+        /** Create a task */
+        post: operations["furnacemind_create_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/tasks/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tools, schedules and templates of the run form
+         * @description The tools a task may use (grouped; which a quick skill's turn may use), schedule presets, task templates and
+         *     reasoning levels. The quick skills are ``GET /api/fm/skills``.
+         */
+        get: operations["furnacemind_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/tasks/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A run and its answer
+         * @description The run, the task as it ran, and the FurnaceMind conversation with the answer (charts, dataset previews).
+         */
+        get: operations["furnacemind_get_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/tasks/{task_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A task */
+        get: operations["furnacemind_get_task"];
+        /**
+         * Change a task
+         * @description The owner or an administrator; the next slot is computed again from now.
+         */
+        put: operations["furnacemind_update_task"];
+        post?: never;
+        /**
+         * Delete a task
+         * @description The owner or an administrator. The runs go with the task; their conversations stay with their owner.
+         */
+        delete: operations["furnacemind_delete_task"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/tasks/{task_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Runs of a task
+         * @description Newest first, the skipped slots included.
+         */
+        get: operations["furnacemind_list_runs"];
+        put?: never;
+        /**
+         * Run a task now
+         * @description Queue a run for the worker (job ``fm.task``); 409 while the task's previous run has not ended.
+         */
+        post: operations["furnacemind_run_now"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/forge/calibration": {
         parameters: {
             query?: never;
@@ -13117,6 +13228,14 @@ export interface components {
              */
             start: string;
         };
+        /** SchedulePreset */
+        SchedulePreset: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            schedule: components["schemas"]["TaskSchedule"];
+        };
         /** ServiceRow */
         ServiceRow: {
             /**
@@ -15950,6 +16069,298 @@ export interface components {
              */
             value: number | null;
         };
+        /** TaskOptions */
+        TaskOptions: {
+            /** Default Tools */
+            default_tools: string[];
+            /** Interval Hours */
+            interval_hours: number[];
+            /** Max Tasks */
+            max_tasks: number;
+            /** Presets */
+            presets: components["schemas"]["SchedulePreset"][];
+            /** Reasoning Levels */
+            reasoning_levels: string[];
+            /** Templates */
+            templates: components["schemas"]["TaskTemplate"][];
+            /** Tools */
+            tools: components["schemas"]["ToolOption"][];
+        };
+        /** TaskRunDetail */
+        TaskRunDetail: {
+            /**
+             * Can Continue
+             * @description The signed-in user owns the conversation and may ask a follow-up
+             * @default false
+             */
+            can_continue: boolean;
+            /** @description The answer; null before the run has one */
+            conversation?: components["schemas"]["FmConversation"] | null;
+            /**
+             * Instruction
+             * @description The instruction as the run asked it
+             * @default
+             */
+            instruction: string;
+            run: components["schemas"]["TaskRunView"];
+            /**
+             * Skill
+             * @description The quick skill the run started with
+             */
+            skill?: string | null;
+            /** Task Name */
+            task_name: string;
+            /**
+             * Tools
+             * @description Tools the run was offered
+             */
+            tools?: string[];
+        };
+        /** TaskRunStarted */
+        TaskRunStarted: {
+            /** @description The worker's job of the run */
+            job?: components["schemas"]["JobRecord"] | null;
+            run: components["schemas"]["TaskRunView"];
+        };
+        /** TaskRunView */
+        TaskRunView: {
+            /**
+             * Conversation Id
+             * @description FurnaceMind conversation with the answer
+             */
+            conversation_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Datasets
+             * @description Dataset previews in the answer, count
+             */
+            datasets?: number | null;
+            /**
+             * Duration S
+             * @description Time the turns took, s
+             */
+            duration_s?: number | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Figures
+             * @description Charts in the answer, count
+             */
+            figures?: number | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: number;
+            /** Job Id */
+            job_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Requested By */
+            requested_by: string;
+            /**
+             * Scheduled For
+             * @description The slot a scheduled run served (UTC)
+             */
+            scheduled_for?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "complete" | "failed" | "skipped";
+            /**
+             * Summary
+             * @description First lines of the answer (Markdown)
+             * @default
+             */
+            summary: string;
+            /** Task Id */
+            task_id: string;
+            /**
+             * Tool Calls
+             * @description Tool calls of the turns, count
+             */
+            tool_calls?: number | null;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "schedule" | "user";
+        };
+        /**
+         * TaskSave
+         * @description A task as the run form saves it.
+         */
+        TaskSave: {
+            /**
+             * Enabled
+             * @description False: the schedule is paused (a run on request still works)
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Instruction
+             * @description What FurnaceMind is asked (Markdown); empty with a skill
+             * @default
+             */
+            instruction: string;
+            /**
+             * Name
+             * @description Name of the task
+             */
+            name: string;
+            /**
+             * Reasoning Level
+             * @description OpenRouter reasoning profile of its turns
+             * @default Medium
+             * @enum {string}
+             */
+            reasoning_level: "Low" | "Medium" | "High";
+            schedule?: components["schemas"]["TaskSchedule"];
+            /**
+             * Skill
+             * @description Quick skill run first (GET /api/fm/skills slug)
+             */
+            skill?: string | null;
+            /**
+             * Tools
+             * @description Tools the task may use
+             */
+            tools?: string[];
+        };
+        /**
+         * TaskSchedule
+         * @description When a task runs, in IST: ``times`` on ``days`` (0 = Monday), every ``every_hours`` hours at ``minute``
+         *     (from 00:``minute``), or ``manual`` (on request only).
+         */
+        TaskSchedule: {
+            /**
+             * Days
+             * @description kind times: weekdays, 0 = Monday
+             */
+            days?: number[];
+            /**
+             * Every Hours
+             * @description kind interval: hours between runs, one of (1, 2, 3, 4, 6, 8, 12, 24)
+             */
+            every_hours?: number | null;
+            /**
+             * Kind
+             * @description times, interval or manual
+             * @default times
+             * @enum {string}
+             */
+            kind: "times" | "interval" | "manual";
+            /**
+             * Minute
+             * @description kind interval: minute of the hour
+             * @default 0
+             */
+            minute: number;
+            /**
+             * Times
+             * @description kind times: HH:MM in IST
+             */
+            times?: string[];
+        };
+        /** TaskTemplate */
+        TaskTemplate: {
+            /**
+             * Enabled
+             * @description False: the schedule is paused (a run on request still works)
+             * @default true
+             */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Instruction
+             * @description What FurnaceMind is asked (Markdown); empty with a skill
+             * @default
+             */
+            instruction: string;
+            /**
+             * Name
+             * @description Name of the task
+             */
+            name: string;
+            /**
+             * Note
+             * @description What the template is for
+             * @default
+             */
+            note: string;
+            /**
+             * Reasoning Level
+             * @description OpenRouter reasoning profile of its turns
+             * @default Medium
+             * @enum {string}
+             */
+            reasoning_level: "Low" | "Medium" | "High";
+            schedule?: components["schemas"]["TaskSchedule"];
+            /**
+             * Skill
+             * @description Quick skill run first (GET /api/fm/skills slug)
+             */
+            skill?: string | null;
+            /**
+             * Tools
+             * @description Tools the task may use
+             */
+            tools?: string[];
+        };
+        /** TaskView */
+        TaskView: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Instruction */
+            instruction: string;
+            /** @description The newest run */
+            last_run?: components["schemas"]["TaskRunView"] | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Next Run At
+             * @description Next slot the schedule runs (UTC); null: none
+             */
+            next_run_at?: string | null;
+            /** Owner */
+            owner: string;
+            /**
+             * Reasoning Level
+             * @enum {string}
+             */
+            reasoning_level: "Low" | "Medium" | "High";
+            schedule: components["schemas"]["TaskSchedule"];
+            /**
+             * Schedule Text
+             * @description The schedule in words
+             */
+            schedule_text: string;
+            /** Skill */
+            skill: string | null;
+            /** Tools */
+            tools: string[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** TempRowView */
         TempRowView: {
             /**
@@ -16184,6 +16595,28 @@ export interface components {
              * @enum {string}
              */
             type: "tool_call";
+        };
+        /** ToolOption */
+        ToolOption: {
+            /** Description */
+            description: string;
+            /**
+             * Group
+             * @description Group of the run form
+             */
+            group: string;
+            /** Label */
+            label: string;
+            /**
+             * Name
+             * @description Tool name of the agent
+             */
+            name: string;
+            /**
+             * Skill Turn
+             * @description A quick skill's turn may use it (plant data only)
+             */
+            skill_turn: boolean;
         };
         /** ToolResultPart */
         ToolResultPart: {
@@ -19849,6 +20282,375 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FmSkillList"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_list_tasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskView"][];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_create_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskSave"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOptions"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_get_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Run id */
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRunDetail"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_get_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task id (UUID) */
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_update_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task id (UUID) */
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskSave"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_delete_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task id (UUID) */
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_list_runs: {
+        parameters: {
+            query?: {
+                /** @description Runs, count */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Task id (UUID) */
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRunView"][];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_run_now: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task id (UUID) */
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskRunStarted"];
                 };
             };
             /** @description Client error (problem+json) */

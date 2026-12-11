@@ -1395,6 +1395,29 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   mutates what it draws; the reactive figure made the effect re-run itself) and retries a failed library load once;
   `vite.config.ts` pre-bundles `plotly.js-dist-min` and `echarts` (a dependency Vite discovers later is re-optimised
   and the open tab's import answers 504 "Outdated Optimize Dep").
+- **Scheduled FurnaceMind tasks** (11 Dec 2026, branch `feature/fm-scheduled-tasks`, for the demo first; page
+  `/furnacemind/tasks`, nav *Scheduled tasks* under Furnace): a task asks FurnaceMind an instruction, runs a quick
+  skill, or both, at set times (IST times on chosen weekdays, every N hours, or on request only) with the tools it
+  allows (`services/fm_tasks.TOOLS`, 16 tools in groups; equal to `get_openai_tool_schemas()` and `SKILL_TOOLS`,
+  tested). Tables `twin.fm_task` / `twin.fm_task_run` (twin_0010); `services/fm_tasks.py` (schedule math
+  `next_run` / `describe`, presets, six templates, `save_task` / `delete_task` audited `fm.task.save` /
+  `fm.task.delete`, `dispatch`, `execute_run`); routes `api/routers/fm_tasks.py` (`/api/fm/tasks`: read user, write
+  supervisor, change owner or admin; `POST /{id}/runs` = Run now, 409 while a run goes); job kind `fm.task`
+  (`worker/kinds/fm_tasks.py`, supervisor, 900 s, one try). The worker's dispatch loop (every 30 s; `BF_WORKER_FM_TASKS=0`
+  turns it off, tests) claims each due slot once (`FmTaskRepository.claim`), skips a slot more than 30 min late or
+  one whose previous run still goes (run `skipped` with the reason), and closes a run without an end after 30 min as
+  failed. A run is a FurnaceMind conversation of the task's owner titled "Task: <name> · <IST time>": the skill turn
+  first (the task's tools and `show_skill_chart`) on the shift that closed before the run's time
+  (`fm_tasks.closed_shift`, so a 14:15 handover reads shift A; page 7 opens on the running shift), then the instruction
+  turn, through `services.furnacemind` with
+  `TurnRequest.allowed_tools` (only those tools are offered) and `system_note` (no one answers questions; times IST);
+  the agent graph refuses a real tool the turn did not offer (`graph._execute_tools`, the error goes back to the
+  model). Each run stores its summary (first 600 characters), duration, tool calls, figures, datasets and model; the
+  page shows the answer with its charts and datasets (preview CSV only: the worker held the frames) and links to the
+  conversation in FurnaceMind (`/furnacemind?c=<id>`, `FurnaceMindChat.start(openId)`). SPA `lib/fmtasks/`
+  (`tasks.ts` pure helpers, `tasks.svelte.ts` page state following `job.progress` / `job.done` of `fm.task` and
+  polling every 10 s while a run goes, `TaskEditor`, `RunAnswer`). The rail marks the most specific item
+  (`NavRail`). Tests `tests/test_services_fm_tasks.py`, `tests/test_api_fm_tasks.py`, `lib/fmtasks/tasks.test.ts`.
 - Retirement of Streamlit pages (SV-6.7): `docs/retirement.md` lists per page the Svelte replacement, parity tests,
   gate, shadow use and sign-off (none retired yet; G2 / G3 pending). Retire with `retirement=Retirement(date,
   routes)` on the `AppPageDescriptor`: the page leaves the navigation, the Welcome tiles, the feedback list and
@@ -1451,7 +1474,9 @@ Nothing here changes the app outside demo mode.
   problem+json, CSV, text, server-sent events per event), (2) to every message the LLM reads, ids included
   (`agents.llm.llm_client.messages_for_model` in `OpenRouterClient._base_kwargs`; also the FurnaceMind tool results in
   `furnace_tools.execute_openai_tool_call` and the skill question / system prompt in `services.furnacemind.start_skill`),
-  so answers, commentaries and narratives cannot repeat a name. Stored usernames show as `person` (`demo.person`).
+  so answers, commentaries and narratives cannot repeat a name; the tool schemas' descriptions too
+  (`llm_client.tools_for_model`; names and enum values stay, the dispatcher reads them). Stored usernames show as
+  `person` (`demo.person`).
 - **Labels:** `GET /api/version` carries `product`, `furnace`, `site` (outside demo `utils.demo.PLANT`, product
   V-OptimAIse), `demo`, `demo_notice`; the SPA reads them in `#lib/plant.svelte.ts` before the first page is drawn (root
   `+layout.ts`), so the build holds no plant name. In demo the product is **CoOperate** (user decision 16 Nov 2026:
@@ -1465,7 +1490,9 @@ Nothing here changes the app outside demo mode.
   reaches it; the views answer 503). `scripts/demo_seed.py` (run by `--demo` when the file is
   missing; `--reseed` rebuilds) copies from the normal store, anonymised: optimiser runs of 4 days, twin windows, shift
   reports and records of 10 days, leaving out shifts whose closing twin window did not evaluate (`--keep-failed` keeps
-  them), stamped at the head migration. Times read from a SQLite store get UTC attached (`data/twin/models.py`,
+  them), stamped at the head migration; an existing store gets the tables of a later release at every `--demo` start
+  (`demo_seed.upgrade`, also `--upgrade`; its records stay). Scheduled FurnaceMind tasks run in the demo (the dispatch
+  loop is not a scheduled kind), so a task made before the presentation has answers. Times read from a SQLite store get UTC attached (`data/twin/models.py`,
   `_utc_on_sqlite`). Tests `tests/test_utils_demo.py`, `frontend/src/lib/plant.test.ts`, `nav.test.ts` (demo mode).
 - Live readings (status, live model, FurnaceMind's data tools) are the plant's own, with names replaced; the numbers are
   real plant figures and prices.
@@ -1487,6 +1514,7 @@ Worker:     BF_REDIS_URL (API and worker), BF_WORKER_POOL, BF_WORKER_MAX_JOBS, B
             BF_WORKER_SKIP_SCHEDULES (kinds or prefixes left unscheduled; tests: forecast.,twin.,optimiser.,calibration.,learn.,report.),
             BF_WORKER_CATCH_UP (0 = no catch-up of missed slots at start; tests: 0),
             BF_WORKER_LIVE_STATUS (0 = no live furnace-status snapshots from the heartbeat; tests: 0),
+            BF_WORKER_FM_TASKS (0 = no dispatch of scheduled FurnaceMind tasks; tests: 0),
             BF_STRATA_SOLVERS (network-solver processes per STRATA-ω run; default min(8, cpus); 0 or 1 = serial; tests: 0)
 Optimiser:  BF_RECENT_CONTROLS (0 = no InfluxDB read of the recent controls, the 14-day median; tests: 0),
             BF_LIVE_PCI (0 = no live PCI default on page 11; tests: 0)

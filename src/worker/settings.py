@@ -7,7 +7,8 @@ delivery, default the longest kind limit plus 60 s; a job interrupted by a worke
 scheduled: the test suite skips ``forecast.,twin.,optimiser.,calibration.,learn.,report.``, so a test worker never
 reads plant data; such kinds can still be submitted), ``BF_WORKER_CATCH_UP`` (``0`` turns the catch-up at start off; the
 test suite sets it), ``BF_WORKER_LIVE_STATUS`` (``0`` turns the live furnace-status producer of the heartbeat off; the
-test suite sets it). Job records are archived in ``twin.jobs`` when ``BF_TWIN_DB_URL`` or ``DATABASE_URL`` is set.
+test suite sets it), ``BF_WORKER_FM_TASKS`` (``0`` turns the dispatcher of the scheduled FurnaceMind tasks off; the test
+suite sets it). Job records are archived in ``twin.jobs`` when ``BF_TWIN_DB_URL`` or ``DATABASE_URL`` is set.
 
 At start the worker runs the latest missed slot of each scheduled kind when the slot is at most 30 min old and records
 the other slots missed since its last heartbeat as skipped (``worker.runtime.catch_up``, SV-1.7).
@@ -28,6 +29,7 @@ import worker.kinds  # noqa: F401  (registers the handlers)
 from services.events import RedisEventBus
 from services.job_archive import open_job_archive
 from services.jobs import ARQ_FUNCTION, CATALOG, QUEUE_NAME, JobStore
+from worker.kinds import fm_tasks as fm_task_kind
 from worker.runtime import (
     catch_up,
     heartbeat_loop,
@@ -115,6 +117,8 @@ async def on_startup(ctx: dict[str, Any]) -> None:
     ctx["heartbeat"] = asyncio.create_task(heartbeat_loop(ctx))
     if catch_up_enabled():
         ctx["catch_up"] = asyncio.create_task(catch_up(ctx, scheduled_kinds(), since=since))
+    if fm_task_kind.dispatch_enabled():  # the scheduled FurnaceMind tasks' slots (services.fm_tasks)
+        ctx["fm_tasks"] = asyncio.create_task(fm_task_kind.dispatch_loop(ctx))
     log.info(
         "twin-worker %s started: queue %s, %d kinds, pool %d, Redis %s",
         ctx["name"],
@@ -126,7 +130,7 @@ async def on_startup(ctx: dict[str, Any]) -> None:
 
 
 async def on_shutdown(ctx: dict[str, Any]) -> None:
-    for name in ("heartbeat", "catch_up"):
+    for name in ("heartbeat", "catch_up", "fm_tasks"):
         task = ctx.get(name)
         if task is not None:
             task.cancel()

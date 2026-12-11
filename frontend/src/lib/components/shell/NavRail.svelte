@@ -43,8 +43,16 @@ scrolls and fades at the edge that has more items.
 	}: Props = $props();
 
 	const uid = $props.id();
-	const isActive = (href: string): boolean =>
+	const contains = (href: string): boolean =>
 		href === '/' ? current === '/' : current === href || current.startsWith(`${href}/`);
+	// The most specific item that contains the page: /furnacemind/tasks marks Scheduled tasks, not FurnaceMind too.
+	const activeHref = $derived(
+		groups
+			.flatMap((g) => g.items.map((i) => i.href as string))
+			.filter(contains)
+			.sort((a, b) => b.length - a.length)[0] ?? null
+	);
+	const isActive = (href: string): boolean => href === activeHref;
 
 	let list = $state<HTMLDivElement>();
 	let moreAbove = $state(false);

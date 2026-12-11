@@ -185,12 +185,12 @@ def test_furnacemind_tool_results_for_the_model(demo_on, monkeypatch):
     assert json.loads(out) == {"blend": {"source_b_clo": 13.4}, "note": "Source B CLO at the plant site"}
 
 
-def _sqlite_store(tmp_path):
+def _sqlite_store(tmp_path, name="twin.sqlite"):
     from data.twin.engine import build_engine, session_factory
     from data.twin.models import TwinBase
     from data.twin.repositories import TwinStore
 
-    engine = build_engine(f"sqlite:///{(tmp_path / 'twin.sqlite').as_posix()}")
+    engine = build_engine(f"sqlite:///{(tmp_path / name).as_posix()}")
     TwinBase.metadata.create_all(engine)
     return TwinStore(session_factory(engine), engine)
 
@@ -213,7 +213,7 @@ def test_skill_conversation_titled_by_its_label(tmp_path):
     store.dispose()
 
 
-def test_seed_head_revision_is_the_last_migration():
+def _demo_seed():
     import importlib.util
     from pathlib import Path
 
@@ -221,8 +221,39 @@ def test_seed_head_revision_is_the_last_migration():
     spec = importlib.util.spec_from_file_location("demo_seed_under_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    newest = max((path.parents[1] / "alembic" / "twin" / "versions").glob("*.py")).stem  # 20261029_twin_0009_...
+    return module, path
+
+
+def test_seed_head_revision_is_the_last_migration():
+    module, path = _demo_seed()
+    newest = max((path.parents[1] / "alembic" / "twin" / "versions").glob("*.py")).stem  # 20261211_twin_0010_...
     assert module.head_revision() == "_".join(newest.split("_")[1:3])
+
+
+def test_seed_upgrade_adds_the_missing_tables_and_keeps_the_records(tmp_path):
+    """A demo store seeded before a release that added tables gets them, empty, and the head stamp; its rows stay."""
+    from sqlalchemy import inspect, text
+
+    from data.twin.models import FmTask, FmTaskRun, TwinBase
+
+    module, _ = _demo_seed()
+    url = f"sqlite:///{(tmp_path / 'demo.sqlite').as_posix()}"
+    store = _sqlite_store(tmp_path, "demo.sqlite")
+    store.fm.create(owner="op", reasoning_level="Medium")
+    with store.engine.begin() as con:  # as seeded before twin_0010
+        TwinBase.metadata.drop_all(con, tables=[FmTaskRun.__table__, FmTask.__table__])
+        con.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
+        con.execute(text("INSERT INTO alembic_version VALUES ('twin_0009')"))
+    store.dispose()
+
+    assert module.upgrade(url) == ["fm_task", "fm_task_run"]
+    assert module.upgrade(url) == []  # current: nothing to do
+    store = _sqlite_store(tmp_path, "demo.sqlite")
+    assert {"fm_task", "fm_task_run"} <= set(inspect(store.engine).get_table_names())
+    with store.engine.connect() as con:
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == module.head_revision()
+    assert len(store.fm.recent("op")) == 1 and store.fm_tasks.list() == []
+    store.dispose()
 
 
 def test_sqlite_store_gives_aware_times(tmp_path):
@@ -258,3 +289,36 @@ def test_llm_messages_unchanged_outside_demo(monkeypatch):
     monkeypatch.delenv("BF_DEMO", raising=False)
     messages = [{"role": "user", "content": "lloyds_clo at Wardha"}]
     assert messages_for_model(messages) is messages
+
+
+def test_llm_tool_descriptions_for_the_model(demo_on, monkeypatch):
+    """The tool schemas the model reads name no plant in demo mode; names, parameters and enum values stay."""
+    from agents.furnace_tools import get_openai_tool_schemas
+    from agents.llm.llm_client import tools_for_model
+
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "lookup_plant_facts",
+                "description": "The fact register of Evonith BF-02.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"ore": {"type": "string", "enum": ["lloyds_clo"], "description": "Lloyds ore"}},
+                },
+            },
+        }
+    ]
+    out = tools_for_model(tools)
+    function = out[0]["function"]
+    assert function["name"] == "lookup_plant_facts" and function["description"] == "The fact register of Demo BF-1."
+    assert function["parameters"]["properties"]["ore"] == {
+        "type": "string",
+        "enum": ["lloyds_clo"],
+        "description": "Source B ore",
+    }
+    assert tools[0]["function"]["description"] == "The fact register of Evonith BF-02."  # the caller's list stays
+    text = json.dumps(tools_for_model(get_openai_tool_schemas())).lower()
+    assert not [name for name in SENSITIVE if name in text]
+    monkeypatch.delenv("BF_DEMO", raising=False)
+    assert tools_for_model(tools) is tools
