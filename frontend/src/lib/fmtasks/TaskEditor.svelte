@@ -1,27 +1,37 @@
 <!--
 @component
-Form of a scheduled task in a drawer: a template to start from (new tasks), the name, what FurnaceMind is asked, an
-optional quick skill, the tools the agent may use, when it runs (times on chosen weekdays, every N hours, or on
-request only), the reasoning level and whether the schedule is on. Mount it when the form opens; it starts from
-`task` (a change) or an empty draft (a new task).
+Form of a scheduled job in a drawer: a template to start from (new jobs), the name, the library skills it runs in
+order (each the latest published version or a pinned one), what FurnaceMind is then asked, the tools the agent may
+use, when it runs (times on chosen weekdays, every 15 min to 1 day, or on request only), the model and whether the
+schedule is on. Mount it when the form opens; it starts from `task` (a change) or an empty draft (a new job).
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { resolve } from '$app/paths';
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Plus from '@lucide/svelte/icons/plus';
 	import X from '@lucide/svelte/icons/x';
 	import Button from '#lib/components/Button.svelte';
 	import Dialog from '#lib/components/Dialog.svelte';
-	import type { SkillList } from '#lib/furnacemind/furnacemind.ts';
 	import {
 		draftFrom,
 		draftProblems,
 		emptyDraft,
+		intervalText,
+		libraryFolders,
+		modelLabel,
+		moveSkill,
 		normaliseTime,
-		skillIgnores,
+		runsPerDay,
+		runsText,
+		spanText,
+		toolGaps,
 		toolGroups,
 		toSave,
 		WEEKDAYS,
 		withSchedule,
+		withSkillTools,
 		type Draft,
 		type Task,
 		type TaskOptions,
@@ -29,36 +39,43 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 	} from './tasks.ts';
 
 	interface Props {
-		/** The task changed; null: a new task. */
+		/** The job changed; null: a new job. */
 		task: Task | null;
 		options: TaskOptions;
-		skills: SkillList | null;
 		saving: boolean;
 		error: string | null;
 		onsave: (body: TaskSave) => void;
 		onclose: () => void;
 	}
 
-	let { task, options, skills, saving, error, onsave, onclose }: Props = $props();
+	let { task, options, saving, error, onsave, onclose }: Props = $props();
 
 	const uid = $props.id();
 	const KINDS = [
 		['times', 'At set times'],
-		['interval', 'Every few hours'],
+		['interval', 'At an interval'],
 		['manual', 'On request only']
 	] as const;
 	let draft = $state<Draft>(untrack(() => (task ? draftFrom(task, options) : emptyDraft(options))));
 	let template = $state('');
 	let newTime = $state('');
 	let timeError = $state<string | null>(null);
+	let pick = $state('');
 	let tried = $state(false);
 
-	const problems = $derived(draftProblems(draft));
+	const problems = $derived(draftProblems(draft, options.max_skills));
 	const groups = $derived(toolGroups(options.tools));
-	const ignored = $derived(skillIgnores(draft, options.tools));
-	const skillList = $derived(skills?.skills ?? []);
-	const chosenSkill = $derived(skillList.find((s) => s.slug === draft.skill) ?? null);
+	const folders = $derived(libraryFolders(options.library));
+	const gaps = $derived(toolGaps(draft, options.library, options.tools));
+	const perDay = $derived(runsPerDay(draft));
 	const templateNote = $derived(options.templates.find((t) => t.id === template)?.note ?? '');
+	const fallback = $derived(options.fallback_models.find((m) => m !== draft.reasoning) ?? null);
+	const chosenModel = $derived(options.models.find((m) => m.key === draft.reasoning) ?? null);
+	const lastMinute = $derived(Math.min(59, draft.everyMinutes - 1));
+
+	function librarySkill(slug: string) {
+		return options.library.find((s) => s.slug === slug) ?? null;
+	}
 
 	function useTemplate(id: string): void {
 		template = id;
@@ -93,6 +110,20 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 		draft.tools = on ? [...new Set([...draft.tools, name])] : draft.tools.filter((t) => t !== name);
 	}
 
+	/** Add the picked skill at the end, with the tools it names (the job may untick them). */
+	function addSkill(): void {
+		if (!pick || draft.skills.some((s) => s.slug === pick)) return;
+		const skills = [...draft.skills, { slug: pick, version: null }];
+		draft = { ...draft, skills, tools: withSkillTools({ skills, tools: draft.tools }, options.library) };
+		pick = '';
+	}
+
+	function setVersion(index: number, value: string): void {
+		draft.skills = draft.skills.map((s, i) =>
+			i === index ? { ...s, version: value ? Number(value) : null } : s
+		);
+	}
+
 	function submit(event: SubmitEvent): void {
 		event.preventDefault();
 		tried = true;
@@ -106,8 +137,8 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 	variant="drawer"
 	side="right"
 	size="lg"
-	title={task ? `Change “${task.name}”` : 'New scheduled task'}
-	description="FurnaceMind runs the task at the times you set, with the tools you allow, and keeps every answer."
+	title={task ? `Change “${task.name}”` : 'New scheduled job'}
+	description="FurnaceMind runs the job’s skills in order at the times you set, then answers its instruction, with the tools you allow. Every answer is kept."
 	{onclose}
 >
 	<form id="{uid}-form" class="form" onsubmit={submit} novalidate>
@@ -133,33 +164,111 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 			<input type="text" maxlength="80" bind:value={draft.name} placeholder="e.g. Shift handover brief" />
 		</label>
 
-		<label class="field">
-			<span class="k">Quick skill (optional)</span>
-			<select bind:value={draft.skill}>
-				<option value="">None: answer the instruction only</option>
-				{#each skillList as s (s.slug)}
-					<option value={s.slug}>{s.name}</option>
-				{/each}
-				{#if draft.skill && !chosenSkill}
-					<option value={draft.skill}>{draft.skill} (not offered now)</option>
-				{/if}
-			</select>
-			{#if chosenSkill}<span class="hint">{chosenSkill.description}</span>{/if}
-		</label>
+		<fieldset>
+			<legend>Skills, in the order they run</legend>
+			{#if draft.skills.length}
+				<ol class="steps">
+					{#each draft.skills as item, i (item.slug)}
+						{@const skill = librarySkill(item.slug)}
+						<li class="step">
+							<span class="n" aria-hidden="true">{i + 1}</span>
+							<span class="what">
+								<span class="name">{skill?.name ?? item.slug}</span>
+								<span class="hint">
+									{#if skill}
+										{skill.folder || 'No folder'}{skill.analysis ? ' · plant analysis' : ''}
+									{:else}
+										No published version in the library
+									{/if}
+								</span>
+							</span>
+							<select
+								aria-label="Version of {skill?.name ?? item.slug}"
+								value={item.version === null ? '' : String(item.version)}
+								onchange={(e) => setVersion(i, e.currentTarget.value)}
+							>
+								<option value="">Latest{skill ? ` (v${skill.version} now)` : ''}</option>
+								{#if skill && skill.version !== item.version}
+									<option value={String(skill.version)}>Pin v{skill.version}</option>
+								{/if}
+								{#if item.version !== null}
+									<option value={String(item.version)}>v{item.version} pinned</option>
+								{/if}
+							</select>
+							<span class="moves">
+								<Button
+									size="sm"
+									variant="ghost"
+									iconOnly
+									label="Run earlier"
+									icon={ArrowUp}
+									disabled={i === 0}
+									onclick={() => (draft.skills = moveSkill(draft.skills, i, -1))}
+								/>
+								<Button
+									size="sm"
+									variant="ghost"
+									iconOnly
+									label="Run later"
+									icon={ArrowDown}
+									disabled={i === draft.skills.length - 1}
+									onclick={() => (draft.skills = moveSkill(draft.skills, i, 1))}
+								/>
+								<Button
+									size="sm"
+									variant="ghost"
+									iconOnly
+									label="Remove {skill?.name ?? item.slug}"
+									icon={X}
+									onclick={() => (draft.skills = draft.skills.filter((_, j) => j !== i))}
+								/>
+							</span>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+			{#if draft.skills.length < options.max_skills}
+				<div class="add">
+					<select aria-label="Skill to add" bind:value={pick}>
+						<option value="">Add a skill from the library…</option>
+						{#each folders as f (f.folder)}
+							<optgroup label={f.folder || 'No folder'}>
+								{#each f.skills as s (s.slug)}
+									<option value={s.slug} disabled={draft.skills.some((x) => x.slug === s.slug)}
+										>{s.name}</option
+									>
+								{/each}
+							</optgroup>
+						{/each}
+					</select>
+					<Button size="sm" icon={Plus} disabled={!pick} onclick={addSkill}>Add</Button>
+				</div>
+			{:else}
+				<p class="hint">A job runs at most {options.max_skills} skills.</p>
+			{/if}
+			<p class="hint">
+				Each skill is one step and writes its own note; a failed step does not stop the others. Write and
+				version skills in the <a href="{resolve('/furnacemind/skills')}?in=library">skill library</a>.
+			</p>
+		</fieldset>
 
 		<label class="field">
-			<span class="k">{draft.skill ? 'Then ask (optional)' : 'What FurnaceMind is asked'}</span>
+			<span class="k">{draft.skills.length ? 'Then ask (optional)' : 'What FurnaceMind is asked'}</span>
 			<textarea
 				rows="5"
 				maxlength="4000"
 				bind:value={draft.instruction}
-				placeholder={draft.skill
-					? 'A follow-up on the skill’s note, e.g. “List the three actions for the next shift.”'
+				placeholder={draft.skills.length
+					? 'How to combine the skills’ notes, e.g. “Write one handover note: the three actions for the next shift first.”'
 					: 'e.g. “Compare the fuel rate, ETA CO and production of the last shift with the week before, and plot them.”'}
 			></textarea>
-			<span class="hint"
-				>The run has no one to answer questions: say what to look at, over which period, and what to show.</span
-			>
+			<span class="hint">
+				{#if draft.skills.length > 1 && !draft.instruction.trim()}
+					Left empty, FurnaceMind combines the notes into one answer.
+				{:else}
+					The run has no one to answer questions: say what to look at, over which period, and what to show.
+				{/if}
+			</span>
 		</label>
 
 		<fieldset>
@@ -227,26 +336,28 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 						{/each}
 					</div>
 				</div>
+				<p class="hint">{runsText(perDay)}.</p>
 			{:else if draft.kind === 'interval'}
 				<div class="inline">
 					<label class="field">
 						<span class="k">Every</span>
-						<select bind:value={draft.everyHours}>
-							{#each options.interval_hours as h (h)}
-								<option value={h}>{h} h</option>
+						<select bind:value={draft.everyMinutes}>
+							{#each options.interval_minutes as m (m)}
+								<option value={m}>{spanText(m)}</option>
 							{/each}
 						</select>
 					</label>
 					<label class="field">
-						<span class="k">At minute</span>
-						<input type="number" min="0" max="59" step="1" bind:value={draft.minute} />
+						<span class="k">First at minute</span>
+						<input type="number" min="0" max={lastMinute} step="1" bind:value={draft.minute} />
 					</label>
 				</div>
 				<p class="hint">
-					Counted from midnight IST: every {draft.everyHours} h at :{String(draft.minute).padStart(2, '0')}.
+					{intervalText(draft)}: {runsText(perDay)}.{#if draft.everyMinutes < 60}
+						A run that is still going when the next is due makes that one skip.{/if}
 				</p>
 			{:else}
-				<p class="hint">The task runs only when someone presses Run now.</p>
+				<p class="hint">The job runs only when someone presses Run now.</p>
 			{/if}
 		</fieldset>
 
@@ -270,11 +381,20 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 					{/each}
 				</div>
 			{/each}
-			{#if ignored.length}
-				<p class="hint">
-					The quick skill reads plant data only: {ignored.map((t) => t.label).join(', ')}
-					{ignored.length === 1 ? 'is' : 'are'} used by the follow-up instruction, not by the skill.
-				</p>
+			{#if gaps.length}
+				<div class="gaps" role="status">
+					<ul>
+						{#each gaps as gap (gap.skill)}
+							<li>
+								<strong>{gap.skill}</strong> uses {gap.tools.map((t) => t.label).join(', ')}, which this job
+								does not allow: the step runs without {gap.tools.length === 1 ? 'it' : 'them'}.
+							</li>
+						{/each}
+					</ul>
+					<Button size="sm" onclick={() => (draft.tools = withSkillTools(draft, options.library))}
+						>Allow them</Button
+					>
+				</div>
 			{/if}
 			{#if !draft.tools.length}
 				<p class="hint">No tools: FurnaceMind answers from what it knows, without reading plant data.</p>
@@ -282,13 +402,17 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 		</fieldset>
 
 		<div class="inline">
-			<label class="field">
-				<span class="k">Reasoning</span>
+			<label class="field model">
+				<span class="k">Model</span>
 				<select bind:value={draft.reasoning}>
-					{#each options.reasoning_levels as level (level)}
-						<option value={level}>{level}</option>
+					{#each options.models as m (m.key)}
+						<option value={m.key}>{modelLabel(m)}</option>
 					{/each}
 				</select>
+				<span class="hint">
+					{#if chosenModel?.effort}Reasoning {chosenModel.effort}.
+					{/if}A busy or failing model is tried again{fallback ? `; then the ${fallback} model answers` : ''}.
+				</span>
 			</label>
 			<label class="check">
 				<input type="checkbox" bind:checked={draft.enabled} />
@@ -307,7 +431,7 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 	{#snippet footer()}
 		<Button variant="ghost" onclick={onclose}>Cancel</Button>
 		<Button variant="primary" type="submit" form="{uid}-form" disabled={saving}
-			>{saving ? 'Saving…' : task ? 'Save changes' : 'Create task'}</Button
+			>{saving ? 'Saving…' : task ? 'Save changes' : 'Create job'}</Button
 		>
 	{/snippet}
 </Dialog>
@@ -473,6 +597,9 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 	.add input {
 		width: 7rem;
 	}
+	.add select {
+		flex: 1 1 auto;
+	}
 	.inline {
 		display: flex;
 		flex-wrap: wrap;
@@ -511,5 +638,69 @@ request only), the reasoning level and whether the schedule is on. Mount it when
 		gap: var(--vo-space-2);
 		min-height: var(--vo-target);
 		font-size: var(--vo-fs-body);
+	}
+	.steps {
+		display: grid;
+		gap: var(--vo-space-1);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.step {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+		gap: var(--vo-space-2);
+		align-items: center;
+		padding: var(--vo-space-1) var(--vo-space-2);
+		border: 1px solid var(--vo-border);
+		border-radius: var(--vo-radius-control);
+		background: var(--vo-surface);
+	}
+	.step .n {
+		display: inline-grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		border-radius: var(--vo-radius-pill);
+		background: var(--vo-cream);
+		font-size: var(--vo-fs-label);
+		font-weight: 600;
+	}
+	.step .what {
+		display: grid;
+		min-width: 0;
+	}
+	.step .name {
+		font-size: var(--vo-fs-body);
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+	.moves {
+		display: inline-flex;
+	}
+	.gaps {
+		display: grid;
+		gap: var(--vo-space-2);
+		justify-items: start;
+		padding: var(--vo-space-2) var(--vo-space-3);
+		border-radius: var(--vo-radius-control);
+		background: var(--vo-warning-bg);
+		font-size: var(--vo-fs-label);
+	}
+	.gaps ul {
+		margin: 0;
+		padding-left: var(--vo-space-4);
+	}
+	.model {
+		flex: 1 1 18rem;
+	}
+	@media (max-width: 520px) {
+		.step {
+			grid-template-columns: auto minmax(0, 1fr);
+		}
+		.step select,
+		.step .moves {
+			grid-column: 2;
+		}
 	}
 </style>

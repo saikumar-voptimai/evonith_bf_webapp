@@ -1,8 +1,9 @@
 <!--
 @component
-The answer of one run of a scheduled task: its status, what was asked and with which tools, the conversation the
-worker wrote (question, answer, tool trace), and the charts and datasets it made below. A finished run links to the
-conversation in FurnaceMind, where its owner can ask a follow-up.
+The answer of one run of a scheduled job: its status, the skills (with the versions run), model and tools, the steps
+(each skill, then the composed answer) with their state, the conversation the worker wrote (questions, answers, tool
+trace), and the charts and datasets it made below. A finished run links to the conversation in FurnaceMind, where its
+owner can ask a follow-up.
 -->
 <script lang="ts">
 	import ExternalLink from '@lucide/svelte/icons/external-link';
@@ -15,7 +16,16 @@ conversation in FurnaceMind, where its owner can ask a follow-up.
 	import FigurePanel from '#lib/furnacemind/FigurePanel.svelte';
 	import { latestArtifacts, messageArtifacts, type ArtifactRef } from '#lib/furnacemind/furnacemind.ts';
 	import MessageItem from '#lib/furnacemind/MessageItem.svelte';
-	import { isActive, runFacts, runLabel, runStatus, type TaskRunDetail, type ToolOption } from './tasks.ts';
+	import {
+		isActive,
+		runFacts,
+		runLabel,
+		runStatus,
+		stepFacts,
+		stepStatus,
+		type TaskRunDetail,
+		type ToolOption
+	} from './tasks.ts';
 
 	interface Props {
 		detail: TaskRunDetail | null;
@@ -41,6 +51,11 @@ conversation in FurnaceMind, where its owner can ask a follow-up.
 	const toolLabels = $derived(
 		(detail?.tools ?? []).map((name) => tools.find((t) => t.name === name)?.label ?? name)
 	);
+	const skillLabels = $derived(
+		(detail?.skills ?? []).map((s) => (s.version ? `${s.name} v${s.version}` : s.name))
+	);
+	const model = $derived(run?.model ?? detail?.model ?? null);
+	const steps = $derived(run?.steps ?? []);
 
 	function pick(ref: ArtifactRef): void {
 		if (ref.part.type === 'plotly') picked = { ...picked, figure: ref.key };
@@ -67,8 +82,35 @@ conversation in FurnaceMind, where its owner can ask a follow-up.
 			{/if}
 		</header>
 
-		{#if toolLabels.length}
-			<p class="tools"><span class="k">Tools</span> {toolLabels.join(' · ')}</p>
+		{#if skillLabels.length || model || toolLabels.length}
+			<dl class="tools">
+				{#if skillLabels.length}<div>
+						<dt class="k">Skills</dt>
+						<dd>{skillLabels.join(' → ')}</dd>
+					</div>{/if}
+				{#if model}<div>
+						<dt class="k">Model</dt>
+						<dd>{model}</dd>
+					</div>{/if}
+				{#if toolLabels.length}<div>
+						<dt class="k">Tools</dt>
+						<dd>{toolLabels.join(' · ')}</dd>
+					</div>{/if}
+			</dl>
+		{/if}
+
+		{#if steps.length}
+			<ol class="steps" aria-label="Steps of the run">
+				{#each steps as step, i (i)}
+					{@const st = stepStatus(step)}
+					<li class="step">
+						<StatusChip kind={st.kind} label={st.label} title={step.error ?? undefined} />
+						<span class="name">{step.kind === 'compose' ? 'Composed answer' : step.name}</span>
+						{#each stepFacts(step) as fact (fact)}<span class="fact">{fact}</span>{/each}
+						{#if step.error}<span class="err">{step.error}</span>{/if}
+					</li>
+				{/each}
+			</ol>
 		{/if}
 
 		{#if run.status === 'skipped'}
@@ -79,6 +121,8 @@ conversation in FurnaceMind, where its owner can ask a follow-up.
 			</p>
 		{:else if run.status === 'failed' && run.error}
 			<p class="note bad">{run.error}</p>
+		{:else if run.status === 'partial' && run.error}
+			<p class="note warn">{run.error}</p>
 		{/if}
 
 		{#if messages.length}
@@ -140,9 +184,47 @@ conversation in FurnaceMind, where its owner can ask a follow-up.
 		background: var(--vo-bg);
 	}
 	.tools {
+		display: grid;
+		gap: 2px;
 		margin: 0;
 		font-size: var(--vo-fs-label);
 		color: var(--vo-text-muted);
+	}
+	.tools div {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+	}
+	.tools dd {
+		margin: 0;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.steps {
+		display: grid;
+		gap: var(--vo-space-1);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.step {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--vo-space-2);
+		padding: var(--vo-space-1) var(--vo-space-2);
+		border-left: 3px solid var(--vo-border);
+		font-size: var(--vo-fs-label);
+		color: var(--vo-text-muted);
+	}
+	.step .name {
+		font-size: var(--vo-fs-body);
+		font-weight: 600;
+		color: var(--vo-text);
+	}
+	.step .err {
+		flex-basis: 100%;
+		color: var(--vo-critical);
 	}
 	.k {
 		font-size: var(--vo-fs-eyebrow);
@@ -160,6 +242,9 @@ conversation in FurnaceMind, where its owner can ask a follow-up.
 	}
 	.note.bad {
 		background: var(--vo-critical-bg);
+	}
+	.note.warn {
+		background: var(--vo-warning-bg);
 	}
 	.log {
 		display: grid;

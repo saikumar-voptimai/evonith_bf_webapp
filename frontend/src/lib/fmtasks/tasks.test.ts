@@ -1,23 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SkillList } from '../furnacemind/furnacemind.ts';
 import { FmTasksPage, POLL_MS, type TasksApi } from './tasks.svelte.ts';
 import {
 	canChange,
 	draftFrom,
 	draftProblems,
 	emptyDraft,
+	intervalText,
 	isActive,
+	libraryFolders,
+	modelLabel,
+	moveSkill,
 	nextText,
 	normaliseTime,
 	plainSummary,
 	runFacts,
 	runLabel,
+	runsPerDay,
+	runsText,
 	runStatus,
 	scheduleOf,
-	skillIgnores,
+	skillLine,
+	spanText,
+	stepFacts,
+	stepStatus,
+	toolGaps,
 	toolGroups,
 	toSave,
 	withSchedule,
+	withSkillTools,
 	type Task,
 	type TaskOptions,
 	type TaskRun,
@@ -55,7 +65,7 @@ const OPTIONS: TaskOptions = {
 		{
 			id: 'every_4h',
 			label: 'Every 4 h',
-			schedule: { kind: 'interval', every_hours: 4, minute: 5, times: [], days: [] }
+			schedule: { kind: 'interval', every_minutes: 240, minute: 5, times: [], days: [] }
 		},
 		{ id: 'manual', label: 'On request', schedule: { kind: 'manual', times: [], days: [], minute: 0 } }
 	],
@@ -63,7 +73,7 @@ const OPTIONS: TaskOptions = {
 		{
 			id: 'thermal_morning',
 			name: 'Morning thermal check',
-			skill: 'thermal_watch',
+			skills: [{ slug: 'thermal_watch', version: null }],
 			instruction: '',
 			tools: ['fetch_ml_data'],
 			schedule: { kind: 'times', times: ['07:00'], days: [0, 1, 2, 3, 4], minute: 0 },
@@ -72,8 +82,43 @@ const OPTIONS: TaskOptions = {
 			note: 'n'
 		}
 	],
-	reasoning_levels: ['Low', 'Medium', 'High'],
-	interval_hours: [1, 2, 3, 4, 6, 8, 12, 24],
+	models: [
+		{ key: 'Low', model: 'm/low', effort: 'low', recommended: false },
+		{ key: 'Medium', model: 'm/mid', effort: 'medium', recommended: true },
+		{ key: 'High', model: 'm/high', effort: 'high', recommended: false }
+	],
+	fallback_models: ['Medium', 'Low'],
+	interval_minutes: [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440],
+	library: [
+		{
+			slug: 'thermal_watch',
+			name: 'Thermal Watch',
+			description: 'd',
+			folder: 'Plant checks',
+			analysis: 'thermal_watch',
+			tools: ['show_skill_chart'],
+			version: 2
+		},
+		{
+			slug: 'twin_brief',
+			name: 'Twin brief',
+			description: 'd',
+			folder: '',
+			analysis: null,
+			tools: ['get_twin_snapshot', 'get_transit'],
+			version: 1
+		},
+		{
+			slug: 'gas_flow_lens',
+			name: 'Gas Flow Lens',
+			description: 'd',
+			folder: 'Plant checks',
+			analysis: 'gas_flow_lens',
+			tools: ['show_skill_chart', 'fetch_ml_data'],
+			version: 3
+		}
+	],
+	max_skills: 5,
 	max_tasks: 50
 };
 
@@ -105,7 +150,8 @@ function task(id: string, extra: Partial<Task> = {}): Task {
 		owner: 'sup',
 		name: `Task ${id}`,
 		instruction: 'Compare the shift with the week.',
-		skill: null,
+		skills: [],
+		revision: 1,
 		tools: ['fetch_ml_data'],
 		schedule: { kind: 'times', times: ['06:15'], days: [0, 1, 2, 3, 4, 5, 6], minute: 0 },
 		schedule_text: 'Every day at 06:15 IST',
@@ -133,11 +179,15 @@ describe('the form draft', () => {
 
 	it('fills from a template and saves what the API takes', () => {
 		const d = draftFrom(TEMPLATE, OPTIONS);
-		expect(d).toMatchObject({ name: 'Morning thermal check', skill: 'thermal_watch', reasoning: 'Low' });
+		expect(d).toMatchObject({
+			name: 'Morning thermal check',
+			skills: [{ slug: 'thermal_watch', version: null }],
+			reasoning: 'Low'
+		});
 		expect(toSave(d)).toEqual({
 			name: 'Morning thermal check',
 			instruction: '',
-			skill: 'thermal_watch',
+			skills: [{ slug: 'thermal_watch', version: null }],
 			tools: ['fetch_ml_data'],
 			schedule: { kind: 'times', times: ['07:00'], days: [0, 1, 2, 3, 4], minute: 0 },
 			reasoning_level: 'Low',
@@ -148,8 +198,8 @@ describe('the form draft', () => {
 	it('keeps the typed times when a preset switches to an interval', () => {
 		const d = { ...emptyDraft(OPTIONS), times: ['05:00'] };
 		const next = withSchedule(d, EVERY_4H.schedule);
-		expect(next).toMatchObject({ kind: 'interval', everyHours: 4, minute: 5, times: ['05:00'] });
-		expect(scheduleOf(next)).toEqual({ kind: 'interval', every_hours: 4, minute: 5 });
+		expect(next).toMatchObject({ kind: 'interval', everyMinutes: 240, minute: 5, times: ['05:00'] });
+		expect(scheduleOf(next)).toEqual({ kind: 'interval', every_minutes: 240, minute: 5 });
 		expect(scheduleOf(withSchedule(next, MANUAL.schedule))).toEqual({ kind: 'manual', minute: 0 });
 	});
 
@@ -161,15 +211,63 @@ describe('the form draft', () => {
 	it('says what keeps a draft from being saved', () => {
 		const d = { ...emptyDraft(OPTIONS), times: [], days: [] };
 		expect(draftProblems(d)).toEqual([
-			'Give the task a name.',
-			'Write an instruction, choose a quick skill, or both.',
+			'Give the job a name.',
+			'Choose a skill, write an instruction, or both.',
 			'Add at least one time.',
 			'Choose at least one weekday.'
 		]);
-		expect(draftProblems({ ...emptyDraft(OPTIONS), name: 'x', skill: 'shift_pulse' })).toEqual([]);
+		const one = { slug: 'shift_pulse', version: null };
+		expect(draftProblems({ ...emptyDraft(OPTIONS), name: 'x', skills: [one] })).toEqual([]);
+		expect(
+			draftProblems(
+				{
+					...emptyDraft(OPTIONS),
+					name: 'x',
+					skills: [1, 2, 3].map((i) => ({ slug: `s${i}`, version: null }))
+				},
+				2
+			)
+		).toEqual(['A job runs at most 2 skills.']);
 		expect(draftProblems({ ...emptyDraft(OPTIONS), name: 'x', instruction: 'q', times: ['6:15'] })).toEqual([
 			'Times are HH:MM, 00:00 to 23:59.'
 		]);
+	});
+
+	it('starts on the recommended model', () => {
+		expect(emptyDraft(OPTIONS).reasoning).toBe('Medium');
+		expect(emptyDraft(null).reasoning).toBe('Medium');
+		expect(modelLabel(OPTIONS.models[1]!)).toBe('Medium · m/mid (recommended)');
+		expect(modelLabel(OPTIONS.models[0]!)).toBe('Low · m/low');
+	});
+
+	it('holds the first run of an interval inside the interval', () => {
+		const d = {
+			...withSchedule(emptyDraft(OPTIONS), { kind: 'interval', every_minutes: 15, minute: 0 }),
+			name: 'x',
+			instruction: 'q'
+		};
+		expect(draftProblems({ ...d, minute: 14 })).toEqual([]);
+		expect(draftProblems({ ...d, minute: 15 })).toEqual(['The first run is at minute 0 to 14.']);
+		expect(draftProblems({ ...d, everyMinutes: 240, minute: 60 })).toEqual([
+			'The first run is at minute 0 to 59.'
+		]);
+	});
+
+	it('says how often a job runs', () => {
+		const d = emptyDraft(OPTIONS);
+		expect(runsPerDay(d)).toBe(3);
+		expect(runsPerDay({ ...d, days: [0, 1, 2, 3, 4] })).toBe(2.1);
+		expect(runsPerDay({ ...d, kind: 'interval', everyMinutes: 15 })).toBe(96);
+		expect(runsPerDay({ ...d, kind: 'manual' })).toBeNull();
+		expect(runsText(96)).toBe('96 runs a day');
+		expect(runsText(1)).toBe('1 run a day');
+		expect(runsText(null)).toBe('On request only');
+		expect(spanText(15)).toBe('15 min');
+		expect(spanText(90)).toBe('1.5 h');
+		expect(spanText(240)).toBe('4 h');
+		expect(spanText(1440)).toBe('1 day');
+		expect(intervalText({ everyMinutes: 15, minute: 5 })).toBe('Every 15 min from 00:05 IST');
+		expect(intervalText({ everyMinutes: 1440, minute: 30 })).toBe('Every day at 00:30 IST');
 	});
 
 	it('reads typed times', () => {
@@ -190,12 +288,41 @@ describe('tools', () => {
 		]);
 	});
 
-	it('names the chosen tools a quick skill does not use', () => {
-		const d = { ...emptyDraft(OPTIONS), tools: ['fetch_ml_data', 'get_transit'] };
-		expect(skillIgnores(d, OPTIONS.tools)).toEqual([]);
-		expect(skillIgnores({ ...d, skill: 'gas_flow_lens' }, OPTIONS.tools).map((t) => t.name)).toEqual([
-			'get_transit'
+	it('names the tools a skill uses that the job does not allow, the chart aside', () => {
+		const d = {
+			skills: [
+				{ slug: 'thermal_watch', version: null },
+				{ slug: 'twin_brief', version: 1 }
+			],
+			tools: ['fetch_ml_data', 'get_transit']
+		};
+		const gaps = toolGaps(d, OPTIONS.library, OPTIONS.tools);
+		expect(gaps.map((g) => [g.skill, g.tools.map((t) => t.label)])).toEqual([['Twin brief', ['Twin now']]]);
+		expect(withSkillTools(d, OPTIONS.library)).toEqual(['fetch_ml_data', 'get_transit', 'get_twin_snapshot']);
+		expect(
+			toolGaps({ ...d, tools: withSkillTools(d, OPTIONS.library) }, OPTIONS.library, OPTIONS.tools)
+		).toEqual([]);
+	});
+
+	it('lists the library by folder, unfiled last', () => {
+		expect(libraryFolders(OPTIONS.library).map((f) => [f.folder, f.skills.map((s) => s.slug)])).toEqual([
+			['Plant checks', ['thermal_watch', 'gas_flow_lens']],
+			['', ['twin_brief']]
 		]);
+	});
+
+	it('moves a skill within the order', () => {
+		const skills = ['a', 'b', 'c'].map((slug) => ({ slug, version: null }));
+		expect(moveSkill(skills, 2, -1).map((s) => s.slug)).toEqual(['a', 'c', 'b']);
+		expect(moveSkill(skills, 0, 1).map((s) => s.slug)).toEqual(['b', 'a', 'c']);
+		expect(moveSkill(skills, 0, -1).map((s) => s.slug)).toEqual(['a', 'b', 'c']);
+	});
+
+	it('names a job’s skill with its version', () => {
+		const base = { name: 'Shift Pulse', missing: false, published: 3 };
+		expect(skillLine({ ...base, version: null })).toBe('Shift Pulse · latest (v3)');
+		expect(skillLine({ ...base, version: 1 })).toBe('Shift Pulse · v1 pinned');
+		expect(skillLine({ ...base, version: null, missing: true })).toBe('Shift Pulse · not in the library');
 	});
 });
 
@@ -204,6 +331,7 @@ describe('runs', () => {
 		expect(runStatus(run(1, 'complete'))).toEqual({ kind: 'ok', label: 'Answered' });
 		expect(runStatus(run(1, 'failed')).kind).toBe('critical');
 		expect(runStatus(run(1, 'skipped')).kind).toBe('stale');
+		expect(runStatus(run(1, 'partial'))).toEqual({ kind: 'warning', label: 'Partial' });
 		expect(isActive(run(1, 'queued'))).toBe(true);
 		expect(isActive(run(1, 'running'))).toBe(true);
 		expect(isActive(run(1, 'complete'))).toBe(false);
@@ -223,6 +351,34 @@ describe('runs', () => {
 			'3 tool calls',
 			'1 chart'
 		]);
+	});
+
+	it('lists a run’s tries and the model that answered', () => {
+		expect(runFacts(run(1, 'complete', { duration_s: 90, retries: 2, fallback_used: 'Low' }))).toEqual([
+			'1 min 30 s',
+			'2 retries',
+			'answered by Low'
+		]);
+	});
+
+	it('shows each step with its state and facts', () => {
+		const step = {
+			kind: 'skill' as const,
+			slug: 'thermal_watch',
+			name: 'Thermal Watch',
+			version: 2,
+			status: 'complete' as const,
+			duration_s: 12,
+			tool_calls: 1,
+			figures: 1,
+			retries: 1,
+			fallback_used: null,
+			model: 'm/mid',
+			error: null
+		};
+		expect(stepStatus(step)).toEqual({ kind: 'ok', label: 'Done' });
+		expect(stepStatus({ ...step, status: 'failed' }).kind).toBe('critical');
+		expect(stepFacts(step)).toEqual(['v2', '12 s', '1 tool call', '1 chart', '1 retry']);
 	});
 
 	it('says when a task runs next', () => {
@@ -249,9 +405,6 @@ class FakeApi implements TasksApi {
 	async options() {
 		return OPTIONS;
 	}
-	async skills(): Promise<SkillList> {
-		return { skills: [], shift_label: '', shift_date: '', source: '' } as unknown as SkillList;
-	}
 	async list() {
 		this.calls.push('list');
 		return this.tasks.map((t) => ({ ...t }));
@@ -269,7 +422,7 @@ class FakeApi implements TasksApi {
 			run: r,
 			task_name: 'x',
 			instruction: '',
-			skill: null,
+			skills: [],
 			tools: [],
 			conversation: null,
 			can_continue: false

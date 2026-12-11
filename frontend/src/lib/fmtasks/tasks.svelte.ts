@@ -1,12 +1,11 @@
 /**
- * State of the Scheduled tasks page (11 Dec 2026): the tasks, the run form's options and the quick skills, the
- * selected task's runs and the selected run's answer. `start()` loads the page and follows the worker: a `job.progress`
+ * State of the Scheduled jobs page (11-12 Dec 2026): the jobs, the form's options (tools, models, the skill library),
+ * the selected job's runs and the selected run's answer. `start()` loads the page and follows the worker: a `job.progress`
  * or `job.done` event of kind `fm.task` reloads the tasks and the open task's runs (and the open answer when it is the
  * run that moved); while a run is queued or running and no event comes, the page reads again every 10 s.
  */
 import { api } from '../api/client.ts';
 import { describeError } from '../api/describe.ts';
-import type { SkillList } from '../furnacemind/furnacemind.ts';
 import { live } from '../live/stream.svelte.ts';
 import {
 	isActive,
@@ -20,7 +19,6 @@ import {
 
 export interface TasksApi {
 	options(): Promise<TaskOptions>;
-	skills(): Promise<SkillList>;
 	list(): Promise<Task[]>;
 	runs(taskId: string): Promise<TaskRun[]>;
 	run(runId: number): Promise<TaskRunDetail>;
@@ -33,9 +31,6 @@ export interface TasksApi {
 export const tasksApi: TasksApi = {
 	async options() {
 		return (await api.GET('/api/fm/tasks/options')).data!;
-	},
-	async skills() {
-		return (await api.GET('/api/fm/skills')).data!;
 	},
 	async list() {
 		return (await api.GET('/api/fm/tasks')).data!;
@@ -67,7 +62,6 @@ export const POLL_MS = 10_000;
 export class FmTasksPage {
 	tasks = $state<Task[]>([]);
 	options = $state<TaskOptions | null>(null);
-	skills = $state<SkillList | null>(null);
 	loading = $state(false);
 	error = $state<string | null>(null);
 	/** Selected task id; null: none (or the form for a new task). */
@@ -125,12 +119,8 @@ export class FmTasksPage {
 		};
 	}
 
-	/** The run form's options and the quick skills, each as it arrives (the skills start the agent stack: slower). */
+	/** The form's options: tools, presets, templates, models and the library's published skills. */
 	async #loadOptions(): Promise<void> {
-		void this.#client
-			.skills()
-			.then((skills) => (this.skills = skills))
-			.catch(() => null);
 		try {
 			this.options = await this.#client.options();
 		} catch (error) {

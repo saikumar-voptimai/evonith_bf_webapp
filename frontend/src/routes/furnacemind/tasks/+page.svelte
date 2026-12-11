@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	/**
-	 * Scheduled tasks (11 Dec 2026): FurnaceMind asked a question, a quick skill run, or both, at set times by the
-	 * worker, with the tools the task allows; every run's answer is kept as a conversation of the task's owner and read
-	 * here. Supervisors and administrators create tasks; everyone signed in reads them. `?task=<id>` opens a task.
+	 * Scheduled jobs (11-12 Dec 2026): FurnaceMind runs library skills in order and then an instruction, or either
+	 * alone, at set times (or every 15 min to 1 day) by the worker, on the job's model with the tools it allows; every
+	 * run's answer is kept as a conversation of the job's owner and read here, with its steps. Supervisors and
+	 * administrators create jobs; everyone signed in reads them. `?task=<id>` opens a job (the code says task).
 	 *
-	 * Layouts: the task list beside the task from 1100 px, one column below.
+	 * Layouts: the job list beside the job from 1100 px, one column below.
 	 */
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -29,7 +30,9 @@
 		nextText,
 		plainSummary,
 		runLabel,
+		runsText,
 		runStatus,
+		skillLine,
 		type Task,
 		type TaskSave
 	} from '#lib/fmtasks/tasks.ts';
@@ -42,11 +45,9 @@
 	const task = $derived(board.selected);
 	const mayChange = $derived(!!task && canChange(task, session.user));
 	const tools = $derived(board.options?.tools ?? []);
-	const skillName = (slug: string | null | undefined): string =>
-		board.skills?.skills?.find((s) => s.slug === slug)?.name ?? slug ?? '';
 	const full = $derived(!!board.options && board.tasks.length >= board.options.max_tasks);
 
-	/** The form: 'new', the task changed, or closed. */
+	/** The form: 'new', the job changed, or closed. */
 	let editing = $state<'new' | Task | null>(null);
 	let deleting = $state<Task | null>(null);
 
@@ -61,11 +62,11 @@
 </script>
 
 <div class="page">
-	<section class="list" aria-label="Tasks">
+	<section class="list" aria-label="Jobs">
 		<Panel
-			title="Tasks"
+			title="Jobs"
 			icon={CalendarClock}
-			note="FurnaceMind runs each task at its times (IST) and keeps every answer."
+			note="FurnaceMind runs each job at its times (IST) and keeps every answer."
 		>
 			{#snippet actions()}
 				{#if canCreate}
@@ -74,20 +75,20 @@
 						variant="primary"
 						icon={Plus}
 						disabled={!board.options || full}
-						title={full ? `At most ${board.options?.max_tasks} tasks` : undefined}
+						title={full ? `At most ${board.options?.max_tasks} jobs` : undefined}
 						onclick={() => {
 							board.actionError = null;
 							editing = 'new';
-						}}>New task</Button
+						}}>New job</Button
 					>
 				{/if}
 			{/snippet}
 			{#if board.loading && !board.tasks.length}
-				<div class="pad"><Skeleton lines={4} label="Loading the tasks" /></div>
+				<div class="pad"><Skeleton lines={4} label="Loading the jobs" /></div>
 			{:else if board.error && !board.tasks.length}
 				<div class="pad">
 					<ErrorState
-						title="Tasks not loaded"
+						title="Jobs not loaded"
 						message={board.error}
 						onretry={() => void board.loadTasks()}
 						compact
@@ -96,10 +97,10 @@
 			{:else if !board.tasks.length}
 				<div class="pad">
 					<EmptyState
-						title="No scheduled tasks yet"
+						title="No scheduled jobs yet"
 						message={canCreate
 							? 'Create one from a template: a shift handover brief, a morning thermal check, a weekly trial review.'
-							: 'A supervisor creates tasks; their answers appear here.'}
+							: 'A supervisor creates jobs; their answers appear here.'}
 						compact
 					/>
 				</div>
@@ -130,14 +131,14 @@
 		</Panel>
 	</section>
 
-	<section class="detail" aria-label="Task">
+	<section class="detail" aria-label="Job">
 		{#if !task}
-			<Panel title="Task" icon={CalendarClock}>
+			<Panel title="Job" icon={CalendarClock}>
 				<EmptyState
-					title={board.tasks.length ? 'Choose a task' : 'Nothing scheduled'}
+					title={board.tasks.length ? 'Choose a job' : 'Nothing scheduled'}
 					message={board.tasks.length
-						? 'Choose a task on the left to read its answers.'
-						: 'Tasks ask FurnaceMind a question or run a quick skill at the times you set, with the tools you allow.'}
+						? 'Choose a job on the left to read its answers.'
+						: 'Jobs run library skills and an instruction at the times you set, on the model and with the tools you choose.'}
 				/>
 			</Panel>
 		{:else}
@@ -171,15 +172,21 @@
 						<p class="error" role="alert">{board.actionError}</p>
 					{/if}
 					<dl class="facts">
-						{#if task.skill}
-							<div>
-								<dt>Quick skill</dt>
-								<dd>{skillName(task.skill)}</dd>
+						{#if task.skills.length}
+							<div class="wide">
+								<dt>Skills, in order</dt>
+								<dd>
+									<ol class="skills">
+										{#each task.skills as s (s.slug)}
+											<li class={[s.missing && 'missing']}>{skillLine(s)}</li>
+										{/each}
+									</ol>
+								</dd>
 							</div>
 						{/if}
 						{#if task.instruction}
 							<div class="wide">
-								<dt>{task.skill ? 'Then asks' : 'Asks'}</dt>
+								<dt>{task.skills.length ? 'Then asks' : 'Asks'}</dt>
 								<dd class="q">{task.instruction}</dd>
 							</div>
 						{/if}
@@ -196,8 +203,12 @@
 							<dd>{task.owner}</dd>
 						</div>
 						<div>
-							<dt>Reasoning</dt>
-							<dd>{task.reasoning_level}</dd>
+							<dt>Model</dt>
+							<dd>{task.reasoning_level}{task.model ? ` · ${task.model}` : ''}</dd>
+						</div>
+						<div>
+							<dt>Runs</dt>
+							<dd>{runsText(task.runs_per_day)}</dd>
 						</div>
 					</dl>
 
@@ -264,7 +275,6 @@
 	<TaskEditor
 		task={editing === 'new' ? null : editing}
 		options={board.options}
-		skills={board.skills}
 		saving={board.saving}
 		error={board.actionError}
 		onsave={(body) => void save(body)}
@@ -276,7 +286,7 @@
 	open={!!deleting}
 	variant="modal"
 	size="sm"
-	title="Delete this task?"
+	title="Delete this job?"
 	description="“{deleting?.name ??
 		''}” stops running. Its answers stay in the owner’s FurnaceMind conversations."
 	onclose={() => (deleting = null)}
@@ -379,6 +389,13 @@
 		margin: 2px 0 0;
 		font-size: var(--vo-fs-body);
 		overflow-wrap: anywhere;
+	}
+	.skills {
+		margin: 0;
+		padding-left: var(--vo-space-4);
+	}
+	.skills .missing {
+		color: var(--vo-critical);
 	}
 	dd.q {
 		white-space: pre-wrap;
