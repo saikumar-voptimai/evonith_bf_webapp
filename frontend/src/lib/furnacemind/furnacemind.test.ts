@@ -9,6 +9,7 @@ import {
 	latestArtifacts,
 	messageArtifacts,
 	parseStreamEvent,
+	parseTrial,
 	previewCsv,
 	previewRows,
 	questionText,
@@ -162,5 +163,20 @@ describe('messages', () => {
 		});
 		expect(parseStreamEvent('{"type":"later.kind"}')).toBeNull();
 		expect(parseStreamEvent('not json')).toBeNull();
+	});
+});
+
+describe('skill trials', () => {
+	it('reads the Skills page link and refuses what is not a slug', () => {
+		const q = (text: string) => parseTrial(new URLSearchParams(text));
+		expect(q('try=shift_pulse&v=2')).toEqual({ slug: 'shift_pulse', collection: 'quick', version: 2 });
+		expect(q('try=twin_brief&in=library')).toEqual({
+			slug: 'twin_brief',
+			collection: 'library',
+			version: null
+		});
+		expect(q('try=Bad Slug!&v=x')).toBeNull();
+		expect(q('try=ok_one&v=0')?.version).toBeNull();
+		expect(q('c=abc')).toBeNull();
 	});
 });

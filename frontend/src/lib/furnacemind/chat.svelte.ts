@@ -11,6 +11,7 @@ import {
 	latestArtifacts,
 	messageArtifacts,
 	parseStreamEvent,
+	trialText,
 	type ArtifactRef,
 	type Conversation,
 	type ConversationSummary,
@@ -20,6 +21,7 @@ import {
 	type Part,
 	type ReasoningLevel,
 	type SkillList,
+	type SkillTrial,
 	type StreamEvent
 } from './furnacemind.ts';
 import { postEventStream } from './sse.ts';
@@ -27,6 +29,9 @@ import { postEventStream } from './sse.ts';
 export interface AskBody {
 	content?: string;
 	skill?: string;
+	/** A library skill or another version than the published one (supervisor; the Skills page's Try). */
+	skill_collection?: 'quick' | 'library';
+	skill_version?: number | null;
 	reasoning_level?: ReasoningLevel;
 }
 
@@ -170,12 +175,14 @@ export class FurnaceMindChat {
 		return this.live !== null || !!this.conversation?.running;
 	}
 
-	/** Load the page and open `openId` (a link from a scheduled task's answer), else the newest conversation. */
-	start(openId: string | null = null): () => void {
+	/** Load the page and open `openId` (a link from a scheduled task's answer), else run `trial` (a skill version
+	 * tried from the Skills page) in a new conversation, else open the newest conversation. */
+	start(openId: string | null = null, trial: SkillTrial | null = null): () => void {
 		this.disposed = false;
 		void this.loadSkills();
-		void this.loadList(!openId);
+		void this.loadList(!openId && !trial);
 		if (openId) void this.open(openId);
+		else if (trial) void this.trySkill(trial);
 		return () => this.stop();
 	}
 
@@ -249,6 +256,15 @@ export class FurnaceMindChat {
 	async runSkill(slug: string): Promise<boolean> {
 		const skill = this.skills?.skills?.find((s) => s.slug === slug);
 		return this.ask({ skill: slug }, skill?.display ?? slug);
+	}
+
+	/** Run a skill version in a new conversation (the Skills page's *Try*). */
+	async trySkill(trial: SkillTrial): Promise<boolean> {
+		this.newConversation();
+		return this.ask(
+			{ skill: trial.slug, skill_collection: trial.collection, skill_version: trial.version },
+			trialText(trial)
+		);
 	}
 
 	private async ask(body: AskBody, pending: string): Promise<boolean> {

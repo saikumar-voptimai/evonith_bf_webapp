@@ -24,6 +24,7 @@ import Scale from '@lucide/svelte/icons/scale';
 import ScrollText from '@lucide/svelte/icons/scroll-text';
 import ServerCog from '@lucide/svelte/icons/server-cog';
 import Shield from '@lucide/svelte/icons/shield';
+import Sparkles from '@lucide/svelte/icons/sparkles';
 import Thermometer from '@lucide/svelte/icons/thermometer';
 import Users from '@lucide/svelte/icons/users';
 import Wind from '@lucide/svelte/icons/wind';
@@ -260,13 +261,24 @@ export const NAV: NavGroup[] = [
 				legacy: 'FurnaceMind'
 			},
 			{
+				href: '/furnacemind/skills',
+				label: 'Skills',
+				title: 'FurnaceMind skills',
+				subtitle:
+					'The chat’s quick buttons and the skill library of the scheduled jobs, with their versions.',
+				icon: Sparkles,
+				summary:
+					'Quick buttons and library skills: edit, version, try and publish them; download and upload skill files.',
+				issue: 313
+			},
+			{
 				href: '/furnacemind/tasks',
-				label: 'Scheduled tasks',
-				title: 'Scheduled tasks',
-				subtitle: 'FurnaceMind runs your questions and quick skills on a schedule; read the answers here.',
+				label: 'Scheduled jobs',
+				title: 'Scheduled jobs',
+				subtitle: 'FurnaceMind runs skills and your instructions on a schedule; read the answers here.',
 				icon: CalendarClock,
 				summary:
-					'Tasks that ask FurnaceMind a question or run a quick skill at set times, with the tools it may use, and their answers.',
+					'Jobs that run library skills and an instruction at set times, with the tools and model they use, and their answers.',
 				issue: 313
 			}
 		]

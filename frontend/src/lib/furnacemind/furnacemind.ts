@@ -52,6 +52,32 @@ export function parseStreamEvent(data: string): StreamEvent | null {
 	}
 }
 
+/** A skill version an editor tries from the Skills page: `?try=<slug>&in=library&v=<n>`. */
+export interface SkillTrial {
+	slug: string;
+	collection: 'quick' | 'library';
+	version: number | null;
+}
+
+/** The trial a chat link asks for, or null (no `try`, or a slug that is not one). */
+export function parseTrial(params: Pick<URLSearchParams, 'get'>): SkillTrial | null {
+	const slug = params.get('try')?.trim().toLowerCase() ?? '';
+	if (!/^[a-z][a-z0-9_]{1,63}$/.test(slug)) return null;
+	const v = Number(params.get('v'));
+	return {
+		slug,
+		collection: params.get('in') === 'library' ? 'library' : 'quick',
+		version: Number.isInteger(v) && v >= 1 ? v : null
+	};
+}
+
+/** What the chat shows while a trial starts: `Trying draft v3 of shift_pulse`. */
+export function trialText(trial: SkillTrial): string {
+	const what = trial.version !== null ? `version ${trial.version}` : 'the published version';
+	const where = trial.collection === 'library' ? 'library skill' : 'quick button';
+	return `Trying ${what} of the ${where} ${trial.slug}`;
+}
+
 /** What the chat shows for a question: a quick skill's display text, else the question. */
 export function questionText(message: Message): string {
 	const display = message.meta?.['display'];

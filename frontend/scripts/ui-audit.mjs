@@ -90,6 +90,7 @@ const ROUTES = [
 	{ name: 'status', path: '/status', mocked: false },
 	{ name: 'reports', path: '/reports', mocked: false },
 	{ name: 'furnacemind', path: '/furnacemind', mocked: false },
+	{ name: 'furnacemind-skills', path: '/furnacemind/skills', mocked: false },
 	{ name: 'furnacemind-tasks', path: '/furnacemind/tasks', mocked: false },
 	{ name: 'optimiser', path: '/optimiser', mocked: false },
 	{ name: 'admin-facts', path: '/admin/facts', mocked: false },

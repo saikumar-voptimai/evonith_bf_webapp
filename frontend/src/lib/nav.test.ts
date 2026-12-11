@@ -65,7 +65,7 @@ describe('client navigation (SV-7.2, #325)', () => {
 
 	it('shows a user the Furnace pages, the two optimisers and the digital twin as Models, in that order', () => {
 		expect(rail('user')).toEqual([
-			['Furnace', ['Furnace status', 'Shift reports', 'FurnaceMind', 'Scheduled tasks']],
+			['Furnace', ['Furnace status', 'Shift reports', 'FurnaceMind', 'Skills', 'Scheduled jobs']],
 			['Optimisers', ['Blend & Fuel Optimiser']],
 			['Digital twin', ['Models']]
 		]);
@@ -164,6 +164,7 @@ describe('demo mode', () => {
 			'/status',
 			'/reports',
 			'/furnacemind',
+			'/furnacemind/skills',
 			'/furnacemind/tasks',
 			'/optimiser',
 			'/admin'
@@ -175,7 +176,14 @@ describe('demo mode', () => {
 
 	it('shows a user the operator pages only', () => {
 		const rail = visibleGroups('user', true).flatMap((g) => g.items.map((i) => i.href));
-		expect(rail).toEqual(['/status', '/reports', '/furnacemind', '/furnacemind/tasks', '/optimiser']);
+		expect(rail).toEqual([
+			'/status',
+			'/reports',
+			'/furnacemind',
+			'/furnacemind/skills',
+			'/furnacemind/tasks',
+			'/optimiser'
+		]);
 	});
 
 	it('keeps the full navigation outside demo mode', () => {

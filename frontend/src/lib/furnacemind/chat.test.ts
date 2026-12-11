@@ -209,6 +209,18 @@ describe('FurnaceMindChat', () => {
 		expect(fake.asked).toEqual([{ skill: 'heatload', reasoning_level: 'Medium' }]);
 	});
 
+	it('tries a skill version from the Skills page in a new conversation', async () => {
+		const { fake, chat } = setup();
+		chat.stop();
+		fake.script = [];
+		const run = chat.trySkill({ slug: 'shift_pulse', collection: 'quick', version: 3 });
+		expect(chat.live?.pending).toBe('Trying version 3 of the quick button shift_pulse');
+		await run;
+		expect(fake.asked).toEqual([
+			{ skill: 'shift_pulse', skill_collection: 'quick', skill_version: 3, reasoning_level: 'Medium' }
+		]);
+	});
+
 	it('reports a refused question and gives it back; a 409 says a turn is running', async () => {
 		const { fake, chat } = setup();
 		fake.refuse = new ApiError(409, { title: 'Conflict', status: 409, detail: 'running' } as never);

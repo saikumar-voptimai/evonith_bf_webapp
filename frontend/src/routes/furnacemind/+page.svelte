@@ -12,6 +12,7 @@
 	 */
 	import Brain from '@lucide/svelte/icons/brain';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
@@ -30,6 +31,7 @@
 	import ConversationsWindow from '#lib/furnacemind/ConversationsWindow.svelte';
 	import {
 		messageArtifacts,
+		parseTrial,
 		REASONING_LEVELS,
 		runningLabel,
 		toolTrace
@@ -37,12 +39,20 @@
 	import MarkdownText from '#lib/furnacemind/MarkdownText.svelte';
 	import MessageItem from '#lib/furnacemind/MessageItem.svelte';
 	import ToolTrace from '#lib/furnacemind/ToolTrace.svelte';
-	import { session } from '#lib/session/session.svelte.ts';
+	import { hasRole, session } from '#lib/session/session.svelte.ts';
 
 	const chat = new FurnaceMindChat();
 
 	// start() writes state it also reads: untracked, so the effect does not restart itself (a request loop)
-	$effect(() => untrack(() => chat.start(page.url.searchParams.get('c'))));
+	$effect(() =>
+		untrack(() => {
+			const trial = parseTrial(page.url.searchParams);
+			const stop = chat.start(page.url.searchParams.get('c'), trial);
+			// The trial runs once: a reload of the page opens the conversation list, not a second run.
+			if (trial) void goto(resolve('/furnacemind'), { replace: true, reset: false });
+			return stop;
+		})
+	);
 
 	const EXAMPLES = [
 		'Plot the fuel rate and ETA CO of the last 3 days.',
@@ -139,7 +149,7 @@
 					aria-expanded={artifactsOpen}>Artifacts</Button
 				>
 				<a class="tasks-link" href={resolve('/furnacemind/tasks')}>
-					<CalendarClock size={15} strokeWidth={2} aria-hidden="true" /> Scheduled tasks
+					<CalendarClock size={15} strokeWidth={2} aria-hidden="true" /> Scheduled jobs
 				</a>
 				<label class="reasoning">
 					<span class="k">Reasoning</span>
@@ -276,6 +286,9 @@
 						>
 					{/if}
 				{/if}
+				{#if hasRole(session.user?.role, 'supervisor')}
+					<a class="manage" href={resolve('/furnacemind/skills')}>Manage buttons</a>
+				{/if}
 			</div>
 
 			<form class="composer" onsubmit={submit}>
@@ -340,6 +353,12 @@
 	}
 	.tasks-link:hover {
 		background: var(--vo-bg);
+	}
+	.manage {
+		margin-left: auto;
+		font-size: var(--vo-fs-label);
+		font-weight: 600;
+		color: var(--vo-text);
 	}
 	.fm {
 		display: grid;
