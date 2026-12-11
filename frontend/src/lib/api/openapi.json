@@ -507,6 +507,39 @@
         "title": "AlarmView",
         "type": "object"
       },
+      "AnalysisOption": {
+        "properties": {
+          "default_layout": {
+            "description": "The note layout as shipped",
+            "title": "Default Layout",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Variables its note layout may use, with what each holds",
+            "title": "Variables",
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "variables",
+          "default_layout"
+        ],
+        "title": "AnalysisOption",
+        "type": "object"
+      },
       "Attainable": {
         "description": "A fixed production that breaks a blast limit: the highest production the limits allow with the same controls.",
         "properties": {
@@ -6455,6 +6488,32 @@
         "title": "DiskRow",
         "type": "object"
       },
+      "DraftSave": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "description": "The skill's revision the edit started from",
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "change_note": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Change Note",
+            "type": "string"
+          },
+          "doc": {
+            "$ref": "#/components/schemas/SkillDoc"
+          }
+        },
+        "required": [
+          "doc",
+          "base_revision"
+        ],
+        "title": "DraftSave",
+        "type": "object"
+      },
       "DriftEpisode": {
         "properties": {
           "cleared_at": {
@@ -8503,6 +8562,18 @@
       },
       "FmSkill": {
         "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plant analysis that computes its numbers; null: a question",
+            "title": "Analysis"
+          },
           "description": {
             "default": "",
             "description": "What the skill does",
@@ -8523,6 +8594,18 @@
             "description": "Key sent as ``skill`` to start a turn",
             "title": "Slug",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Published version the button runs; null: page 7's skill",
+            "title": "Version"
           }
         },
         "required": [
@@ -8547,7 +8630,7 @@
             "type": "string"
           },
           "skills": {
-            "description": "Active quick skills in page 7's order",
+            "description": "Active quick skills in their order",
             "items": {
               "$ref": "#/components/schemas/FmSkill"
             },
@@ -8555,8 +8638,9 @@
             "type": "array"
           },
           "source": {
-            "description": "database: the furnace_mind.skills table; built_in: page 7's fallback skills",
+            "description": "store: the published quick buttons (services.fm_skills); without a twin store page 7's: database (the furnace_mind.skills table) or built_in (the code's)",
             "enum": [
+              "store",
               "database",
               "built_in"
             ],
@@ -16383,6 +16467,29 @@
             ],
             "description": "Slug of a quick skill (GET /api/fm/skills) to run instead of a typed question; its prompt becomes the question",
             "title": "Skill"
+          },
+          "skill_collection": {
+            "default": "quick",
+            "description": "library: a skill of the scheduled jobs' library (supervisor; trying it out)",
+            "enum": [
+              "quick",
+              "library"
+            ],
+            "title": "Skill Collection",
+            "type": "string"
+          },
+          "skill_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A version of the skill instead of the published one, e.g. its draft (supervisor)",
+            "title": "Skill Version"
           }
         },
         "title": "MessageCreate",
@@ -25119,6 +25226,492 @@
         "title": "SiView",
         "type": "object"
       },
+      "SkillChange": {
+        "additionalProperties": false,
+        "description": "A change of state (publish, discard, archive, restore an archived skill).",
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "change_note": {
+            "default": "",
+            "description": "Publish: the note of the version",
+            "maxLength": 300,
+            "title": "Change Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_revision"
+        ],
+        "title": "SkillChange",
+        "type": "object"
+      },
+      "SkillCopy": {
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "description": "Collection the copy goes to",
+            "enum": [
+              "quick",
+              "library"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "folder": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection"
+        ],
+        "title": "SkillCopy",
+        "type": "object"
+      },
+      "SkillCreate": {
+        "additionalProperties": false,
+        "description": "A new skill: its first version is a draft (published at once with ``publish``).",
+        "properties": {
+          "change_note": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Change Note",
+            "type": "string"
+          },
+          "collection": {
+            "enum": [
+              "quick",
+              "library"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "doc": {
+            "$ref": "#/components/schemas/SkillDoc"
+          },
+          "folder": {
+            "default": "",
+            "description": "Library folder",
+            "maxLength": 40,
+            "title": "Folder",
+            "type": "string"
+          },
+          "publish": {
+            "default": false,
+            "description": "Publish the first version at once",
+            "title": "Publish",
+            "type": "boolean"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fixed name; null: made from the name",
+            "title": "Slug"
+          }
+        },
+        "required": [
+          "collection",
+          "doc"
+        ],
+        "title": "SkillCreate",
+        "type": "object"
+      },
+      "SkillDoc": {
+        "additionalProperties": false,
+        "description": "What a version holds: the header and the body.",
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plant analysis that computes the numbers (its key); null: the body is the question",
+            "title": "Analysis"
+          },
+          "body": {
+            "default": "",
+            "description": "Markdown: the question, or with an analysis the note's layout; {variables} are filled in",
+            "maxLength": 12000,
+            "title": "Body",
+            "type": "string"
+          },
+          "button_text": {
+            "default": "",
+            "description": "Text the chat shows for a click (variables filled in); empty: name",
+            "maxLength": 120,
+            "title": "Button Text",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "description": "What the skill does, one line",
+            "maxLength": 300,
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "description": "Button and list name",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tools": {
+            "description": "Tools the skill may use",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SkillDoc",
+        "type": "object"
+      },
+      "SkillHistory": {
+        "properties": {
+          "skill": {
+            "$ref": "#/components/schemas/SkillView"
+          },
+          "versions": {
+            "description": "Every version, newest first",
+            "items": {
+              "$ref": "#/components/schemas/VersionSummary"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "skill",
+          "versions"
+        ],
+        "title": "SkillHistory",
+        "type": "object"
+      },
+      "SkillImport": {
+        "additionalProperties": false,
+        "description": "A skill file uploaded as text (the browser reads the file).",
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "quick",
+                  "library"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Collection; null: the file's",
+            "title": "Collection"
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Library folder; null: the file's",
+            "title": "Folder"
+          },
+          "text": {
+            "description": "The skill file (front matter + body)",
+            "maxLength": 60000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "SkillImport",
+        "type": "object"
+      },
+      "SkillList": {
+        "properties": {
+          "archived": {
+            "description": "Archived skills, newest first",
+            "items": {
+              "$ref": "#/components/schemas/SkillView"
+            },
+            "title": "Archived",
+            "type": "array"
+          },
+          "collection": {
+            "enum": [
+              "quick",
+              "library"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "folders": {
+            "description": "Folders in use (library), in order",
+            "items": {
+              "type": "string"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "limit": {
+            "description": "Live skills the collection holds at most",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillView"
+            },
+            "title": "Skills",
+            "type": "array"
+          }
+        },
+        "required": [
+          "collection",
+          "limit",
+          "skills"
+        ],
+        "title": "SkillList",
+        "type": "object"
+      },
+      "SkillMove": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "folder": {
+            "maxLength": 40,
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "base_revision"
+        ],
+        "title": "SkillMove",
+        "type": "object"
+      },
+      "SkillOptions": {
+        "properties": {
+          "analyses": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisOption"
+            },
+            "title": "Analyses",
+            "type": "array"
+          },
+          "body_chars": {
+            "title": "Body Chars",
+            "type": "integer"
+          },
+          "default_folders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Default Folders",
+            "type": "array"
+          },
+          "file_chars": {
+            "title": "File Chars",
+            "type": "integer"
+          },
+          "limits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Limits",
+            "type": "object"
+          },
+          "plant_tools": {
+            "description": "Tools a quick button or a skill with an analysis may use",
+            "items": {
+              "type": "string"
+            },
+            "title": "Plant Tools",
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolOption"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Variables every skill may use",
+            "title": "Variables",
+            "type": "object"
+          }
+        },
+        "required": [
+          "analyses",
+          "variables",
+          "tools",
+          "plant_tools",
+          "limits",
+          "body_chars",
+          "file_chars",
+          "default_folders"
+        ],
+        "title": "SkillOptions",
+        "type": "object"
+      },
+      "SkillOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "description": "The quick buttons' ids in their new order (all of them)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "SkillOrder",
+        "type": "object"
+      },
+      "SkillView": {
+        "properties": {
+          "archived_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
+          },
+          "collection": {
+            "enum": [
+              "quick",
+              "library"
+            ],
+            "title": "Collection",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version being edited"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version in use; null before the first publish"
+          },
+          "revision": {
+            "description": "State every change against this number",
+            "title": "Revision",
+            "type": "integer"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "used_by": {
+            "description": "Scheduled jobs that run it (library)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Used By",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "collection",
+          "slug",
+          "folder",
+          "position",
+          "revision",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SkillView",
+        "type": "object"
+      },
       "SlagBalanceRow": {
         "description": "Where one component goes (page 9's per-oxide balance), kg/tHM. Fe, Mn and Ti are charged as the element and\nleave as FeO, MnO and TiO\u2082 (``slag`` in the oxide; ``hot_metal_gas`` of those rows in the element).",
         "properties": {
@@ -31608,6 +32201,181 @@
         "title": "Version",
         "type": "object"
       },
+      "VersionSummary": {
+        "properties": {
+          "change_note": {
+            "title": "Change Note",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "name",
+          "change_note",
+          "created_by",
+          "created_at"
+        ],
+        "title": "VersionSummary",
+        "type": "object"
+      },
+      "VersionView": {
+        "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "button_text": {
+            "title": "Button Text",
+            "type": "string"
+          },
+          "change_note": {
+            "title": "Change Note",
+            "type": "string"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When it was written (a draft: last saved), UTC",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "name",
+          "description",
+          "button_text",
+          "analysis",
+          "tools",
+          "body",
+          "content_hash",
+          "change_note",
+          "created_by",
+          "created_at"
+        ],
+        "title": "VersionView",
+        "type": "object"
+      },
       "Violation": {
         "properties": {
           "amount": {
@@ -35370,9 +36138,1149 @@
         ]
       }
     },
+    "/api/fm/skill-files": {
+      "get": {
+        "description": "The collection's live skills (quick buttons in their order, the library by folder) with their published and\ndraft versions, and the archived ones. The defaults are written the first time a collection is read.",
+        "operationId": "furnacemind_list_skill_files",
+        "parameters": [
+          {
+            "description": "quick: the chat's buttons; library: the jobs' skills",
+            "in": "query",
+            "name": "collection",
+            "required": false,
+            "schema": {
+              "default": "quick",
+              "description": "quick: the chat's buttons; library: the jobs' skills",
+              "enum": [
+                "quick",
+                "library"
+              ],
+              "title": "Collection",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Skills of a collection",
+        "tags": [
+          "furnacemind"
+        ]
+      },
+      "post": {
+        "description": "Its first version is a draft, or published at once with ``publish``. Refused (422) when the collection is\nfull; a slug in use gets a number.",
+        "operationId": "furnacemind_create_skill_file",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Create a skill (supervisor)",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/export.zip": {
+      "get": {
+        "operationId": "furnacemind_export_skill_files",
+        "parameters": [
+          {
+            "description": "quick: the chat's buttons; library: the jobs' skills",
+            "in": "query",
+            "name": "collection",
+            "required": false,
+            "schema": {
+              "default": "library",
+              "description": "quick: the chat's buttons; library: the jobs' skills",
+              "enum": [
+                "quick",
+                "library"
+              ],
+              "title": "Collection",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Library folder",
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Library folder",
+              "title": "Folder"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {}
+            },
+            "description": "One file per live skill, in folders"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "The skill files of a collection or a library folder",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/import": {
+      "post": {
+        "description": "The file's text (the browser reads it): its slug in the collection \u2192 that skill's draft; else a new skill\n(draft). Nothing is published.",
+        "operationId": "furnacemind_import_skill_file",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Upload a skill file (supervisor)",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/options": {
+      "get": {
+        "operationId": "furnacemind_skill_file_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Analyses, variables, tools and limits of the editor",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/order": {
+      "put": {
+        "operationId": "furnacemind_order_quick_buttons",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Order the quick buttons",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/template": {
+      "get": {
+        "operationId": "furnacemind_skill_file_template",
+        "responses": {
+          "200": {
+            "content": {
+              "text/markdown": {}
+            },
+            "description": "The skill file (front matter, then the body)"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "A blank skill file, commented",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}": {
+      "get": {
+        "operationId": "furnacemind_get_skill_file",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "One skill",
+        "tags": [
+          "furnacemind"
+        ]
+      },
+      "patch": {
+        "operationId": "furnacemind_move_skill",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Move to a folder",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}/archive": {
+      "post": {
+        "description": "Frees its place in the collection and its slug; refused while a scheduled job runs it.",
+        "operationId": "furnacemind_archive_skill",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Archive a skill",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}/copy": {
+      "post": {
+        "description": "A new skill in ``collection`` whose draft is the source's published version (else its draft).",
+        "operationId": "furnacemind_copy_skill",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillCopy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Copy to the other collection",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}/draft": {
+      "delete": {
+        "operationId": "furnacemind_discard_skill_draft",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "base_revision",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Base Revision",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Discard the draft",
+        "tags": [
+          "furnacemind"
+        ]
+      },
+      "put": {
+        "description": "Made when there is none (the next version number), else changed in place. A draft equal to the published\nversion is dropped.",
+        "operationId": "furnacemind_save_skill_draft",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Save the draft",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}/export": {
+      "get": {
+        "operationId": "furnacemind_export_skill_file",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Default: the published, else the draft",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Default: the published, else the draft",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/markdown": {}
+            },
+            "description": "The skill file (front matter, then the body)"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "A skill's file",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}/history": {
+      "get": {
+        "operationId": "furnacemind_skill_history",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Every version of a skill",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}/publish": {
+      "post": {
+        "description": "The draft becomes the version in use; the version before is kept as superseded.",
+        "operationId": "furnacemind_publish_skill",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Publish the draft",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}/restore/{number}": {
+      "post": {
+        "operationId": "furnacemind_restore_skill_version",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "An old version as the draft",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}/unarchive": {
+      "post": {
+        "operationId": "furnacemind_unarchive_skill",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Bring a skill back",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/skill-files/{skill_id}/versions/{number}": {
+      "get": {
+        "operationId": "furnacemind_skill_version",
+        "parameters": [
+          {
+            "description": "Skill id (UUID)",
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "description": "Skill id (UUID)",
+              "pattern": "^[0-9a-fA-F-]{32,36}$",
+              "title": "Skill Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Number",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "One version of a skill",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
     "/api/fm/skills": {
       "get": {
-        "description": "Page 7's quick skills: the active rows of the skills table, else the built-in ones (Unit Cost, Shift to Best,\nHeatloads), with the text a click shows at page 7's default shift (IST).",
+        "description": "The quick buttons above the chat input, in their order: the published quick skills (``/api/fm/skill-files``),\nelse, without a twin store, page 7's (the skills table over the code's), with the text a click shows at the\ndefault shift (IST).",
         "operationId": "furnacemind_list_skills",
         "responses": {
           "200": {

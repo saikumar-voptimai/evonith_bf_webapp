@@ -33,6 +33,7 @@ from api.routers import (
     burnt_vs_charged,
     calibration,
     facts,
+    fm_skills,
     fm_tasks,
     forge,
     furnacemind,
@@ -146,6 +147,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(status.router)
     app.include_router(operator_inputs.router)
     app.include_router(inputs.router)
+    app.include_router(fm_skills.router)
     app.include_router(fm_tasks.router)
     app.include_router(furnacemind.router)
     app.include_router(strata.router)

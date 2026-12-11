@@ -252,7 +252,8 @@ def test_a_skill_file_round_trips(store) -> None:
 
 def test_the_template_is_a_valid_library_skill() -> None:
     parsed = svc.from_markdown(svc.template_markdown())
-    assert parsed.slug == "daily_kpi_summary" and parsed.collection == "library" and parsed.folder == "Reports"
+    assert parsed.slug == "my_kpi_summary" and parsed.collection == "library" and parsed.folder == "Reports"
+    assert parsed.doc.name == "My KPI summary"
     assert parsed.doc.tools == ["fetch_ml_data", "execute_python_plot"]
     assert svc.problems("library", parsed.doc) == []
 
@@ -281,12 +282,13 @@ def test_an_upload_updates_the_draft_of_its_slug_or_adds_a_skill(store) -> None:
     updated = svc.import_file(store, SUP, svc.SkillImport(text=text))
     assert updated.id == pulse.id and updated.draft is not None and updated.draft.version == 2
     assert "one line: how it ran" in updated.draft.body and updated.draft.change_note == "Uploaded skill file."
-    template = svc.template_markdown().replace("slug: daily_kpi_summary", "slug: night_kpis")
+    template = svc.template_markdown().replace("slug: my_kpi_summary", "slug: night_kpis")
     fresh = svc.import_file(store, SUP, svc.SkillImport(text=template, folder="Shift reports"))
     assert (fresh.slug, fresh.folder, fresh.published) == ("night_kpis", "Shift reports", None)
     assert fresh.draft is not None and fresh.draft.version == 1
-    same = svc.import_file(store, SUP, svc.SkillImport(text=svc.template_markdown()))  # the default's slug
-    assert same.slug == "daily_kpi_summary" and same.draft is None  # its text: nothing to keep as a draft
+    kpis = by_slug(store, "library", "daily_kpi_summary")
+    same = svc.import_file(store, SUP, svc.SkillImport(text=svc.to_markdown(kpis, kpis.published)))
+    assert same.slug == "daily_kpi_summary" and same.draft is None  # the published text: nothing to keep as a draft
     as_quick = svc.import_file(
         store, SUP, svc.SkillImport(text=text.replace("collection: library", "collection: quick"))
     )

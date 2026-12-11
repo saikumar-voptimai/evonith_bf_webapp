@@ -859,6 +859,306 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/fm/skill-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Skills of a collection
+         * @description The collection's live skills (quick buttons in their order, the library by folder) with their published and
+         *     draft versions, and the archived ones. The defaults are written the first time a collection is read.
+         */
+        get: operations["furnacemind_list_skill_files"];
+        put?: never;
+        /**
+         * Create a skill (supervisor)
+         * @description Its first version is a draft, or published at once with ``publish``. Refused (422) when the collection is
+         *     full; a slug in use gets a number.
+         */
+        post: operations["furnacemind_create_skill_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/export.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The skill files of a collection or a library folder */
+        get: operations["furnacemind_export_skill_files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a skill file (supervisor)
+         * @description The file's text (the browser reads it): its slug in the collection → that skill's draft; else a new skill
+         *     (draft). Nothing is published.
+         */
+        post: operations["furnacemind_import_skill_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Analyses, variables, tools and limits of the editor */
+        get: operations["furnacemind_skill_file_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Order the quick buttons */
+        put: operations["furnacemind_order_quick_buttons"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A blank skill file, commented */
+        get: operations["furnacemind_skill_file_template"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One skill */
+        get: operations["furnacemind_get_skill_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Move to a folder */
+        patch: operations["furnacemind_move_skill"];
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Archive a skill
+         * @description Frees its place in the collection and its slug; refused while a scheduled job runs it.
+         */
+        post: operations["furnacemind_archive_skill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy to the other collection
+         * @description A new skill in ``collection`` whose draft is the source's published version (else its draft).
+         */
+        post: operations["furnacemind_copy_skill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save the draft
+         * @description Made when there is none (the next version number), else changed in place. A draft equal to the published
+         *     version is dropped.
+         */
+        put: operations["furnacemind_save_skill_draft"];
+        post?: never;
+        /** Discard the draft */
+        delete: operations["furnacemind_discard_skill_draft"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A skill's file */
+        get: operations["furnacemind_export_skill_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every version of a skill */
+        get: operations["furnacemind_skill_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish the draft
+         * @description The draft becomes the version in use; the version before is kept as superseded.
+         */
+        post: operations["furnacemind_publish_skill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}/restore/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** An old version as the draft */
+        post: operations["furnacemind_restore_skill_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bring a skill back */
+        post: operations["furnacemind_unarchive_skill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/skill-files/{skill_id}/versions/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One version of a skill */
+        get: operations["furnacemind_skill_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/fm/skills": {
         parameters: {
             query?: never;
@@ -868,8 +1168,9 @@ export interface paths {
         };
         /**
          * Quick skills
-         * @description Page 7's quick skills: the active rows of the skills table, else the built-in ones (Unit Cost, Shift to Best,
-         *     Heatloads), with the text a click shows at page 7's default shift (IST).
+         * @description The quick buttons above the chat input, in their order: the published quick skills (``/api/fm/skill-files``),
+         *     else, without a twin store, page 7's (the skills table over the code's), with the text a click shows at the
+         *     default shift (IST).
          */
         get: operations["furnacemind_list_skills"];
         put?: never;
@@ -2233,6 +2534,25 @@ export interface components {
              * @default
              */
             subject: string;
+        };
+        /** AnalysisOption */
+        AnalysisOption: {
+            /**
+             * Default Layout
+             * @description The note layout as shipped
+             */
+            default_layout: string;
+            /** Key */
+            key: string;
+            /** Title */
+            title: string;
+            /**
+             * Variables
+             * @description Variables its note layout may use, with what each holds
+             */
+            variables: {
+                [key: string]: string;
+            };
         };
         /**
          * Attainable
@@ -5238,6 +5558,20 @@ export interface components {
              */
             used_gb: number;
         };
+        /** DraftSave */
+        DraftSave: {
+            /**
+             * Base Revision
+             * @description The skill's revision the edit started from
+             */
+            base_revision: number;
+            /**
+             * Change Note
+             * @default
+             */
+            change_note: string;
+            doc: components["schemas"]["SkillDoc"];
+        };
         /** DriftEpisode */
         DriftEpisode: {
             /**
@@ -6305,6 +6639,11 @@ export interface components {
         /** FmSkill */
         FmSkill: {
             /**
+             * Analysis
+             * @description Plant analysis that computes its numbers; null: a question
+             */
+            analysis?: string | null;
+            /**
              * Description
              * @description What the skill does
              * @default
@@ -6325,6 +6664,11 @@ export interface components {
              * @description Key sent as ``skill`` to start a turn
              */
             slug: string;
+            /**
+             * Version
+             * @description Published version the button runs; null: page 7's skill
+             */
+            version?: number | null;
         };
         /** FmSkillList */
         FmSkillList: {
@@ -6341,15 +6685,15 @@ export interface components {
             shift_label: string;
             /**
              * Skills
-             * @description Active quick skills in page 7's order
+             * @description Active quick skills in their order
              */
             skills?: components["schemas"]["FmSkill"][];
             /**
              * Source
-             * @description database: the furnace_mind.skills table; built_in: page 7's fallback skills
+             * @description store: the published quick buttons (services.fm_skills); without a twin store page 7's: database (the furnace_mind.skills table) or built_in (the code's)
              * @enum {string}
              */
-            source: "database" | "built_in";
+            source: "store" | "database" | "built_in";
         };
         /** FmTokenEvent */
         FmTokenEvent: {
@@ -10233,6 +10577,18 @@ export interface components {
              * @description Slug of a quick skill (GET /api/fm/skills) to run instead of a typed question; its prompt becomes the question
              */
             skill?: string | null;
+            /**
+             * Skill Collection
+             * @description library: a skill of the scheduled jobs' library (supervisor; trying it out)
+             * @default quick
+             * @enum {string}
+             */
+            skill_collection: "quick" | "library";
+            /**
+             * Skill Version
+             * @description A version of the skill instead of the published one, e.g. its draft (supervisor)
+             */
+            skill_version?: number | null;
         };
         /** ModelFactRow */
         ModelFactRow: {
@@ -14505,6 +14861,250 @@ export interface components {
             taps_used: number;
         };
         /**
+         * SkillChange
+         * @description A change of state (publish, discard, archive, restore an archived skill).
+         */
+        SkillChange: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Change Note
+             * @description Publish: the note of the version
+             * @default
+             */
+            change_note: string;
+        };
+        /** SkillCopy */
+        SkillCopy: {
+            /**
+             * Collection
+             * @description Collection the copy goes to
+             * @enum {string}
+             */
+            collection: "quick" | "library";
+            /**
+             * Folder
+             * @default
+             */
+            folder: string;
+        };
+        /**
+         * SkillCreate
+         * @description A new skill: its first version is a draft (published at once with ``publish``).
+         */
+        SkillCreate: {
+            /**
+             * Change Note
+             * @default
+             */
+            change_note: string;
+            /**
+             * Collection
+             * @enum {string}
+             */
+            collection: "quick" | "library";
+            doc: components["schemas"]["SkillDoc"];
+            /**
+             * Folder
+             * @description Library folder
+             * @default
+             */
+            folder: string;
+            /**
+             * Publish
+             * @description Publish the first version at once
+             * @default false
+             */
+            publish: boolean;
+            /**
+             * Slug
+             * @description Fixed name; null: made from the name
+             */
+            slug?: string | null;
+        };
+        /**
+         * SkillDoc
+         * @description What a version holds: the header and the body.
+         */
+        SkillDoc: {
+            /**
+             * Analysis
+             * @description Plant analysis that computes the numbers (its key); null: the body is the question
+             */
+            analysis?: string | null;
+            /**
+             * Body
+             * @description Markdown: the question, or with an analysis the note's layout; {variables} are filled in
+             * @default
+             */
+            body: string;
+            /**
+             * Button Text
+             * @description Text the chat shows for a click (variables filled in); empty: name
+             * @default
+             */
+            button_text: string;
+            /**
+             * Description
+             * @description What the skill does, one line
+             * @default
+             */
+            description: string;
+            /**
+             * Name
+             * @description Button and list name
+             */
+            name: string;
+            /**
+             * Tools
+             * @description Tools the skill may use
+             */
+            tools?: string[];
+        };
+        /** SkillHistory */
+        SkillHistory: {
+            skill: components["schemas"]["SkillView"];
+            /**
+             * Versions
+             * @description Every version, newest first
+             */
+            versions: components["schemas"]["VersionSummary"][];
+        };
+        /**
+         * SkillImport
+         * @description A skill file uploaded as text (the browser reads the file).
+         */
+        SkillImport: {
+            /**
+             * Collection
+             * @description Collection; null: the file's
+             */
+            collection?: ("quick" | "library") | null;
+            /**
+             * Folder
+             * @description Library folder; null: the file's
+             */
+            folder?: string | null;
+            /**
+             * Text
+             * @description The skill file (front matter + body)
+             */
+            text: string;
+        };
+        /** SkillList */
+        SkillList: {
+            /**
+             * Archived
+             * @description Archived skills, newest first
+             */
+            archived?: components["schemas"]["SkillView"][];
+            /**
+             * Collection
+             * @enum {string}
+             */
+            collection: "quick" | "library";
+            /**
+             * Folders
+             * @description Folders in use (library), in order
+             */
+            folders?: string[];
+            /**
+             * Limit
+             * @description Live skills the collection holds at most
+             */
+            limit: number;
+            /** Skills */
+            skills: components["schemas"]["SkillView"][];
+        };
+        /** SkillMove */
+        SkillMove: {
+            /** Base Revision */
+            base_revision: number;
+            /** Folder */
+            folder: string;
+        };
+        /** SkillOptions */
+        SkillOptions: {
+            /** Analyses */
+            analyses: components["schemas"]["AnalysisOption"][];
+            /** Body Chars */
+            body_chars: number;
+            /** Default Folders */
+            default_folders: string[];
+            /** File Chars */
+            file_chars: number;
+            /** Limits */
+            limits: {
+                [key: string]: number;
+            };
+            /**
+             * Plant Tools
+             * @description Tools a quick button or a skill with an analysis may use
+             */
+            plant_tools: string[];
+            /** Tools */
+            tools: components["schemas"]["ToolOption"][];
+            /**
+             * Variables
+             * @description Variables every skill may use
+             */
+            variables: {
+                [key: string]: string;
+            };
+        };
+        /** SkillOrder */
+        SkillOrder: {
+            /**
+             * Ids
+             * @description The quick buttons' ids in their new order (all of them)
+             */
+            ids: string[];
+        };
+        /** SkillView */
+        SkillView: {
+            /** Archived At */
+            archived_at?: string | null;
+            /**
+             * Collection
+             * @enum {string}
+             */
+            collection: "quick" | "library";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** @description The version being edited */
+            draft?: components["schemas"]["VersionView"] | null;
+            /** Folder */
+            folder: string;
+            /** Id */
+            id: string;
+            /** Position */
+            position: number;
+            /** @description The version in use; null before the first publish */
+            published?: components["schemas"]["VersionView"] | null;
+            /**
+             * Revision
+             * @description State every change against this number
+             */
+            revision: number;
+            /** Slug */
+            slug: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Used By
+             * @description Scheduled jobs that run it (library)
+             */
+            used_by?: string[];
+        };
+        /**
          * SlagBalanceRow
          * @description Where one component goes (page 9's per-oxide balance), kg/tHM. Fe, Mn and Ti are charged as the element and
          *     leave as FeO, MnO and TiO₂ (``slag`` in the oxide; ``hot_metal_gas`` of those rows in the element).
@@ -17864,6 +18464,69 @@ export interface components {
              */
             version: string;
         };
+        /** VersionSummary */
+        VersionSummary: {
+            /** Change Note */
+            change_note: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Name */
+            name: string;
+            /** Published At */
+            published_at?: string | null;
+            /** Published By */
+            published_by?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published" | "superseded";
+            /** Version */
+            version: number;
+        };
+        /** VersionView */
+        VersionView: {
+            /** Analysis */
+            analysis: string | null;
+            /** Body */
+            body: string;
+            /** Button Text */
+            button_text: string;
+            /** Change Note */
+            change_note: string;
+            /** Content Hash */
+            content_hash: string;
+            /**
+             * Created At
+             * Format: date-time
+             * @description When it was written (a draft: last saved), UTC
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Description */
+            description: string;
+            /** Name */
+            name: string;
+            /** Published At */
+            published_at?: string | null;
+            /** Published By */
+            published_by?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published" | "superseded";
+            /** Tools */
+            tools: string[];
+            /** Version */
+            version: number;
+        };
         /** Violation */
         Violation: {
             /**
@@ -20245,6 +20908,819 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_list_skill_files: {
+        parameters: {
+            query?: {
+                /** @description quick: the chat's buttons; library: the jobs' skills */
+                collection?: "quick" | "library";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillList"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_create_skill_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_export_skill_files: {
+        parameters: {
+            query?: {
+                /** @description quick: the chat's buttons; library: the jobs' skills */
+                collection?: "quick" | "library";
+                /** @description Library folder */
+                folder?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One file per live skill, in folders */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_import_skill_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillImport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_skill_file_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillOptions"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_order_quick_buttons: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillOrder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillList"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_skill_file_template: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill file (front matter, then the body) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": unknown;
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_get_skill_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_move_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillMove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_archive_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_copy_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillCopy"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_save_skill_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftSave"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_discard_skill_draft: {
+        parameters: {
+            query: {
+                base_revision: number;
+            };
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_export_skill_file: {
+        parameters: {
+            query?: {
+                /** @description Default: the published, else the draft */
+                version?: number | null;
+            };
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill file (front matter, then the body) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": unknown;
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_skill_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillHistory"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_publish_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_restore_skill_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_unarchive_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_skill_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Skill id (UUID) */
+                skill_id: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionView"];
+                };
             };
             /** @description Client error (problem+json) */
             "4XX": {

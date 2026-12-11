@@ -998,8 +998,9 @@ def import_file(store: TwinStore, actor: Actor, body: SkillImport, *, now: datet
 
 def template_markdown() -> str:
     """A commented skill file to fill in (the keys, the analyses, the variables and the tools): the library's
-    *Daily KPI summary* as shipped."""
-    slug, folder, example = next(x for x in LIBRARY_EXTRAS if x[0] == "daily_kpi_summary")
+    *Daily KPI summary* as shipped, under a new name and slug (uploading it unchanged adds a skill, it does not
+    overwrite the shipped one's draft)."""
+    _, folder, example = next(x for x in LIBRARY_EXTRAS if x[0] == "daily_kpi_summary")
     analyses = ", ".join(k for k, _ in skill_forms.ANALYSES)
     tools = "\n".join(f"#   {t.name}: {t.label}{'' if t.skill_turn else ' (library skills only)'}" for t in TOOLS)
     variables = "\n".join(f"#   {{{k}}}: {v}" for k, v in skill_forms.GENERAL.items())
@@ -1007,9 +1008,9 @@ def template_markdown() -> str:
     listed = "\n".join(f"  - {name}" for name in example.tools)
     return f"""---
 # FurnaceMind skill file. Change the values after the colons; keep the keys. Lines starting with # are notes.
-name: {example.name}
+name: My KPI summary
 # slug: the skill's fixed name (lower-case letters, digits and _). A file with the slug of a skill updates its draft.
-slug: {slug}
+slug: my_kpi_summary
 # collection: quick (a button above the chat) or library (a skill scheduled jobs run).
 collection: library
 # folder: the library folder (one level).
