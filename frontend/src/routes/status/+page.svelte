@@ -16,6 +16,7 @@
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import FurnaceSchematic from '#lib/furnace/FurnaceSchematic.svelte';
 	import { FurnaceStatus } from '#lib/status/furnace-status.svelte.ts';
+	import ChargeBalancePanel from '#lib/status/ChargeBalancePanel.svelte';
 	import SectionPanel from '#lib/status/SectionPanel.svelte';
 	import {
 		calloutReadings,
@@ -32,6 +33,8 @@
 	import { formatDuration } from '#lib/time/format.ts';
 
 	const page = new FurnaceStatus();
+	/** The right panel column without the heat load, which is its own grid item (issue #336). */
+	const RIGHT_TOP = PANEL_COLUMNS[1].filter((s) => s !== SECTION.heatLoad);
 
 	// start() writes state it also reads: untracked, so the effect does not restart itself (a request loop)
 	$effect(() => untrack(() => page.start()));
@@ -233,7 +236,7 @@
 				/>
 			</div>
 			<div class="col right">
-				{#each PANEL_COLUMNS[1] as section (section)}
+				{#each RIGHT_TOP as section (section)}
 					<SectionPanel
 						{section}
 						{snapshot}
@@ -245,8 +248,22 @@
 					/>
 				{/each}
 			</div>
+			<!-- The heat load is its own grid item: under the furnace when the board has two columns (issue #336). -->
+			<div class="col heat">
+				<SectionPanel
+					section={SECTION.heatLoad}
+					{snapshot}
+					{linked}
+					updatedAt={dataAt}
+					warnAfterMin={liveAge}
+					staleAfterMin={staleAfter}
+					onopen={openTrend}
+				/>
+			</div>
 		</div>
 	{/if}
+
+	<ChargeBalancePanel />
 </div>
 
 <ZoneDrawer
@@ -312,12 +329,15 @@
 		font-size: var(--vo-fs-label);
 		font-weight: 500;
 	}
-	/* One column on a tablet in portrait, two at 1366 × 768 (furnace beside the left panels), three at 1920 × 1080. */
+	/* One column on a tablet in portrait; two at 1366 × 768 (furnace beside the left panels, the heat load under the
+	   furnace and the performance under the left panels, so neither column runs long; issue #336); three at
+	   1920 × 1080 (performance and heat load in the right column). */
 	.board {
 		display: grid;
 		gap: var(--vo-space-4);
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-areas: 'centre' 'left' 'right';
+		grid-template-areas: 'centre' 'left' 'right' 'heat';
+		align-items: start;
 	}
 	.col {
 		display: flex;
@@ -334,16 +354,21 @@
 	.right {
 		grid-area: right;
 	}
+	.heat {
+		grid-area: heat;
+	}
 	@media (min-width: 1100px) {
 		.board {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-			grid-template-areas: 'left centre' 'right centre';
+			grid-template-areas: 'left centre' 'right heat';
 		}
 	}
 	@media (min-width: 1600px) {
 		.board {
 			grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr) minmax(0, 0.9fr);
-			grid-template-areas: 'left centre right';
+			/* the last row takes what the left and centre columns need beyond the right column's two panels */
+			grid-template-rows: auto auto 1fr;
+			grid-template-areas: 'left centre right' 'left centre heat' 'left centre .';
 		}
 	}
 </style>

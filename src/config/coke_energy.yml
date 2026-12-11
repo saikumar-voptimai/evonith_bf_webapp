@@ -62,6 +62,26 @@ coke_energy:
   bad_shifts: ["2026-10-07_C"]
   max_ore_moisture_pct: 15.0
 
+  # Charge-record check (20 Nov 2026; dry basis 25 Nov 2026): a shift (or twin window) whose charge record disagrees with
+  # the plant's own fuel rate is a data error and is not balanced. The plant's fuel-rate tag (ACT. FUEL RATE of the
+  # hourly dataset, mean over the shift) is its coke rate + nut-coke rate + PCI rate with the coke and nut coke DRY, so
+  # the record is put on that basis: dry coke + dry nut coke (wet tonnes less the laboratory's total moisture) + PCI as
+  # injected, per tonne of hot metal. On normal shifts the record then runs 0.5 % above the tag (robust SD 2.4 %,
+  # Sep 2025 - Nov 2026; as charged, wet, it ran 2.9 % above); the band is +-9 % (3.7 SD), as wide as before.
+  # It catches coke counted at half in Nov 2025 (-21 to -33 %), PCI read 40-70 kg/tHM high on 6-16 Dec 2025 (+10 to
+  # +18 %) and PCI read about 420 kg/tHM on 16-21 Oct 2026 (+43 %; TRACE 30-60 kg/tHM). None of those shifts was
+  # stable, so no calibration changes (docs/burnt_vs_charged_coke.md, updates of 20 and 25 Nov 2026). A shift without
+  # the tag is not checked; null turns it off.
+  charge_record_check:
+    fuel_rate_band_pct: [-9.0, 9.0]
+
+  # DPR carry-forward (21 Nov 2026): the plant enters the DPR a day or more late (on 21 Nov the last one was 17 Nov), and
+  # a shift or twin window needs its day's dust-catcher and GCP dust. Days after the last DPR, up to this many, use the
+  # median dust per tonne of the week before; their shifts and windows are flagged provisional, and the hourly twin
+  # job evaluates such a window again once its day's DPR has arrived (services.twin.due_windows). Was 3 (code
+  # default): every window of 21 Nov failed "no DPR dust for the date" until the DPR was entered.
+  dpr_carry_forward_days: 7
+
   # Slag temperature above hot metal (plant practice, 15 Oct 2026): about 30 degC for a low-Al2O3 slag (~16 %), rising
   # with Al2O3 to about 60 degC. Linear between the two points, flat outside them; each shift uses its measured slag
   # Al2O3. The high point is at 21 % (the 95th percentile of tap analyses since Aug 2025 is 20.6 %). The web model used
@@ -227,6 +247,46 @@ coke_energy:
         z_single: 2.0                # watch: the newest tap beyond 2 sigma of its expectation ...
         z_pair: 1.0                  # ... or the last two taps beyond 1 sigma on the same side
         stale_after_h: 12            # no tap for this long: the estimate is the level alone
+        # Fuel delivered by the charges as an input of the forecast (utils.coke_energy.fuel_input, user decision
+        # 30 Nov 2026): dry kg/tHM of coke + nut coke of the charges dumped lo_h to hi_h before a tap, against the
+        # ref_h before that band; the tap expected shifts by gain x deviation. Test on Sep 2025-Nov 2026 with each
+        # period scored on the other's fit: RMSE with / without the input 0.993-1.000 at 2-6 h, intervals include 1
+        # (13-30 Nov 2026 with these values: 0.994 at 2 h, 0.992 at 4 h). gain 0 switches the input off.
+        fuel_input:
+          gain: 0.125                # degC per kg/tHM
+          lo_h: 4
+          hi_h: 8
+          ref_h: 24
+          fill_h: 2                  # newest published charges standing for the part of the band not charged yet
+          rho_per_h: 0.85            # persistence of that deviation per hour of lead
+          min_ref_charges: 60
+          clip_kg_thm: 60
+      # Hot-metal Si from the taps: the same filter with its own parameters (maximum likelihood on the 4,690 analyses
+      # of 5 Sep 2025-12 Nov 2026; the fit to 30 Nov gives 3.45 / 0.172 / 0.116) and the fuel delivered as an input.
+      # Test as above: forecast against the last analysis held 0.178 against 0.240 % at 2 h (Jun-Nov 2026); RMSE
+      # with / without the input 0.94 / 0.93 at 2 h / 4 h on Jun-Nov 2026 and 0.98 on Sep 2025-May 2026 (gain 0.0035 /
+      # 0.00475 % per kg/tHM on the two periods); 13-30 Nov 2026 with these values: 0.963 at 2 h, 0.958 at 4 h.
+      si:
+        enabled: true
+        filter:
+          tau_h: 3.45                # time constant of the deviation, h
+          s_d_c: 0.174               # stationary SD of the deviation, % Si
+          q_l_c2_per_h: 0.000076     # variance rate of the level, (% Si)^2/h
+          r_c: 0.117                 # scatter of a single analysis, % Si
+          level_var0_c2: 0.04        # variance of the level before the first analysis, (% Si)^2
+        horizon_h: 4
+        score_horizons_h: [2, 4]
+        low_pct: null                # an analysis below it is low. null: the lower edge of BAND-03 (0.20 %)
+        valid_pct: [0.05, 1.5]       # analyses outside it are left out
+        fuel_input:
+          gain: 0.0040               # % Si per kg/tHM
+          lo_h: 4
+          hi_h: 8
+          ref_h: 168
+          fill_h: 2
+          rho_per_h: 0.85
+          min_ref_charges: 60
+          clip_kg_thm: 60
       # Charged coke of the last charges (utils.coke_energy.charge_record): coke / ferrous of the charges times the
       # factor K_charged / (coke / ferrous) of the stored 8-hour windows (median of the newest max_windows).
       charged_now:
@@ -235,8 +295,9 @@ coke_energy:
         min_window_charges: 40
         max_windows: 72
         min_windows: 12              # fewer stored windows: default_factor
-        default_factor: 1.70         # 16 Oct-12 Nov 2026: median 1.697, weekly 1.689-1.716
-        read_days: 4                 # per-charge record read per request (memoised 5 min)
+        default_factor: 1.66         # 16 Oct-12 Nov 2026 on the dry basis (25 Nov 2026): 1.657; 1.697 with the inherent moisture
+        read_days: 4                 # per-charge record read per request (memoised 5 min); with a fuel input the
+                                     # read covers the scored days, the settling days and the longest reference
     # Data age on the Live Twin (SV-1.9, services.twin_views.source_freshness): the evaluation records the newest
     # time of each source (snapshot flags.sources); a source is stale from this age, h. InfluxDB on the page follows
     # live.status (10 s) when the worker publishes it.

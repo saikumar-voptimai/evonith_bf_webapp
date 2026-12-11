@@ -22,21 +22,28 @@ import logging
 import os
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+
+import pandas as pd
 
 from config.config_loader import load_config
 from data.burden_engine.calibration import CalibrationInfo, fallback_calibration, live_calibration
 from data.burden_engine.inputs import build_engine_inputs, load_charged_blend, reference_slag_basis
 from services import coke_energy as ce
-from services import live_inputs, operator_inputs
+from services import live_inputs, operator_inputs, recent_controls
 from services.live_inputs import load_yard  # the yard on the shared live-input reads (SV-7.3)
 from utils.burden_engine.engine import REFERENCE_INPUTS_PATH, Engine, Limits, Settings
 from utils.burden_engine.facts import load_register
 from utils.burden_engine.scenarios import (
     fuel_defaults,
     limits_from,
+    nut_as_charged,
+    nut_moisture_pct,
+    oxygen_record,
+    pci_as_injected,
+    pci_moisture_pct,
     run_candidates,
     run_cheapest_level,
     run_fixed,
@@ -74,9 +81,9 @@ coke_energy_config = memo(max_entries=2)(read_coke_energy_config)
 
 @memo(ttl_seconds=600)
 def live_pci_kg_thm() -> float | None:
-    """PCI as injected, kg/tHM: the 1-h mean of the live tag ``coal_rate_actual_value`` (the Blend Mix Optimiser's
-    reading, ``services.bmo_case``), the default PCI of a plan for today. None when InfluxDB has no reading or
-    ``BF_LIVE_PCI=0`` (tests); the regime median is then the default."""
+    """PCI, kg/tHM dry: the 1-h mean of the live tag ``coal_rate_actual_value``, the plant's coal rate (the Blend
+    Mix Optimiser's reading, ``services.bmo_case``), the default PCI of a plan for today. None when InfluxDB has no
+    reading or ``BF_LIVE_PCI=0`` (tests); the regime median is then the default."""
     if os.environ.get("BF_LIVE_PCI", "1") == "0":
         return None
     from services.bmo_case import read_recent_fuel_rates_live
@@ -262,8 +269,16 @@ def compute_mode(
     eng = Engine(json.loads(inputs_json), json.loads(cal_json))
     s, L = Settings(**settings), Limits(**limits)
     if mode == "fixed":
+        if getattr(L, "blast_limits", False):   # the held controls with the blast-pressure ceiling of the limits
+            s = eng.held_settings(L, None, s)
         out = run_fixed(eng, prod_t_day, s, L)
-        out["value_of_limits"] = value_of_limits(eng, prod_t_day, s, L, out["with_fuel"])
+        if out.get("oxygen") and out["oxygen"].get("used") is not None:   # the O2 per air the plan uses (8 Dec 2026)
+            s = replace(s, O2_per_air=float(out["oxygen"]["used"]))
+        out["value_of_limits"] = (
+            value_of_limits(eng, prod_t_day, s, L, out["with_fuel"])
+            if out["with_fuel"].get("feasible", True)
+            else pd.DataFrame()
+        )
         shares = json.loads(today_json or "{}")
         out["today"] = (
             run_today(json.loads(inputs_json), json.loads(cal_json), shares, prod_t_day, s, L) if shares else None
@@ -271,6 +286,7 @@ def compute_mode(
         if auto:
             out["auto"] = run_candidates(eng, prod_t_day, s, L, out["today"])
         out["critical_assumptions"] = critical_assumptions(eng, out.get("with_fuel"))
+        out["pushable"] = pushable(eng, out.get("with_fuel"))
         return out
     if mode == "cheapest":
         out = run_cheapest_level(eng, s, L, search_o2=search_o2, n_o2=n_o2, P_lo=P_lo, step=step)
@@ -278,10 +294,28 @@ def compute_mode(
     else:
         out = run_max(eng, s, L)
         plan = out.get("result")
+    out["oxygen"] = oxygen_record(eng, L, s, (plan or {}).get("settings", {}).get("O2_per_air"))
     if auto and plan is not None:
         s_p = Settings(**plan["settings"])
         out["auto"] = run_candidates(eng, plan["P_tday"], s_p, Limits(**plan["limits"]), None)
     out["critical_assumptions"] = critical_assumptions(eng, plan)
+    out["pushable"] = pushable(eng, plan)
+    return out
+
+
+def pushable(eng: Engine, plan: Mapping[str, Any] | None) -> dict[str, Any]:
+    """How far each held control of ``plan`` could be pushed (``Engine.pushable``; PCI as the plant's dry rate),
+    empty when there is no plan or the evaluation fails (it never fails a run)."""
+    if plan is None:
+        return {}
+    try:
+        out = eng.pushable(plan, Limits(**plan["limits"]))
+    except Exception:  # noqa: BLE001
+        log.exception("pushable controls of the plan failed")
+        return {}
+    dry = 1 - pci_moisture_pct(eng.cal) / 100
+    if "pci" in out:
+        out["pci"] = {**out["pci"], "value": out["pci"]["value"] * dry, "max": out["pci"]["max"] * dry}
     return out
 
 
@@ -366,6 +400,9 @@ class Case:
     #: The live-inputs snapshot the live yard was built from (``services.live_inputs.LiveInputsRef`` as JSON, SV-7.3);
     #: None on the reference yard.
     live_inputs: dict[str, Any] | None = None
+    #: The recent controls the plan holds and the span each came from (``services.recent_controls.RecentControls`` as
+    #: JSON, user decision 1 Dec 2026).
+    controls: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         """The case as stored with the run (``optimiser_run.inputs``): settings, limits, target and sources."""
@@ -393,13 +430,17 @@ class Case:
             yard=self.yard,
             overrides=self.overrides,
             live_inputs=self.live_inputs,
+            controls=self.controls,
         )
 
 
 CALIBRATION_BASES = ("day", "live", "reference")
+CONTROL_MODES = ("held", "limits")
 YARD_BASES = ("live", "reference")
 
-#: Settings of a request (``services.jobs.OptimiserSettings``) -> ``Settings`` fields.
+#: Settings of a request (``services.jobs.OptimiserSettings``) -> ``Settings`` fields. ``pci_kg_thm`` and
+#: ``nut_coke_kg_thm`` are the plant's rates (dry): ``settings_overrides`` converts them to the engine's as-injected
+#: ``pci_plant`` and as-charged ``nut_plant``.
 SETTINGS_FIELDS = {
     "hmt_c": "HMT",
     "hm_si_pct": "hm_Si",
@@ -410,6 +451,7 @@ SETTINGS_FIELDS = {
     "o2_per_air": "O2_per_air",
     "hot_blast_pressure_bar_g": "Pb",
     "top_pressure_bar_g": "Pt",
+    "steam_t_h": "steam_t_h",  # converted to ``steam_g_nm3`` at the recent hot blast (``settings_overrides``)
 }
 #: Limits of a request (``services.jobs.OptimiserLimits``) -> ``Limits`` fields.
 LIMITS_FIELDS = {
@@ -421,12 +463,14 @@ LIMITS_FIELDS = {
     "mgo_al2o3_min": "MgO_Al2O3_min",
     "charge_t": "charge_t",
     "charges_per_h": "charges_per_h",
+    "charges_ceiling_per_h": "charges_ceiling",
     "top_gas_min_c": "T_top_min",
     "hot_blast_pressure_max_bar_g": "Pb_max",
     "dp_max_bar": "dP_max",
     "top_pressure_min_bar_g": "Pt_min",
     "top_pressure_max_bar_g": "Pt_max",
     "blast_max_nm3h": "V_max",
+    "o2_per_air_max": "o2_per_air_max",
     "o2_flow_max_nm3h": "O2_flow_max",
     "enrichment_max_pct": "enrich_max",
     "hbt_max_c": "HBT_max",
@@ -488,6 +532,87 @@ def engine_overrides(values: Mapping[str, Any] | None, fields: Mapping[str, str]
     return out
 
 
+def settings_overrides(
+    values: Mapping[str, Any] | None, cal: Mapping[str, Any], blast_nm3h: float | None = None
+) -> dict[str, float]:
+    """A request's settings (``SETTINGS_FIELDS``) as ``Settings`` field values: PCI and nut coke, given as the plant's
+    rates (dry), become the engine's as-injected ``pci_plant`` and as-charged ``nut_plant`` at the moistures of the
+    calibration; steam, t/h, becomes g per Nm3 of hot blast at ``blast_nm3h`` (the recent hot blast; else the
+    calibration's blast)."""
+    out = engine_overrides(values, SETTINGS_FIELDS, "setting")
+    if "pci_plant" in out:
+        out["pci_plant"] = pci_as_injected(out["pci_plant"], cal)
+    if "nut_plant" in out:
+        out["nut_plant"] = nut_as_charged(out["nut_plant"], cal)
+    if "steam_t_h" in out:
+        steam = out.pop("steam_t_h")
+        if steam < 0:
+            raise ValueError("steam_t_h must be 0 or more")
+        blast = blast_nm3h or _calibration_blast(cal)
+        out["steam_g_nm3"] = float(steam * 1e6 / blast) if steam > 0 and blast else 0.0
+    return out
+
+
+def controls_record(
+    recent: recent_controls.RecentControls,
+    s: Mapping[str, Any],
+    request: Mapping[str, Any] | None,
+    cal: Mapping[str, Any],
+    mode: str = "held",
+) -> dict[str, Any]:
+    """The controls a plan holds, in the API's names and units, each with its value and source: the recent-controls
+    cascade (``services.recent_controls``), "set for this run" when the request gave it, "calibration point" when
+    neither gave a value. PCI is the plant's dry rate; steam in t/h at the recent hot blast (the plan holds it as
+    g/Nm3)."""
+    out = recent.model_dump(mode="json")
+    given = {k for k, v in dict(request or {}).items() if v is not None}
+    blast = recent.value("hot_blast_nm3h") or _calibration_blast(cal)
+    used = {
+        "hbt_c": float(s["HBT"]),
+        "o2_per_air": float(s["O2_per_air"]),
+        "top_pressure_bar_g": float(s["Pt"]),
+        "pci_kg_thm": float(s["pci_plant"]) * (1 - pci_moisture_pct(cal) / 100),
+        "steam_t_h": float(s.get("steam_g_nm3") or 0.0) * (blast or 0.0) / 1e6,
+    }
+    for key, value in used.items():
+        c = out["controls"].get(key)
+        if c is None or not c.get("held"):   # hot-blast pressure: the furnace's value, the plan computes its own
+            continue
+        if key in given:
+            c.update(value=value, source="set for this run", window_start=None, window_end=None)
+        elif c.get("value") is None:
+            c.update(value=value, source="calibration point")
+        else:
+            c["value"] = value
+    out["mode"] = mode
+    out["steam_g_nm3"] = float(s.get("steam_g_nm3") or 0.0)
+    return out
+
+
+def recent_controls_now(cfg: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The controls a plan started now would hold (the run form's hints): the recent-controls cascade on the day's
+    calibration regime (``case_calibration`` basis day), with steam also as g/Nm3 of hot blast."""
+    cfg = page_config(config_mtime("burden_optimiser.yml")) if cfg is None else cfg
+    info, chosen = case_calibration(cfg, 0, "day")
+    recent = recent_controls.read(cfg, info.regime)
+    out = recent.model_dump(mode="json")
+    out["steam_g_per_nm3"] = recent.steam_g_nm3()
+    out["calibration"] = chosen.get("basis")
+    return out
+
+
+def _calibration_blast(cal: Mapping[str, Any]) -> float | None:
+    """Hot blast of the calibration point, Nm3/h: the metered blast of the calibration, else the register's base
+    blast (FLOW rules), which the engine scales the calibration's blast to."""
+    v = cal.get("hb_meter_nm3h")
+    if v:
+        return float(v)
+    try:
+        return float(Engine(cal=cal).hy.base["V"])
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def case_calibration(
     cfg: Mapping[str, Any], nonce: int = 0, basis: str = "day", day: Any = None
 ) -> tuple[CalibrationInfo, dict[str, Any]]:
@@ -535,10 +660,12 @@ def default_case(
     cfg: Mapping[str, Any] | None = None,
     plan_day: Any = None,
     calibration_info: tuple[CalibrationInfo, dict[str, Any]] | None = None,
+    controls: str = "held",
 ) -> Case:
     """The run page 11 would start for ``mode`` with its defaults: live yard (else the reference yard) and
     calibration (else the shipped one), today's controls, PCI (the live tag's 1-h mean, else the regime median) and
-    nut coke (config), today's Open-Meteo blast moisture, the register's limits with the saved slag limits and the
+    nut coke (config): the plant's dry rates, held by the engine as injected / as charged at the calibration's
+    moistures, today's Open-Meteo blast moisture, the register's limits with the saved slag limits and the
     plant charging; Step 2 at the configured target (2,270 t/d; ``production_t_d`` overrides it, ``production_source``
     says where it came from; user decision 11 Nov 2026: no implicit production from the regime or the twin) with the
     controls held as page 11 starts them, against today's charged blend; Step 1 and maximum production searching
@@ -546,20 +673,31 @@ def default_case(
     given). ``calibration_basis`` live
     (page 11's), day (the calibration of 02:30) or reference (the shipped one, ``case_calibration``); ``yard_basis``
     live (else the reference yard) or reference. ``settings`` and ``limits`` (``SETTINGS_FIELDS``,
-    ``LIMITS_FIELDS``: the API's names) replace the defaults last, so a request's controls are held as given; ``dust``
+    ``LIMITS_FIELDS``: the API's names; PCI and nut coke dry, ``settings_overrides``) replace the defaults last, so a
+    request's controls are held as given; ``dust``
     (stream id -> ``OptimiserDustStream`` fields) replaces the named streams' kg per charge and analysis in the yard's
     slag basis for this run (page 11's dust editor applied to the run, not saved).
     ``plan_day`` (default today, IST) is the day whose Open-Meteo blast moisture the plan takes; ``calibration_info``
-    (a ``case_calibration`` result) replaces the calibration of ``calibration_basis`` (the what-if days, SV-4.3)."""
+    (a ``case_calibration`` result) replaces the calibration of ``calibration_basis`` (the what-if days, SV-4.3).
+
+    ``controls`` held (default, user decision 1 Dec 2026): every mode holds hot-blast temperature, O2 per air, top
+    pressure, PCI and steam at the recent values (``services.recent_controls``: last 1 h, else 3 h, else 8 h, else the
+    14-day median; a plan of another day or on the reference yard: the 14-day median) or the request's; Step 1 and
+    maximum production do not push them to their limits or search oxygen; a fixed production is held to the blast
+    limits (blast pressure within hot-blast pressure max and top pressure + pressure-drop max, hot blast, oxygen flow).
+    limits: the case report's search (Step 1 and maximum production at HBT max and the pressure limits, oxygen
+    searched; Step 2 without blast rows)."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}")
+    if controls not in CONTROL_MODES:
+        raise ValueError(f"controls must be one of {', '.join(CONTROL_MODES)}")
     if omega_mode not in OMEGA_MODES:
         raise ValueError(f"omega_mode must be one of {', '.join(OMEGA_MODES)}")
     if certainty not in CERTAINTY_FILTERS:
         raise ValueError(f"certainty must be one of {', '.join(CERTAINTY_FILTERS)}")
     if yard_basis not in YARD_BASES:
         raise ValueError(f"yard must be one of {', '.join(YARD_BASES)}")
-    s_over = engine_overrides(settings, SETTINGS_FIELDS, "setting")
+    engine_overrides(settings, SETTINGS_FIELDS, "setting")  # an unknown setting is refused before any read
     l_over = engine_overrides(limits, LIMITS_FIELDS, "limit")
     cfg = page_config(config_mtime("burden_optimiser.yml")) if cfg is None else cfg
     reg = load_register()
@@ -574,6 +712,15 @@ def default_case(
         yard_rows, yard_source, yard_message = yard(as_json(cfg), nonce, operator_inputs.token(), live_key)
     info, chosen = calibration_info or case_calibration(cfg, nonce, calibration_basis)
     regime = info.regime
+    # The controls the plan holds (user decision 1 Dec 2026): recent values for a plan of today on the live yard, the
+    # 14-day regime otherwise
+    if plan_day is None and calibration_info is None and yard_basis == "live":
+        recent = recent_controls.read(cfg, regime)
+    else:
+        why = (
+            "a plan of another day" if plan_day is not None or calibration_info is not None else "the reference yard"
+        )
+        recent = recent_controls.from_regime(regime, f"not read for {why}", cfg)
     engine_mode = MODES[mode]
     process = engine_mode in ("cheapest", "max")
     prod_cfg = dict(cfg.get("production", {}))
@@ -583,26 +730,31 @@ def default_case(
         target, source = float(production_t_d), production_source or "requested"
     humidity_g, _, _ = plan_blast_moisture(plan_day)
     thermal_cfg = cfg.get("thermal", {})
-    # PCI: the live tag for a plan of today on the live yard (page 11's default), else the regime median
-    live_pci = live_pci_kg_thm() if plan_day is None and calibration_info is None and yard_basis == "live" else None
-    th = {**thermal_cfg, **fuel_defaults(regime, thermal_cfg, info.cal, live_pci=live_pci)}
+    # PCI: the recent coal rate (the cascade of ``recent_controls``), else the regime median
+    th = {**thermal_cfg, **fuel_defaults(regime, thermal_cfg, info.cal, live_pci=recent.value("pci_kg_thm"))}
     thermal = dict(
         HMT=float(th.get("HMT", 1470.0)),
         hm_Si=float(th.get("hm_Si", 0.38)),
-        pci_plant=float(th.get("pci_kg_thm", 190.0)),
-        nut_plant=float(th.get("nut_kg_thm", 70.0)),
+        pci_plant=pci_as_injected(float(th.get("pci_kg_thm", 190.0)), info.cal),  # the plant's coal rate is dry
+        nut_plant=nut_as_charged(float(th.get("nut_kg_thm", 70.0)), info.cal),  # the config's rate is dry
         humidity_g=round(float(humidity_g), 1),
     )
     limits_ = limits_from(reg, yard_rows.get("slag"), dict(cfg.get("charging", {})), **l_over)
     s = dict(settings_from_regime(regime, thermal_cfg, info.cal).__dict__, **thermal)
+    held = {"HBT": "hbt_c", "O2_per_air": "o2_per_air", "Pt": "top_pressure_bar_g", "Pb": "hot_blast_pressure_bar_g"}
+    for name, key in held.items():
+        if (v := recent.value(key)) is not None:
+            s[name] = float(v)
+    s["steam_g_nm3"] = recent.steam_g_nm3()
     if omega_mode == "fixed":
         s.update(omega_mode="fixed", certainty="any", risk_k=0.0)
     else:
         s.update(omega_mode="blend", certainty=certainty, risk_k=float(risk_k))
-    if engine_mode == "fixed":  # the controls held for the plan start as page 11 shows them
-        hy = Engine(cal=info.cal).hy
-        s.update(HBT=float(round(s["HBT"])), O2_per_air=hy.o2_per_air_from_tag(float(hy.enrich_tag(s["O2_per_air"]))))
-    s.update(s_over)
+    hold = controls == "held"
+    hy = Engine(cal=info.cal).hy  # the controls held as page 11 shows them
+    s.update(HBT=float(round(s["HBT"])), O2_per_air=hy.o2_per_air_from_tag(float(hy.enrich_tag(s["O2_per_air"]))))
+    s.update(settings_overrides(settings, info.cal, blast_nm3h=recent.value("hot_blast_nm3h")))
+    controls_used = controls_record(recent, s, settings, info.cal, controls)
     materials = [m for m in yard_rows["materials"] if m.get("carried", True)]
     fu = dict(yard_rows["fuel"])
     fuel = dict(
@@ -629,9 +781,11 @@ def default_case(
         as_json(inputs),
         as_json(info.cal),
         s,
-        limits_.__dict__ | {"process": process},
+        # held: every mode holds the controls, a fixed production is held to the blast limits (user decision 1 Dec
+        # 2026); limits: the case report's search
+        limits_.__dict__ | {"process": process, "blast_limits": hold and not process, "hold_controls": hold},
         target,
-        process,  # page 11 searches oxygen in the process modes by default
+        process and not hold,  # oxygen searched in the process modes only when the controls are not held
         int(prod_cfg.get("o2_levels", 9)),
         float(prod_cfg.get("frontier_lo_t_h", 84.0)),
         float(prod_cfg.get("frontier_step_t_h", 1.0)),
@@ -655,6 +809,9 @@ def default_case(
             omega=info.cal.get("omega"),
             Q_LZ_GJh=info.cal.get("Q_LZ_GJh"),
             Q_UZ_GJh=info.cal.get("Q_UZ_GJh"),
+            coke_moisture_pct=_num(((info.cal.get("case") or {}).get("coke") or {}).get("moist_pct")),
+            nut_coke_moisture_pct=nut_moisture_pct(info.cal),
+            pci_moisture_pct=pci_moisture_pct(info.cal),
             message=info.message,
             **chosen,
         ),
@@ -673,6 +830,7 @@ def default_case(
             dust=dust_set,
         ),
         live_inputs=live_ref.model_dump(mode="json") if live_ref is not None and yard_source == "live" else None,
+        controls=controls_used,
     )
 
 
@@ -757,7 +915,8 @@ def run_values(
     """The headline columns and documents of ``twin.optimiser_run`` for a case and its result (or failure): status
     ok, infeasible (no plan meets every limit, or the LP or a plausibility band refused the case) or failed;
     production t/d; cost, Rs/tHM (ore + flux + fuel - slag credit); saving against today's charged blend, Rs/tHM
-    (Step 2); dry coke and its 1 sigma, kg/tHM; fuel rate, kg/tHM; certainty tier."""
+    (Step 2); dry coke and its 1 sigma, kg/tHM; fuel rate on the plant's basis (coke dry + nut coke dry + PCI dry),
+    kg/tHM; certainty tier."""
     plan = plan_of(res) if res is not None else None
     if status is None:
         feasible = plan is not None and plan.get("feasible", True)
@@ -785,9 +944,9 @@ def run_values(
                 if today is not None and today.get("cost") and cost.get("total") is not None
                 else None
             ),
-            coke_kg_thm=_num(out.get("K_wet", out.get("K"))),   # as charged (wet), the client's basis
+            coke_kg_thm=_num(out.get("K")),  # dry, the basis of the plant's coke-rate tag
             coke_sd_kg_thm=_num(om.get("sigma_K")),
-            fuel_rate_kg_thm=_num(out.get("fuel_rate")),
+            fuel_rate_kg_thm=_num(out.get("fuel_rate")),  # plant basis: coke dry + nut coke dry + PCI
             certainty=om.get("certainty") if om.get("mode") == "blend" else None,
         )
     return values

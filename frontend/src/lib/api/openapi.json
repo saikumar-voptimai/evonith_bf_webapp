@@ -507,6 +507,89 @@
         "title": "AlarmView",
         "type": "object"
       },
+      "Attainable": {
+        "description": "A fixed production that breaks a blast limit: the highest production the limits allow with the same controls.",
+        "properties": {
+          "blast_nm3h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hot blast there, Nm\u00b3/h",
+            "title": "Blast Nm3H"
+          },
+          "breaks": {
+            "description": "Blast limits the target breaks (operator names)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Breaks",
+            "type": "array"
+          },
+          "coke_dry_kg_thm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Coke rate there, dry, kg/tHM",
+            "title": "Coke Dry Kg Thm"
+          },
+          "cost_rs_thm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ore + flux + fuel \u2212 slag credit there, Rs/tHM",
+            "title": "Cost Rs Thm"
+          },
+          "hot_blast_pressure_needed_bar_g": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hot-blast pressure needed there, bar g",
+            "title": "Hot Blast Pressure Needed Bar G"
+          },
+          "limited_by": {
+            "description": "Limits that bind at that production (operator names)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Limited By",
+            "type": "array"
+          },
+          "production_t_d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest feasible production (null: none is feasible), t/d",
+            "title": "Production T D"
+          }
+        },
+        "title": "Attainable",
+        "type": "object"
+      },
       "AuditChange": {
         "properties": {
           "after": {
@@ -2882,6 +2965,14 @@
             ],
             "description": "Raw mass closure; null without a raw burnt coke"
           },
+          "excluded": {
+            "description": "Shifts with enough data left out as data errors (in neither basis), oldest first",
+            "items": {
+              "$ref": "#/components/schemas/BvcExcludedShift"
+            },
+            "title": "Excluded",
+            "type": "array"
+          },
           "first_day": {
             "anyOf": [
               {
@@ -3155,6 +3246,40 @@
           "skey"
         ],
         "title": "BvcClosurePoint",
+        "type": "object"
+      },
+      "BvcExcludedShift": {
+        "properties": {
+          "end": {
+            "description": "Shift end (UTC)",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "reason": {
+            "description": "The data error in words, e.g. a charge record against the plant fuel rate",
+            "title": "Reason",
+            "type": "string"
+          },
+          "skey": {
+            "description": "Shift key YYYY-MM-DD_A|B|C",
+            "title": "Skey",
+            "type": "string"
+          },
+          "start": {
+            "description": "Shift start (UTC)",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skey",
+          "start",
+          "end",
+          "reason"
+        ],
+        "title": "BvcExcludedShift",
         "type": "object"
       },
       "BvcLag": {
@@ -3913,6 +4038,482 @@
         "title": "CalibrationShift",
         "type": "object"
       },
+      "ChargeBalanceView": {
+        "description": "``GET /api/status/charge-balance``.",
+        "properties": {
+          "basis": {
+            "default": "",
+            "description": "Slag conventions in force (page 9's)",
+            "title": "Basis",
+            "type": "string"
+          },
+          "data_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End of the newest hour of the charge record, IST",
+            "title": "Data End"
+          },
+          "dataset_updated": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the hourly dataset was written, UTC",
+            "title": "Dataset Updated"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the charge record could not be read",
+            "title": "Error"
+          },
+          "gap_flag_pct": {
+            "default": 8.0,
+            "description": "Running 3-h model beyond this of the tag is flagged, %",
+            "title": "Gap Flag Pct",
+            "type": "number"
+          },
+          "hours": {
+            "description": "Oldest first",
+            "items": {
+              "$ref": "#/components/schemas/ChargeHour"
+            },
+            "title": "Hours",
+            "type": "array"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChargeHour"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest closed hour"
+          },
+          "read_at": {
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChargeWindowSum"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sums over the closed hours of the window"
+          }
+        },
+        "required": [
+          "read_at"
+        ],
+        "title": "ChargeBalanceView",
+        "type": "object"
+      },
+      "ChargeHour": {
+        "properties": {
+          "burden_fe_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fe of the ferrous burden, dry, %",
+            "title": "Burden Fe Pct"
+          },
+          "charges": {
+            "description": "Charges in the hour, count",
+            "title": "Charges",
+            "type": "number"
+          },
+          "fe_charged_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fe charged with the ferrous burden, t",
+            "title": "Fe Charged T"
+          },
+          "fe_dust_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fe leaving with the top-gas dust, t",
+            "title": "Fe Dust T"
+          },
+          "ferrous_dry_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ferrous burden charged, dry, t",
+            "title": "Ferrous Dry T"
+          },
+          "ferrous_wet_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ferrous burden charged, wet, t",
+            "title": "Ferrous Wet T"
+          },
+          "flux_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Flux charged, wet, t",
+            "title": "Flux T"
+          },
+          "gap_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model hot metal against the production tag, %",
+            "title": "Gap Pct"
+          },
+          "gap_run_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model against tag over the running 3 h, %",
+            "title": "Gap Run Pct"
+          },
+          "hm_fe_lab_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fe of the hot metal, tap analysis on the hour, %",
+            "title": "Hm Fe Lab Pct"
+          },
+          "hm_model_run_t_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model hot metal, mean of the running 3 h, t/h",
+            "title": "Hm Model Run T H"
+          },
+          "hm_model_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model hot metal of the hour (Fe balance), t",
+            "title": "Hm Model T"
+          },
+          "lab_al2o3_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slag Al\u2082O\u2083, tap analysis on the hour, %",
+            "title": "Lab Al2O3 Pct"
+          },
+          "lab_cao_sio2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slag CaO/SiO\u2082, tap analysis on the hour",
+            "title": "Lab Cao Sio2"
+          },
+          "lab_mgo_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slag MgO, tap analysis on the hour, %",
+            "title": "Lab Mgo Pct"
+          },
+          "per_charge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PerCharge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "production_tag_run_t_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Production tag, mean of the same hours, t/h",
+            "title": "Production Tag Run T H"
+          },
+          "production_tag_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Production tag of the hour, t",
+            "title": "Production Tag T"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the hour was not closed",
+            "title": "Reason"
+          },
+          "run_hours": {
+            "default": 0,
+            "description": "Hours closed in the running window (this hour and the two before)",
+            "title": "Run Hours",
+            "type": "integer"
+          },
+          "shares_pct": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Sinter, ore, pellet, % of wet ferrous",
+            "title": "Shares Pct",
+            "type": "object"
+          },
+          "slag_al2o3_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model slag Al\u2082O\u2083, %",
+            "title": "Slag Al2O3 Pct"
+          },
+          "slag_cao_sio2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model slag CaO/SiO\u2082",
+            "title": "Slag Cao Sio2"
+          },
+          "slag_kg_thm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model slag rate on the model hot metal, kg/tHM",
+            "title": "Slag Kg Thm"
+          },
+          "slag_mgo_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model slag MgO, %",
+            "title": "Slag Mgo Pct"
+          },
+          "slag_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model slag, t",
+            "title": "Slag T"
+          },
+          "t": {
+            "description": "Start of the hour, IST (ISO, no offset)",
+            "title": "T",
+            "type": "string"
+          },
+          "valid": {
+            "description": "The hour was closed by the ledger",
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "t",
+          "valid",
+          "charges"
+        ],
+        "title": "ChargeHour",
+        "type": "object"
+      },
+      "ChargeWindowSum": {
+        "properties": {
+          "burden_fe_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fe of the ferrous burden, dry, %",
+            "title": "Burden Fe Pct"
+          },
+          "charges": {
+            "description": "Charges, count",
+            "title": "Charges",
+            "type": "number"
+          },
+          "gap_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model against tag, %",
+            "title": "Gap Pct"
+          },
+          "hm_model_t": {
+            "description": "Model hot metal, t",
+            "title": "Hm Model T",
+            "type": "number"
+          },
+          "hours": {
+            "description": "Hours closed in the window, count",
+            "title": "Hours",
+            "type": "integer"
+          },
+          "production_tag_t": {
+            "description": "Production tag, t (the same hours)",
+            "title": "Production Tag T",
+            "type": "number"
+          },
+          "slag_kg_thm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slag rate on the model hot metal, kg/tHM",
+            "title": "Slag Kg Thm"
+          }
+        },
+        "required": [
+          "hours",
+          "charges",
+          "hm_model_t",
+          "production_tag_t"
+        ],
+        "title": "ChargeWindowSum",
+        "type": "object"
+      },
       "ChargedCokeForecastData": {
         "description": "A charged-coke forecast written to the ledger (``services.forecasts.issue_charged``, SV-1.5); times in IST\nwith their offset.",
         "properties": {
@@ -4092,6 +4693,96 @@
         "title": "ChargedCokePoint",
         "type": "object"
       },
+      "ChargingReference": {
+        "description": "The charging a held-controls run takes unless the request replaces it (``burden_optimiser.yml \u2192 charging``;\nuser decision 9 Dec 2026).",
+        "properties": {
+          "ceiling_per_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ceiling on the charges per hour with held controls (none: no ceiling), charges/h",
+            "title": "Ceiling Per H"
+          },
+          "charge_t": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Non-coke burden per charge (ferrous + flux + nut coke), the run's charge size, t",
+            "title": "Charge T"
+          },
+          "normal_per_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Normal charging rate (FLOW-12; the limit of the case report's search), charges/h",
+            "title": "Normal Per H"
+          }
+        },
+        "title": "ChargingReference",
+        "type": "object"
+      },
+      "ChargingToday": {
+        "description": "The charges of the 24 h ending at the newest charge.",
+        "properties": {
+          "charges": {
+            "description": "Charges in the window, count",
+            "title": "Charges",
+            "type": "integer"
+          },
+          "charges_per_h": {
+            "description": "Charges in the window over its 24 h, charges/h",
+            "title": "Charges Per H",
+            "type": "number"
+          },
+          "end": {
+            "description": "Newest charge of the window (UTC)",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "non_coke_t_per_charge": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Non-coke burden per charge (ferrous + flux + nut coke), mean, t",
+            "title": "Non Coke T Per Charge"
+          },
+          "start": {
+            "description": "First charge of the window (UTC)",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "charges",
+          "charges_per_h"
+        ],
+        "title": "ChargingToday",
+        "type": "object"
+      },
       "ChargingView": {
         "properties": {
           "charges_per_h": {
@@ -4158,12 +4849,12 @@
             "title": "Hm Per Charge T"
           },
           "nut_coke_t_d": {
-            "description": "Nut coke, t/d",
+            "description": "Nut coke as charged, t/d",
             "title": "Nut Coke T D",
             "type": "number"
           },
           "pci_t_d": {
-            "description": "PCI, t/d",
+            "description": "PCI as injected, t/d",
             "title": "Pci T D",
             "type": "number"
           }
@@ -4573,6 +5264,265 @@
           "context_sha1"
         ],
         "title": "CommentaryView",
+        "type": "object"
+      },
+      "ControlLevel": {
+        "description": "One span of the cascade for one control: its median and why it was not used.",
+        "properties": {
+          "expected": {
+            "default": 0,
+            "description": "10-min bins of the span, count",
+            "title": "Expected",
+            "type": "integer"
+          },
+          "hot_blast": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median hot blast of the span (the steam's conversion), Nm\u00b3/h",
+            "title": "Hot Blast"
+          },
+          "level": {
+            "description": "last 1 h, last 3 h, last 8 h, 14-day median or default",
+            "title": "Level",
+            "type": "string"
+          },
+          "n": {
+            "default": 0,
+            "description": "10-min bins of the span that count, count",
+            "title": "N",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the span was not used (None: used or usable)",
+            "title": "Reason"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median of the span, in the control's unit",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "ControlLevel",
+        "type": "object"
+      },
+      "ControlSpan": {
+        "description": "One span of the recent-controls cascade (last 1 h, 3 h, 8 h, 14-day median) for one control.",
+        "properties": {
+          "level": {
+            "description": "last 1 h, last 3 h, last 8 h or 14-day median",
+            "title": "Level",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the span was not used (null: usable)",
+            "title": "Reason"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median of the span, in the control's unit",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "ControlSpan",
+        "type": "object"
+      },
+      "ControlUsed": {
+        "description": "A control of the plan: held (hot-blast temperature, O\u2082 per air, top pressure, PCI, steam) with the value, where\nit came from and the highest value it could be pushed to with every other input as planned; or computed by the\nplan (hot-blast pressure, hot blast, oxygen flow, RAFT) with its limit and today's value.",
+        "properties": {
+          "key": {
+            "description": "API name",
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "held",
+              "computed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The limit that sets ``max_value``",
+            "title": "Max By"
+          },
+          "max_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Highest value it can be pushed to (held) or its limit (computed), in the control's unit",
+            "title": "Max Value"
+          },
+          "min_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lower limit, in the control's unit",
+            "title": "Min Value"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "source": {
+            "default": "",
+            "description": "Held: last 1 h, last 3 h, last 8 h, 14-day median, set for this run, calibration point; computed: plan",
+            "title": "Source",
+            "type": "string"
+          },
+          "spans": {
+            "description": "The cascade, with why each span was not used",
+            "items": {
+              "$ref": "#/components/schemas/ControlSpan"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "today": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Computed controls: the furnace's recent value, in the control's unit",
+            "title": "Today"
+          },
+          "today_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Span of ``today``",
+            "title": "Today Source"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Value of the plan, in the control's unit",
+            "title": "Value"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End of the span the value came from, UTC",
+            "title": "Window End"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start of the span the value came from, UTC",
+            "title": "Window Start"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "unit",
+          "kind"
+        ],
+        "title": "ControlUsed",
         "type": "object"
       },
       "ConversationCreate": {
@@ -9343,6 +10293,18 @@
             "description": "Plant enrichment tag, %",
             "title": "Enrichment Tag Pct"
           },
+          "fuel_charged_kg_thm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Coke + nut coke as charged + PCI as injected (null: a run stored before the split), kg/tHM",
+            "title": "Fuel Charged Kg Thm"
+          },
           "fuel_rate_kg_thm": {
             "anyOf": [
               {
@@ -9352,7 +10314,7 @@
                 "type": "null"
               }
             ],
-            "description": "Fuel rate, kg/tHM",
+            "description": "Fuel rate: coke dry + nut coke dry + PCI (the plant's basis), kg/tHM",
             "title": "Fuel Rate Kg Thm"
           },
           "fuel_rs_thm": {
@@ -9598,7 +10560,7 @@
                 "type": "null"
               }
             ],
-            "description": "Coke (wet) + nut coke + PCI of the plan, kg/tHM",
+            "description": "Fuel rate of the plan: coke dry + nut coke dry + PCI (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM",
             "title": "Fuel Rate Kg Thm"
           },
           "id": {
@@ -9824,6 +10786,68 @@
           }
         },
         "title": "FuelEditorInputs",
+        "type": "object"
+      },
+      "FuelInput": {
+        "description": "Fuel delivered by the charges as an input of a tap forecast (``utils.coke_energy.fuel_input``).",
+        "properties": {
+          "charges": {
+            "default": 0,
+            "description": "Charges of that share, count",
+            "title": "Charges",
+            "type": "integer"
+          },
+          "deviation_kg_thm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fuel of the charges lo_h to hi_h before the next tap against the ref_h before, dry kg/tHM",
+            "title": "Deviation Kg Thm"
+          },
+          "hi_h": {
+            "description": "The band ends this long before the tap, h",
+            "title": "Hi H",
+            "type": "number"
+          },
+          "known_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of that band charged and published, fraction",
+            "title": "Known Share"
+          },
+          "lo_h": {
+            "description": "The band begins this long before the tap, h",
+            "title": "Lo H",
+            "type": "number"
+          },
+          "ref_h": {
+            "description": "Hours of the reference before the band, h",
+            "title": "Ref H",
+            "type": "number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lo_h",
+          "hi_h",
+          "ref_h",
+          "text"
+        ],
+        "title": "FuelInput",
         "type": "object"
       },
       "FuelInputRow": {
@@ -10098,6 +11122,7 @@
         "type": "object"
       },
       "FuelSplit": {
+        "description": "A plan's fuel on the plant's basis (coke, nut coke and PCI dry, as its rate tags), the as-charged figures\nbeside: coke dry + nut coke dry + PCI = fuel rate; coke wet + nut coke wet + PCI as injected = fuel as charged.",
         "properties": {
           "coke_dry_kg_thm": {
             "description": "Coke rate, dry, kg/tHM",
@@ -10121,19 +11146,34 @@
             "title": "Coke Wet Kg Thm",
             "type": "number"
           },
+          "fuel_charged_kg_thm": {
+            "description": "Coke + nut coke as charged + PCI as injected, kg/tHM",
+            "title": "Fuel Charged Kg Thm",
+            "type": "number"
+          },
           "fuel_rate_kg_thm": {
-            "description": "Coke wet + nut coke + PCI (BAND-01 520-600), kg/tHM",
+            "description": "Coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (BAND-01 520-600), kg/tHM",
             "title": "Fuel Rate Kg Thm",
             "type": "number"
           },
           "nut_coke_kg_thm": {
-            "description": "Nut coke as charged (fixed input), kg/tHM",
+            "description": "Nut coke, dry (fixed input: the plant's nut-coke rate), kg/tHM",
             "title": "Nut Coke Kg Thm",
             "type": "number"
           },
+          "nut_coke_wet_kg_thm": {
+            "description": "Nut coke as charged, kg/tHM",
+            "title": "Nut Coke Wet Kg Thm",
+            "type": "number"
+          },
           "pci_kg_thm": {
-            "description": "PCI as injected (fixed input), kg/tHM",
+            "description": "PCI, dry (fixed input: the plant's coal rate), kg/tHM",
             "title": "Pci Kg Thm",
+            "type": "number"
+          },
+          "pci_wet_kg_thm": {
+            "description": "PCI as injected, kg/tHM",
+            "title": "Pci Wet Kg Thm",
             "type": "number"
           }
         },
@@ -10141,8 +11181,11 @@
           "coke_dry_kg_thm",
           "coke_wet_kg_thm",
           "nut_coke_kg_thm",
+          "nut_coke_wet_kg_thm",
           "pci_kg_thm",
-          "fuel_rate_kg_thm"
+          "pci_wet_kg_thm",
+          "fuel_rate_kg_thm",
+          "fuel_charged_kg_thm"
         ],
         "title": "FuelSplit",
         "type": "object"
@@ -10470,6 +11513,18 @@
             "description": "RMSE of the forecast, \u00b0C",
             "title": "Rmse Model C"
           },
+          "rmse_no_input_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE of the forecast without the fuel input, \u00b0C",
+            "title": "Rmse No Input C"
+          },
           "rmse_persistence_c": {
             "anyOf": [
               {
@@ -10606,6 +11661,35 @@
             },
             "title": "Estimate",
             "type": "array"
+          },
+          "fuel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FuelInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fuel input of the next tap; None when the input is off"
+          },
+          "fuel_effect_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the fuel input adds to the next tap, \u00b0C",
+            "title": "Fuel Effect C"
+          },
+          "fuel_gain_c_per_kg_thm": {
+            "default": 0.0,
+            "description": "Effect of the fuel input, \u00b0C per kg/tHM",
+            "title": "Fuel Gain C Per Kg Thm",
+            "type": "number"
           },
           "horizon_h": {
             "title": "Horizon H",
@@ -14392,6 +15476,17 @@
             ],
             "description": "None until the FORGE view is built"
           },
+          "si": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hot-metal Si from the taps; None when the taps carry no Si"
+          },
           "taps": {
             "description": "Measured HMT per tap over the hours",
             "items": {
@@ -16702,7 +17797,7 @@
       },
       "OptimiserLimits": {
         "additionalProperties": false,
-        "description": "Limits of a run that replace the fact register's defaults (ASM-11/12/13, FLOW-12) and the operator's saved slag\nlimits and charging. The fuel-rate band (BAND-01) is the register's and cannot be changed here. Unset fields keep\nthe default; the process rows apply to Step 1 and maximum production.",
+        "description": "Limits of a run that replace the fact register's defaults (ASM-11/12/13, FLOW-12) and the operator's saved slag\nlimits and charging. The fuel-rate band (BAND-01) is the register's and cannot be changed here. Unset fields keep\nthe default; the process rows apply to Step 1 and maximum production.\n\nWith held controls (user decision 8 Dec 2026) oxygen is one setting, ``o2_per_air_max``: unset, the recent O2 per\nair is held; set, the plan may raise O2 per air from the recent value up to it (the oxygen flow follows the air).\nThe charging limits (``charge_t`` divides the non-coke burden into charges, ``charges_per_h``) and the oxygen-flow\nlimit then constrain nothing: the charges per hour are a result up to a ceiling above the normal rate that binds\nonly now and then (user decision 9 Dec 2026): ``burden_optimiser.yml \u2192 charging.ceiling_per_h`` (7.2), replaced\nfor one run by ``charges_ceiling_per_h``.",
         "properties": {
           "al2o3_max_pct": {
             "anyOf": [
@@ -16774,6 +17869,20 @@
             "description": "Non-coke burden per charge (ferrous + flux + nut coke), t",
             "title": "Charge T"
           },
+          "charges_ceiling_per_h": {
+            "anyOf": [
+              {
+                "maximum": 12.0,
+                "minimum": 3.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With held controls: ceiling on the charges per hour, set above the normal rate so that the oxygen limits the production (unset: the configured ceiling, burden_optimiser.yml charging.ceiling_per_h), charges/h",
+            "title": "Charges Ceiling Per H"
+          },
           "charges_per_h": {
             "anyOf": [
               {
@@ -16785,7 +17894,7 @@
                 "type": "null"
               }
             ],
-            "description": "Charging rate limit, charges/h",
+            "description": "Charging rate limit (controls 'limits' only), charges/h",
             "title": "Charges Per H"
           },
           "dp_max_bar": {
@@ -16813,7 +17922,7 @@
                 "type": "null"
               }
             ],
-            "description": "Plant enrichment tag limit, %",
+            "description": "Plant enrichment tag limit (controls 'limits'; held: the max shown), %",
             "title": "Enrichment Max Pct"
           },
           "hbt_max_c": {
@@ -16883,8 +17992,22 @@
                 "type": "null"
               }
             ],
-            "description": "Oxygen flow limit, Nm\u00b3/h",
+            "description": "Oxygen flow limit (controls 'limits' only), Nm\u00b3/h",
             "title": "O2 Flow Max Nm3H"
+          },
+          "o2_per_air_max": {
+            "anyOf": [
+              {
+                "maximum": 0.12,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With held controls: the most oxygen the plant may use, on the model basis (unset: the recent value, held), Nm\u00b3 O\u2082 per Nm\u00b3 air",
+            "title": "O2 Per Air Max"
           },
           "raft_max_c": {
             "anyOf": [
@@ -16989,6 +18112,10 @@
             "title": "Bands",
             "type": "array"
           },
+          "charging": {
+            "$ref": "#/components/schemas/ChargingReference",
+            "description": "Charge size and charges ceiling of a run started now"
+          },
           "facts": {
             "description": "Facts the engine rests on (ENGINE_FACTS)",
             "items": {
@@ -17023,7 +18150,7 @@
             "type": "array"
           },
           "slag_bands": {
-            "description": "Plant slag basicity bands (utils.slag_bands)",
+            "description": "Plant slag bands: basicity ratios, Al\u2082O\u2083, MgO and MgO/Al\u2082O\u2083 (utils.slag_bands)",
             "items": {
               "$ref": "#/components/schemas/SlagBand"
             },
@@ -17044,6 +18171,17 @@
       },
       "OptimiserResult": {
         "properties": {
+          "attainable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attainable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Step 2 that breaks a blast limit: the attainable production"
+          },
           "calibration": {
             "description": "Calibration source, window, \u03c9 and basis",
             "title": "Calibration",
@@ -17071,6 +18209,30 @@
             ],
             "description": "Certainty tier of the plan: High, Medium, Low, Investigate",
             "title": "Certainty"
+          },
+          "controls": {
+            "description": "The plan's controls with their source and max pushable value",
+            "items": {
+              "$ref": "#/components/schemas/ControlUsed"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
+          "controls_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "held",
+                  "limits"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "held: the controls held at the recent values (user decision 1 Dec 2026); limits: pushed to their limits",
+            "title": "Controls Mode"
           },
           "critical_assumptions": {
             "description": "Coke effect of each critical assumption of a STRATA-\u03c9 plan, largest first",
@@ -17347,7 +18509,7 @@
                 "type": "null"
               }
             ],
-            "description": "Coke rate of the plan as charged (wet), kg/tHM",
+            "description": "Coke rate of the plan, dry (a run stored before 25 Nov 2026: as charged), kg/tHM",
             "title": "Coke Kg Thm"
           },
           "coke_sd_kg_thm": {
@@ -17408,7 +18570,7 @@
                 "type": "null"
               }
             ],
-            "description": "Coke (wet) + nut coke + PCI of the plan, kg/tHM",
+            "description": "Fuel rate of the plan: coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM",
             "title": "Fuel Rate Kg Thm"
           },
           "id": {
@@ -17560,6 +18722,16 @@
             "title": "Certainty",
             "type": "string"
           },
+          "controls": {
+            "default": "held",
+            "description": "held (default, user decision 1 Dec 2026): every mode holds hot-blast temperature, O\u2082 per air, top pressure, PCI and steam at the recent values or the request's, and a fixed production is held to the blast limits; limits: the case report's search (Step 1 and maximum production push hot-blast temperature and the pressures to their limits and search oxygen; Step 2 without blast rows)",
+            "enum": [
+              "held",
+              "limits"
+            ],
+            "title": "Controls",
+            "type": "string"
+          },
           "dust": {
             "anyOf": [
               {
@@ -17679,7 +18851,7 @@
                 "type": "null"
               }
             ],
-            "description": "Coke rate of the plan as charged (wet), kg/tHM",
+            "description": "Coke rate of the plan, dry (a run stored before 25 Nov 2026: as charged), kg/tHM",
             "title": "Coke Kg Thm"
           },
           "coke_sd_kg_thm": {
@@ -17732,7 +18904,7 @@
                 "type": "null"
               }
             ],
-            "description": "Coke (wet) + nut coke + PCI of the plan, kg/tHM",
+            "description": "Fuel rate of the plan: coke dry + nut coke dry + PCI, the basis of the plant's fuel-rate tag (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM",
             "title": "Fuel Rate Kg Thm"
           },
           "id": {
@@ -17838,7 +19010,7 @@
       },
       "OptimiserSettings": {
         "additionalProperties": false,
-        "description": "Furnace controls and thermal targets of a run that replace page 11's defaults (the regime's medians, the page\nconfig's targets, the regime's PCI and nut coke, today's Open-Meteo blast moisture). Unset fields keep the\ndefault.",
+        "description": "Furnace controls and thermal targets of a run that replace the defaults (the recent controls of\n``services.recent_controls``: last 1 h, else 3 h, else 8 h, else the 14-day median; the page config's targets, the\nconfigured nut-coke rate, today's Open-Meteo blast moisture). Unset fields keep the default.",
         "properties": {
           "blast_moisture_g_nm3": {
             "anyOf": [
@@ -17907,7 +19079,7 @@
                 "type": "null"
               }
             ],
-            "description": "Hot-blast pressure, bar g",
+            "description": "Hot-blast pressure ceiling of a run with controls 'limits' (with held controls the plan computes the pressure its blast needs within hot_blast_pressure_max_bar_g and top pressure + dp_max_bar), bar g",
             "title": "Hot Blast Pressure Bar G"
           },
           "nut_coke_kg_thm": {
@@ -17921,7 +19093,7 @@
                 "type": "null"
               }
             ],
-            "description": "Nut coke as charged (fixed input), kg/tHM",
+            "description": "Nut coke, dry (fixed input: the plant's nut-coke rate; the engine charges it at the nut-coke moisture of the calibration), kg/tHM",
             "title": "Nut Coke Kg Thm"
           },
           "o2_per_air": {
@@ -17949,8 +19121,22 @@
                 "type": "null"
               }
             ],
-            "description": "PCI as injected (fixed input), kg/tHM",
+            "description": "PCI, dry (fixed input: the plant's coal rate, which the bound applies to; the engine injects it at the coal moisture of the calibration), kg/tHM",
             "title": "Pci Kg Thm"
+          },
+          "steam_t_h": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Steam injected into the cold blast (held in the plan as g per Nm\u00b3 of hot blast at the recent hot blast; enters the balance and RAFT as blast moisture), t/h",
+            "title": "Steam T H"
           },
           "top_pressure_bar_g": {
             "anyOf": [
@@ -18260,6 +19446,38 @@
         "title": "ParamStatsView",
         "type": "object"
       },
+      "PerCharge": {
+        "properties": {
+          "fe_t": {
+            "description": "Fe charged per charge, t",
+            "title": "Fe T",
+            "type": "number"
+          },
+          "ferrous_wet_t": {
+            "description": "Ferrous burden per charge, wet, t",
+            "title": "Ferrous Wet T",
+            "type": "number"
+          },
+          "hm_t": {
+            "description": "Model hot metal per charge, t",
+            "title": "Hm T",
+            "type": "number"
+          },
+          "slag_t": {
+            "description": "Model slag per charge, t",
+            "title": "Slag T",
+            "type": "number"
+          }
+        },
+        "required": [
+          "ferrous_wet_t",
+          "fe_t",
+          "hm_t",
+          "slag_t"
+        ],
+        "title": "PerCharge",
+        "type": "object"
+      },
       "PlanDecisionView": {
         "properties": {
           "comment": {
@@ -18359,6 +19577,12 @@
             "description": "Al\u2082O\u2083 of the slag, upper limit, %",
             "title": "Al2O3 Max Pct"
           },
+          "blast_limits": {
+            "default": false,
+            "description": "A fixed production is held to the blast limits (hot-blast pressure, pressure drop, hot blast, oxygen)",
+            "title": "Blast Limits",
+            "type": "boolean"
+          },
           "blast_max_nm3h": {
             "anyOf": [
               {
@@ -18407,6 +19631,18 @@
             "description": "Non-coke burden per charge (ferrous + flux + nut coke), t",
             "title": "Charge T"
           },
+          "charges_ceiling_per_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With held controls: the ceiling on the charges per hour set for the run, charges/h",
+            "title": "Charges Ceiling Per H"
+          },
           "charges_per_h": {
             "anyOf": [
               {
@@ -18416,7 +19652,7 @@
                 "type": "null"
               }
             ],
-            "description": "Charging rate limit, charges/h",
+            "description": "Charging rate limit in force (held controls: the ceiling, none without one: the charges are a result), charges/h",
             "title": "Charges Per H"
           },
           "dp_max_bar": {
@@ -18479,6 +19715,12 @@
             "description": "Hot-blast temperature limit, \u00b0C",
             "title": "Hbt Max C"
           },
+          "hold_controls": {
+            "default": false,
+            "description": "Hot-blast temperature, O\u2082 per air and top pressure held as given (not pushed to their limits)",
+            "title": "Hold Controls",
+            "type": "boolean"
+          },
           "hot_blast_pressure_max_bar_g": {
             "anyOf": [
               {
@@ -18524,8 +19766,20 @@
                 "type": "null"
               }
             ],
-            "description": "Oxygen flow limit, Nm\u00b3/h",
+            "description": "Oxygen flow limit (none with held controls: the flow follows O\u2082 per air), Nm\u00b3/h",
             "title": "O2 Flow Max Nm3H"
+          },
+          "o2_per_air_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With held controls: the most oxygen the plant may use (none: the recent value, held), Nm\u00b3 O\u2082 per Nm\u00b3 air",
+            "title": "O2 Per Air Max"
           },
           "process": {
             "default": false,
@@ -18756,6 +20010,48 @@
           "shaft_efficiency"
         ],
         "title": "PlanView",
+        "type": "object"
+      },
+      "PlantToday": {
+        "properties": {
+          "charging": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChargingToday"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Charge record; None when none could be read"
+          },
+          "errors": {
+            "description": "Why a part is missing",
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "hours": {
+            "default": 24,
+            "description": "Hours averaged, ending at the newest record, h",
+            "title": "Hours",
+            "type": "integer"
+          },
+          "slag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlagToday"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slag analyses; None when none could be read"
+          }
+        },
+        "title": "PlantToday",
         "type": "object"
       },
       "PlotlyPart": {
@@ -19262,6 +20558,30 @@
             "description": "RAFT (plant workbook), \u00b0C",
             "title": "Raft C"
           },
+          "steam_g_nm3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Steam injected, per Nm\u00b3 of hot blast, g/Nm\u00b3",
+            "title": "Steam G Nm3"
+          },
+          "steam_t_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Steam injected at the plan's hot blast, t/h",
+            "title": "Steam T H"
+          },
           "top_gas_c": {
             "anyOf": [
               {
@@ -19414,6 +20734,163 @@
           "decidable"
         ],
         "title": "ProposalItem",
+        "type": "object"
+      },
+      "RecentControl": {
+        "properties": {
+          "held": {
+            "description": "Held by the plan (else reported only: the plan computes it)",
+            "title": "Held",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "API name of the control (OptimiserSettings where held)",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "levels": {
+            "description": "Every span of the cascade, in order",
+            "items": {
+              "$ref": "#/components/schemas/ControlLevel"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "source": {
+            "description": "Span the value came from",
+            "title": "Source",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Value of the first usable span, in the control's unit",
+            "title": "Value"
+          },
+          "window_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End of that span, UTC",
+            "title": "Window End"
+          },
+          "window_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start of that span, UTC",
+            "title": "Window Start"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "unit",
+          "held",
+          "source"
+        ],
+        "title": "RecentControl",
+        "type": "object"
+      },
+      "RecentControlsNow": {
+        "description": "The controls a plan started now would hold (``GET /api/optimiser/recent-controls``).",
+        "properties": {
+          "calibration": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Calibration whose regime is the 14-day level: day or live",
+            "title": "Calibration"
+          },
+          "controls": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RecentControl"
+            },
+            "title": "Controls",
+            "type": "object"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why InfluxDB was not read or the read failed",
+            "title": "Error"
+          },
+          "newest": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Newest 10-min bin read from InfluxDB, UTC",
+            "title": "Newest"
+          },
+          "read_at": {
+            "description": "When the cascade was evaluated, UTC",
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          },
+          "regime_period": {
+            "description": "Period of the 14-day regime (IST dates)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Regime Period",
+            "type": "array"
+          },
+          "steam_g_per_nm3": {
+            "default": 0.0,
+            "description": "Steam per Nm\u00b3 of hot blast at the steam span's hot blast, g/Nm\u00b3",
+            "title": "Steam G Per Nm3",
+            "type": "number"
+          }
+        },
+        "required": [
+          "read_at",
+          "controls"
+        ],
+        "title": "RecentControlsNow",
         "type": "object"
       },
       "ReferencePoint": {
@@ -20778,7 +22255,7 @@
                 "type": "null"
               }
             ],
-            "description": "Hot-blast pressure, bar g",
+            "description": "Hot-blast pressure for reference (the plan computes the pressure it needs), bar g",
             "title": "Hot Blast Pressure Bar G"
           },
           "nut_coke_kg_thm": {
@@ -20790,8 +22267,20 @@
                 "type": "null"
               }
             ],
-            "description": "Nut coke as charged (fixed input), kg/tHM",
+            "description": "Nut coke, dry (fixed input: the plant's nut-coke rate, the request's basis), kg/tHM",
             "title": "Nut Coke Kg Thm"
+          },
+          "nut_coke_wet_kg_thm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nut coke as charged, at the nut-coke moisture of the calibration, kg/tHM",
+            "title": "Nut Coke Wet Kg Thm"
           },
           "o2_per_air": {
             "anyOf": [
@@ -20814,8 +22303,32 @@
                 "type": "null"
               }
             ],
-            "description": "PCI as injected (fixed input), kg/tHM",
+            "description": "PCI, dry (fixed input: the plant's coal rate, the request's basis), kg/tHM",
             "title": "Pci Kg Thm"
+          },
+          "pci_wet_kg_thm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PCI as injected, at the coal moisture of the calibration, kg/tHM",
+            "title": "Pci Wet Kg Thm"
+          },
+          "steam_t_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Steam injected, at the recent hot blast, t/h",
+            "title": "Steam T H"
           },
           "top_pressure_bar_g": {
             "anyOf": [
@@ -22863,6 +24376,186 @@
         "title": "ShiftReportSummary",
         "type": "object"
       },
+      "SiBand": {
+        "properties": {
+          "fact": {
+            "description": "Fact of the process fact register",
+            "title": "Fact",
+            "type": "string"
+          },
+          "hi": {
+            "description": "Upper edge, % Si",
+            "title": "Hi",
+            "type": "number"
+          },
+          "lo": {
+            "description": "Lower edge, % Si",
+            "title": "Lo",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lo",
+          "hi",
+          "fact"
+        ],
+        "title": "SiBand",
+        "type": "object"
+      },
+      "SiBandPoint": {
+        "properties": {
+          "at": {
+            "description": "Instant, UTC",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "hi": {
+            "description": "Mean + 1\u03c3 of a tap, % Si",
+            "title": "Hi",
+            "type": "number"
+          },
+          "lo": {
+            "description": "Mean \u2212 1\u03c3 of a tap, % Si",
+            "title": "Lo",
+            "type": "number"
+          },
+          "value": {
+            "description": "Forecast mean, % Si",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "value",
+          "lo",
+          "hi"
+        ],
+        "title": "SiBandPoint",
+        "type": "object"
+      },
+      "SiCheck": {
+        "description": "The newest Si analysis against what the filter expected before it.",
+        "properties": {
+          "expected": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Expected Si of the tap, %",
+            "title": "Expected"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "enum": [
+                  "single",
+                  "pair"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "single: beyond 2\u03c3; pair: two beyond 1\u03c3",
+            "title": "Rule"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1\u03c3 of the expectation, % Si",
+            "title": "Sd"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "watch",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tap, % Si",
+            "title": "Value"
+          },
+          "z": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "(tap \u2212 expected) / \u03c3",
+            "title": "Z"
+          }
+        },
+        "required": [
+          "state",
+          "text"
+        ],
+        "title": "SiCheck",
+        "type": "object"
+      },
+      "SiEstimate": {
+        "properties": {
+          "at": {
+            "description": "Instant of the estimate, UTC",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1\u03c3 of the estimate, % Si",
+            "title": "Sd"
+          },
+          "value": {
+            "description": "Hot-metal Si, %",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "value"
+        ],
+        "title": "SiEstimate",
+        "type": "object"
+      },
       "SiForecastData": {
         "description": "One attempt of the hot-metal Si forecast at a new origin (``services.forecasts.issue_si``, SV-1.5). Usable\npaths (status ok, warning, out_of_domain) are in the ledger; others carry the reason the inputs were not usable.",
         "properties": {
@@ -23053,6 +24746,357 @@
         "title": "SiForecastPoint",
         "type": "object"
       },
+      "SiScore": {
+        "description": "The Si forecast against the taps, next to the last tap held and to the forecast without the fuel input.",
+        "properties": {
+          "bias_model_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean forecast \u2212 measured, % Si",
+            "title": "Bias Model Pct"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "horizon_h": {
+            "description": "Lead of the forecast, h",
+            "title": "Horizon H",
+            "type": "number"
+          },
+          "n": {
+            "description": "Taps scored",
+            "title": "N",
+            "type": "integer"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE forecast / RMSE last tap held",
+            "title": "Ratio"
+          },
+          "rmse_model_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE of the forecast, % Si",
+            "title": "Rmse Model Pct"
+          },
+          "rmse_no_input_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE of the forecast without the fuel input, % Si",
+            "title": "Rmse No Input Pct"
+          },
+          "rmse_persistence_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RMSE of the last published tap held, % Si",
+            "title": "Rmse Persistence Pct"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "better",
+              "worse",
+              "insufficient"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          },
+          "within_1sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the taps inside \u00b11\u03c3, fraction",
+            "title": "Within 1Sd"
+          },
+          "within_2sd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the taps inside \u00b12\u03c3, fraction",
+            "title": "Within 2Sd"
+          }
+        },
+        "required": [
+          "horizon_h",
+          "days",
+          "n",
+          "verdict",
+          "text"
+        ],
+        "title": "SiScore",
+        "type": "object"
+      },
+      "SiTap": {
+        "properties": {
+          "at": {
+            "description": "Tap time, UTC",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "received": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the analysis was published, UTC",
+            "title": "Received"
+          },
+          "value": {
+            "description": "Hot-metal Si, %",
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "at",
+          "value"
+        ],
+        "title": "SiTap",
+        "type": "object"
+      },
+      "SiView": {
+        "description": "Hot-metal Si: taps, the filter's estimate and its forecast band with the fuel delivered as an input.",
+        "properties": {
+          "ahead": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A tap horizon_h from now (\u03c3 of a tap)"
+          },
+          "available": {
+            "description": "False with fewer taps than the filter needs, or when switched off",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "band": {
+            "description": "Forecast from the newest tap to the horizon",
+            "items": {
+              "$ref": "#/components/schemas/SiBandPoint"
+            },
+            "title": "Band",
+            "type": "array"
+          },
+          "check": {
+            "$ref": "#/components/schemas/SiCheck"
+          },
+          "estimate": {
+            "description": "Estimate after each tap of the hours",
+            "items": {
+              "$ref": "#/components/schemas/SiEstimate"
+            },
+            "title": "Estimate",
+            "type": "array"
+          },
+          "fuel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FuelInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fuel input of the next tap; None when the input is off"
+          },
+          "fuel_effect_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the fuel input adds to the next tap, % Si",
+            "title": "Fuel Effect Pct"
+          },
+          "fuel_gain_pct_per_kg_thm": {
+            "default": 0.0,
+            "description": "Effect of the fuel input, % Si per kg/tHM",
+            "title": "Fuel Gain Pct Per Kg Thm",
+            "type": "number"
+          },
+          "horizon_h": {
+            "title": "Horizon H",
+            "type": "number"
+          },
+          "last_tap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiTap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "low_pct": {
+            "description": "A tap below it is low, % Si: the lower edge of BAND-03 unless configured",
+            "title": "Low Pct",
+            "type": "number"
+          },
+          "next_tap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next tap, at its expected time (\u03c3 of a tap)"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Si of the thermal state now (\u03c3 of the state)"
+          },
+          "p_low_next": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Probability of the next tap below low_pct, fraction",
+            "title": "P Low Next"
+          },
+          "plant_band": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SiBand"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plausibility band of the Si (BAND-03)"
+          },
+          "scores": {
+            "items": {
+              "$ref": "#/components/schemas/SiScore"
+            },
+            "title": "Scores",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "description": "No tap within stale_after_h: the estimate is the level alone",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "tap_age_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Now minus the newest tap, h",
+            "title": "Tap Age H"
+          },
+          "tap_interval_h": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median interval of the recent taps, h",
+            "title": "Tap Interval H"
+          },
+          "taps": {
+            "description": "Measured Si per tap over the hours",
+            "items": {
+              "$ref": "#/components/schemas/SiTap"
+            },
+            "title": "Taps",
+            "type": "array"
+          },
+          "taps_used": {
+            "default": 0,
+            "description": "Taps the filter ran over, count",
+            "title": "Taps Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available",
+          "low_pct",
+          "horizon_h",
+          "check"
+        ],
+        "title": "SiView",
+        "type": "object"
+      },
       "SlagBalanceRow": {
         "description": "Where one component goes (page 9's per-oxide balance), kg/tHM. Fe, Mn and Ti are charged as the element and\nleave as FeO, MnO and TiO\u2082 (``slag`` in the oxide; ``hot_metal_gas`` of those rows in the element).",
         "properties": {
@@ -23106,12 +25150,12 @@
       "SlagBand": {
         "properties": {
           "hi": {
-            "description": "Plant p95 over 6,515 hours of HM_SLAG analysis, dimensionless",
+            "description": "Plant p95 over 6,515 hours of HM_SLAG analysis, in the band's unit",
             "title": "Hi",
             "type": "number"
           },
           "key": {
-            "description": "b2, t_basicity or ib4 (the slag fields cao_sio2, t_basicity, ib4)",
+            "description": "b2, t_basicity, ib4, al2o3, mgo or mgo_al2o3 (the slag fields cao_sio2, t_basicity, ib4, al2o3_pct, mgo_pct, mgo_al2o3)",
             "title": "Key",
             "type": "string"
           },
@@ -23120,18 +25164,24 @@
             "type": "string"
           },
           "lo": {
-            "description": "Plant p5 over 6,515 hours of HM_SLAG analysis, dimensionless",
+            "description": "Plant p5 over 6,515 hours of HM_SLAG analysis, in the band's unit",
             "title": "Lo",
             "type": "number"
           },
           "note": {
-            "description": "What the page does with the ratio",
+            "description": "What the page does with the quantity",
             "title": "Note",
             "type": "string"
           },
           "ratio": {
-            "description": "The ratio, e.g. CaO/SiO\u2082",
+            "description": "The ratio, e.g. CaO/SiO\u2082; empty for a component",
             "title": "Ratio",
+            "type": "string"
+          },
+          "unit": {
+            "default": "",
+            "description": "Unit of the band: % for a component, empty for a ratio",
+            "title": "Unit",
             "type": "string"
           }
         },
@@ -23351,6 +25401,71 @@
           "kg_thm"
         ],
         "title": "SlagRollupRow",
+        "type": "object"
+      },
+      "SlagToday": {
+        "description": "Mean of the slag analyses of the 24 h ending at the newest complete one.",
+        "properties": {
+          "al2o3_pct": {
+            "description": "Al\u2082O\u2083 of the slag, mean, %",
+            "title": "Al2O3 Pct",
+            "type": "number"
+          },
+          "cao_sio2": {
+            "description": "B2 = CaO/SiO\u2082, mean of the samples' ratios, dimensionless",
+            "title": "Cao Sio2",
+            "type": "number"
+          },
+          "end": {
+            "description": "Newest sample of the window (UTC)",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "ib4": {
+            "description": "(CaO + MgO)/(SiO\u2082 + Al\u2082O\u2083), mean of the samples' ratios, dimensionless",
+            "title": "Ib4",
+            "type": "number"
+          },
+          "mgo_al2o3": {
+            "description": "MgO/Al\u2082O\u2083, mean of the samples' ratios, dimensionless",
+            "title": "Mgo Al2O3",
+            "type": "number"
+          },
+          "mgo_pct": {
+            "description": "MgO of the slag, mean, %",
+            "title": "Mgo Pct",
+            "type": "number"
+          },
+          "samples": {
+            "description": "Samples with CaO, SiO\u2082, MgO and Al\u2082O\u2083 in the window, count",
+            "title": "Samples",
+            "type": "integer"
+          },
+          "start": {
+            "description": "First sample of the window (UTC)",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "t_basicity": {
+            "description": "(CaO + MgO)/SiO\u2082, mean of the samples' ratios, dimensionless",
+            "title": "T Basicity",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "samples",
+          "al2o3_pct",
+          "mgo_pct",
+          "cao_sio2",
+          "t_basicity",
+          "ib4",
+          "mgo_al2o3"
+        ],
+        "title": "SlagToday",
         "type": "object"
       },
       "SlagView": {
@@ -25253,7 +27368,7 @@
                 "type": "null"
               }
             ],
-            "description": "Coke as charged + nut coke + PCI, kg/tHM",
+            "description": "Coke and nut coke as charged + PCI as injected, kg/tHM",
             "title": "Fuel Rate Kg Thm"
           },
           "fuel_rs_thm": {
@@ -33622,6 +35737,48 @@
         ]
       }
     },
+    "/api/optimiser/recent-controls": {
+      "get": {
+        "description": "Hot-blast temperature, O\u2082 per air, top pressure, PCI (dry) and steam a plan holds when the request sets none\n(user decision 1 Dec 2026): the median of the 10-min means of the last 1 h, else 3 h, else 8 h, else the 14-day\nmedian of the day's calibration, with every span and why it was not used; hot-blast pressure, hot blast and oxygen\nflow are reported. InfluxDB is read at most once a minute.",
+        "operationId": "optimiser_recent_controls_now",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentControlsNow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "The controls a plan started now would hold",
+        "tags": [
+          "optimiser"
+        ]
+      }
+    },
     "/api/optimiser/reference": {
       "get": {
         "description": "The plant's slag basicity bands (``utils.slag_bands``), the register's plausibility bands (BAND-01..03), the\nfacts the engine rests on with Fixed-\u03c9 and STRATA-\u03c9 side by side, and the assumptions (page 11's expanders).",
@@ -34081,6 +36238,48 @@
         ]
       }
     },
+    "/api/optimiser/today": {
+      "get": {
+        "description": "The furnace's last 24 h beside a plan (user decision 9 Dec 2026): the mean of the slag analyses (Al\u2082O\u2083, MgO,\nB2, T-basicity, IB4, MgO/Al\u2082O\u2083) and the charges per hour with the non-coke burden per charge, each over the 24 h\nending at its newest record. Neon is read at most once per 5 min; a part that cannot be read is null with its\nreason.",
+        "operationId": "optimiser_today_now",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlantToday"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Today's slag analyses and charging rate",
+        "tags": [
+          "optimiser"
+        ]
+      }
+    },
     "/api/reports": {
       "get": {
         "description": "Newest shift first and, within a shift, newest report first (a re-run or a live report adds a row).",
@@ -34518,6 +36717,64 @@
         "summary": "A shift handover record",
         "tags": [
           "shift records"
+        ]
+      }
+    },
+    "/api/status/charge-balance": {
+      "get": {
+        "description": "Each hour of the charge record through the Blend Mix Optimiser's ledger (page 9's conventions, no DPR): burden\nFe (dry), Fe charged, model hot metal and slag per hour and per charge, beside the production tag and the tap\nanalyses (user decision 1 Dec 2026). Read from the hourly dataset, memoised on its write time.",
+        "operationId": "status_charge_balance",
+        "parameters": [
+          {
+            "description": "Hours of the charge record, h (default 24)",
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "description": "Hours of the charge record, h (default 24)",
+              "maximum": 168,
+              "minimum": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChargeBalanceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Hourly charge balance: burden Fe, hot metal, slag",
+        "tags": [
+          "status"
         ]
       }
     },

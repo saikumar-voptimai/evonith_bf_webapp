@@ -92,7 +92,10 @@ def k_arr(record: pd.DataFrame, at: Any, ferrous_kg_thm: float) -> float | None:
     row = h.loc[hour]
     if isinstance(row, pd.DataFrame):
         row = row.iloc[-1]
-    moisture = min(max(_num(row.get("COKE_MOIST%"), 0.0), 0.0), 15.0)  # as the pipeline's COKE_DRY
+    # as the pipeline's COKE_DRY: the laboratory's total moisture where the loader joined it (COKE_TM%,
+    # fuel_moisture.with_total_moisture), else the dataset's own column
+    tm = _num(row.get("COKE_TM%"))
+    moisture = min(max(tm if math.isfinite(tm) else _num(row.get("COKE_MOIST%"), 0.0), 0.0), 15.0)
     coke = _num(row.get("COKE_CALC_MT")) * (1 - moisture / 100)
     fer = sum(_num(row.get(c), 0.0) for c in ("SINTER_CALC_MT", "ORE_CALC_MT", "TOTAL_PELLET_CALC_MT"))
     if not (math.isfinite(coke) and coke > 0 and fer > 0 and ferrous_kg_thm > 0):

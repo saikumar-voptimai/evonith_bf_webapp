@@ -25,13 +25,15 @@ from api.errors import ApiError
 from api.live import job_store, live_state
 from api.store import twin_store
 from data.twin.repositories import Actor, NotFound, TwinStore
-from services import live_model, live_status, optimiser_commentary, twin_reads, twin_views
+from services import live_model, live_status, optimiser_commentary, plant_today, twin_reads, twin_views
 from services import status as status_service
+from services.plant_today import PlantToday
 from services.auth import Principal
 from services.jobs import JobRecord, JobStore, OptimiserRunParams
 from services.live_model import LiveModelView
 from services.optimiser_reference import OptimiserReference, reference_view
 from services.optimiser_results import OptimiserResult, result_view
+from services.recent_controls import RecentControlsNow
 
 router = APIRouter(prefix="/api/optimiser", tags=["optimiser"], dependencies=[Depends(require_role("user"))])
 
@@ -62,9 +64,15 @@ class OptimiserRunSummary(BaseModel):
     saving_rs_thm: float | None = Field(
         None, description="Cost of today's charged blend minus the plan's, Rs/tHM (Step 2 with the live yard)"
     )
-    coke_kg_thm: float | None = Field(None, description="Coke rate of the plan as charged (wet), kg/tHM")
+    coke_kg_thm: float | None = Field(
+        None, description="Coke rate of the plan, dry (a run stored before 25 Nov 2026: as charged), kg/tHM"
+    )
     coke_sd_kg_thm: float | None = Field(None, description="1 sigma of the coke rate, kg/tHM dry (STRATA-ω)")
-    fuel_rate_kg_thm: float | None = Field(None, description="Coke (wet) + nut coke + PCI of the plan, kg/tHM")
+    fuel_rate_kg_thm: float | None = Field(
+        None,
+        description="Fuel rate of the plan: coke dry + nut coke dry + PCI, the basis of the plant's "
+        "fuel-rate tag (a run stored before 25 Nov 2026: the as-charged sum), kg/tHM",
+    )
     certainty: str | None = Field(None, description="High, Medium, Low or Investigate (STRATA-ω)")
     decision: PlanDecisionView | None = Field(None, description="The decision that applies (the latest)")
 
@@ -235,6 +243,26 @@ def reference() -> OptimiserReference:
     """The plant's slag basicity bands (``utils.slag_bands``), the register's plausibility bands (BAND-01..03), the
     facts the engine rests on with Fixed-ω and STRATA-ω side by side, and the assumptions (page 11's expanders)."""
     return reference_view()
+
+
+@router.get("/recent-controls", response_model=RecentControlsNow, summary="The controls a plan started now would hold")
+def recent_controls_now() -> RecentControlsNow:
+    """Hot-blast temperature, O₂ per air, top pressure, PCI (dry) and steam a plan holds when the request sets none
+    (user decision 1 Dec 2026): the median of the 10-min means of the last 1 h, else 3 h, else 8 h, else the 14-day
+    median of the day's calibration, with every span and why it was not used; hot-blast pressure, hot blast and oxygen
+    flow are reported. InfluxDB is read at most once a minute."""
+    from services import optimiser as optimiser_service
+
+    return RecentControlsNow.model_validate(optimiser_service.recent_controls_now())
+
+
+@router.get("/today", response_model=PlantToday, summary="Today's slag analyses and charging rate")
+def today_now() -> PlantToday:
+    """The furnace's last 24 h beside a plan (user decision 9 Dec 2026): the mean of the slag analyses (Al₂O₃, MgO,
+    B2, T-basicity, IB4, MgO/Al₂O₃) and the charges per hour with the non-coke burden per charge, each over the 24 h
+    ending at its newest record. Neon is read at most once per 5 min; a part that cannot be read is null with its
+    reason."""
+    return plant_today.plant_today()
 
 
 @router.get("/latest", response_model=OptimiserRunDetail, summary="Latest optimiser plan")

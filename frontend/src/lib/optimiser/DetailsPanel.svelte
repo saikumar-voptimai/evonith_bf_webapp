@@ -6,6 +6,7 @@ process figures of the plan.
 -->
 <script lang="ts">
 	import ListChecks from '@lucide/svelte/icons/list-checks';
+	import { plant } from '../plant.svelte.ts';
 	import DataTable from '../components/DataTable.svelte';
 	import Panel from '../components/Panel.svelte';
 	import StatusChip from '../components/StatusChip.svelte';
@@ -79,6 +80,10 @@ process figures of the plan.
 		['Hot-metal Si target', formatQuantity(p.hm_si_pct, 2, '%')],
 		['Hot-blast temperature', formatQuantity(p.hbt_c, 0, '°C')],
 		['Blast moisture', formatQuantity(p.blast_moisture_g_nm3, 1, 'g/Nm³')],
+		[
+			'Steam injection',
+			`${formatQuantity(p.steam_t_h ?? 0, 2, 't/h')} · ${formatQuantity(p.steam_g_nm3 ?? 0, 1, 'g/Nm³')} of hot blast`
+		],
 		['Hot blast (meter basis)', formatQuantity(p.blast_nm3h, 0, 'Nm³/h')],
 		['Oxygen', formatQuantity(p.o2_nm3h, 0, 'Nm³/h')],
 		['Enrichment tag', formatQuantity(p.enrichment_tag_pct, 2, '%')],
@@ -88,7 +93,7 @@ process figures of the plan.
 		['Hot-blast pressure needed', formatQuantity(p.hot_blast_pressure_needed_bar_g, 2, 'bar g')],
 		['Top pressure', formatQuantity(p.top_pressure_bar_g, 2, 'bar g')],
 		['Pressure drop needed', formatQuantity(p.dp_needed_bar, 2, 'bar')],
-		['Blast at the set hot-blast pressure', formatQuantity(p.blast_ceiling_nm3h, 0, 'Nm³/h')]
+		['Blast at the hot-blast pressure ceiling', formatQuantity(p.blast_ceiling_nm3h, 0, 'Nm³/h')]
 	]);
 </script>
 
@@ -163,7 +168,7 @@ process figures of the plan.
 						</div>
 					{/if}
 				</dl>
-				{#if om.outside?.length}<p class="note">Outside what BF-2 has run: {om.outside.join('; ')}.</p>{/if}
+				{#if om.outside?.length}<p class="note">Outside what {plant.furnace || 'the furnace'} has run: {om.outside.join('; ')}.</p>{/if}
 				{#if om.investigate?.length}<p class="note">Investigate: {om.investigate.join('; ')}.</p>{/if}
 				{#if om.mode === 'blend' && main}
 					<h3>Critical assumptions</h3>

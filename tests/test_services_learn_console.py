@@ -150,21 +150,21 @@ def test_the_early_deployment_evaluates_the_gate(stored) -> None:
 def test_the_asset_results_are_those_of_the_strata_page(stored) -> None:
     v = console.view(None, directory=stored["deployed"][0])["validation"]
     assert v == strata.validation(SPEC)
-    assert (v["expanding"]["rmse_strata"], v["expanding"]["rmse_fixed"]) == (5.99, 6.39)
+    assert (v["expanding"]["rmse_strata"], v["expanding"]["rmse_fixed"]) == (6.09, 6.49)
     assert (v["strict"]["rmse_fixed"], v["strict"]["rmse_strata"], v["strict"]["skill_coke_day"]) == (8.23, 8.0, 0.055)
 
 
 def test_the_families_carry_the_val_fact_in_force(stored) -> None:
     fams = {f["family"]: f for f in console.view(None, directory=stored["deployed"][0])["families"]}
     n1 = fams["N1 No pellet, sinter + CLO"]
-    assert n1["fact"]["id"] == "VAL-01" and n1["fact"]["status"] == "Neutral" and n1["fact"]["value_kg_thm"] == 296.0
+    assert n1["fact"]["id"] == "VAL-01" and n1["fact"]["status"] == "Neutral" and n1["fact"]["value_kg_thm"] == 289.9
     assert all(f["fact"] is not None for f in fams.values())
 
 
 def test_without_a_run_the_console_shows_the_asset_only(tmp_path) -> None:
     v = console.view(None, directory=tmp_path)
     assert v["run"] is None and v["proposal"] is None and v["trajectory"] is None and v["runs"] == []
-    assert v["validation"]["expanding"]["rmse_strata"] == 5.99 and v["job"]["schedule"] == "03:00"
+    assert v["validation"]["expanding"]["rmse_strata"] == 6.09 and v["job"]["schedule"] == "03:00"
     with pytest.raises(console.NoRun):
         console.decide(None, ALICE, proposal="x", keys=["VAL-02"], approve=False, directory=tmp_path)  # type: ignore[arg-type]
 

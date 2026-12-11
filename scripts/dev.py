@@ -19,7 +19,8 @@ worker is left out of the default set and the API keeps events in-process (job r
 new client: ``BF_DEMO=1`` (plant, site, supplier and mine names replaced by ``config/demo.yml``, a demo notice on every
 page), the demo's own twin store ``src/storage/demo/twin_demo.sqlite`` (seeded by ``scripts/demo_seed.py`` from the
 normal store when missing; ``--reseed`` rebuilds it), Redis database 1 for its jobs and events, no scheduled jobs, no
-Streamlit (/legacy is not part of the demo).
+Streamlit (/legacy is not part of the demo), and the plant's admin tables on the demo store
+(``BF_PLANT_DB_URL=twin``: no demo write reaches the plant database).
 """
 
 from __future__ import annotations
@@ -139,6 +140,9 @@ def _demo_env(env: dict[str, str], *, reseed: bool) -> dict[str, str]:
         "BF_WORKER_SKIP_SCHEDULES": DEMO_SKIP_SCHEDULES,
         "BF_WORKER_CATCH_UP": "0",
         "BF_TWIN_OUTBOX": str(demo_seed.DEMO_DB.parent / "outbox.sqlite"),
+        # The admin views' plant tables (users, hoppers, burden) on the demo store, which has none: no demo write can
+        # reach the plant database (the views answer 503; the demo's Admin leaves out Users anyway).
+        "BF_PLANT_DB_URL": "twin",
     }
 
 

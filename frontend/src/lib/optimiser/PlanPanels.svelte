@@ -2,11 +2,11 @@
 @component
 A plan as page 11 lays it out (`render_plan_summary`): the plan panel with its feasibility and certainty, the line an
 operator can act on and the overview strip, then the material through the process in four panels: cost, fuel, slag
-(with the plant's own p5–p95 bands of the basicity ratios) and charging. In Step 2 the panels show the change from
-today's charged blend modelled at the same output. With the page's live model the plan panel also states how the
-energy model has done on the furnace (the shift record's bias and typical error), the plan's coke next to the coke
-charged now and the coke burnt and modelled over the last 8 h, the time of each live input, and, for an accepted
-plan, when its first charge reaches the cohesive zone and the raceways (user decision 12 Nov 2026).
+(each quantity with its constraint, the plant's own p5–p95 band and today's slag analyses) and charging (the charges
+per hour beside today's from the charge record). In Step 2 the panels show the change from today's charged blend modelled at the same output. The plan panel shows one coke, the plan coke the blend needs
+(issue #336: the coke charged now, burnt and modelled are on the Live model tab); with the page's live model it states
+the energy model's shift record as a chip and, for an accepted plan, when its first charge reaches the cohesive zone
+and the raceways.
 -->
 <script lang="ts">
 	import Coins from '@lucide/svelte/icons/coins';
@@ -20,7 +20,7 @@ plan, when its first charge reaches the cohesive zone and the raceways (user dec
 	import { inlineParts } from '../reports/reports.ts';
 	import CellTiles from './CellTiles.svelte';
 	import type { LiveModel } from './live-model.svelte.ts';
-	import { arrivalLine, asOfLine, modelStatusLine, planAgainstNow, verdictChip } from './live-model.ts';
+	import { arrivalLine, modelStatusLine, verdictChip } from './live-model.ts';
 	import {
 		certaintyStatus,
 		chargingCells,
@@ -35,6 +35,7 @@ plan, when its first charge reaches the cohesive zone and the raceways (user dec
 		type Mode,
 		type OptimiserResult,
 		type PlanView,
+		type PlantToday,
 		type Reference
 	} from './optimiser.ts';
 
@@ -50,17 +51,28 @@ plan, when its first charge reaches the cohesive zone and the raceways (user dec
 		live?: LiveModel;
 		/** When the plan was accepted; its arrival times are counted from then. */
 		acceptedAt?: Date | null;
+		/** The furnace's last 24 h (slag analyses): today's value beside each slag quantity. */
+		plantToday?: PlantToday | null;
 	}
 
-	let { result, plan, reference, updatedAt, actions, live, acceptedAt = null }: Props = $props();
+	let {
+		result,
+		plan,
+		reference,
+		updatedAt,
+		actions,
+		live,
+		acceptedAt = null,
+		plantToday = null
+	}: Props = $props();
 
 	const main = $derived(plan === result.plan);
 	const today = $derived(main ? (result.today_plan ?? null) : null);
 	const tiles = $derived(overviewTiles(result, plan));
 	const cost = $derived(costCells(plan, today));
 	const fuel = $derived(fuelCells(plan, today, reference));
-	const slag = $derived(slagCells(plan, today, reference));
-	const charging = $derived(chargingCells(plan));
+	const slag = $derived(slagCells(plan, today, reference, plantToday?.slag));
+	const charging = $derived(chargingCells(plan, plantToday?.charging));
 	const fit = $derived(feasibility(plan));
 	const tier = $derived(
 		result.omega_mode === 'strata' ? certaintyStatus(plan.shaft_efficiency.certainty) : certaintyStatus(null)
@@ -69,7 +81,6 @@ plan, when its first charge reaches the cohesive zone and the raceways (user dec
 	const sources = $derived(sourceLines(result));
 	const now = $derived(live?.view.data ?? null);
 	const record = $derived(verdictChip(now?.shifts));
-	const against = $derived(planAgainstNow(plan.fuel.coke_dry_kg_thm, now));
 	const arrival = $derived(arrivalLine(now, acceptedAt));
 	const warnAfter = 8 * 60;
 	const staleAfter = 16 * 60;
@@ -89,6 +100,13 @@ plan, when its first charge reaches the cohesive zone and the raceways (user dec
 	<div class="chips">
 		<StatusChip kind={fit.kind} label={fit.label} />
 		<StatusChip kind={tier.kind} label={tier.label} />
+		{#if now}
+			<StatusChip
+				kind={record.kind}
+				label={`Energy model: ${record.label}`}
+				title={`${modelStatusLine(now)}${now.shifts?.reason ? ` ${now.shifts.reason}` : ''}`}
+			/>
+		{/if}
 		{#if plan.limited_by}<span class="muted">Limited by {plan.limited_by}</span>{/if}
 	</div>
 	{#if lead}
@@ -117,36 +135,15 @@ plan, when its first charge reaches the cohesive zone and the raceways (user dec
 				value={t.value}
 				unit={t.unit}
 				digits={t.digits}
+				spread={t.spread}
 				note={t.note}
 				delta={t.delta}
 				size="lg"
 			/>
 		{/each}
 	</KpiStrip>
-	{#if now}
-		<section class="now" aria-labelledby="{uid}-now">
-			<div class="now-head">
-				<h3 id="{uid}-now" class="vo-eyebrow">The model and the furnace now · coke, kg/tHM dry</h3>
-				<StatusChip kind={record.kind} label={`Model: ${record.label}`} title={now.shifts?.reason} />
-				<span class="muted">{modelStatusLine(now)}</span>
-			</div>
-			<KpiStrip min="10rem">
-				{#each against as t (t.key)}
-					<KpiTile
-						label={t.label}
-						value={t.value}
-						unit={t.unit}
-						digits={t.digits}
-						note={t.note}
-						series={t.series}
-					/>
-				{/each}
-			</KpiStrip>
-		</section>
-	{/if}
 	<ul class="sources">
 		{#each sources as line (line)}<li>{line}</li>{/each}
-		{#if now}<li>{asOfLine(now)}</li>{/if}
 		{#if arrival}<li>{arrival}</li>{/if}
 	</ul>
 </Panel>
@@ -164,16 +161,24 @@ plan, when its first charge reaches the cohesive zone and the raceways (user dec
 			<p class="caption">{cost.caption}</p>
 		</section>
 		<section class="group" aria-labelledby="{uid}-fuel">
-			<h3 id="{uid}-fuel" class="vo-eyebrow">Fuel rates, kg/tHM · coke from the two-zone energy balance</h3>
+			<h3 id="{uid}-fuel" class="vo-eyebrow">
+				Fuel rates, kg/tHM · coke and nut coke dry, as the plant’s rate tags
+			</h3>
 			<CellTiles cells={fuel} min="9rem" />
 		</section>
 		<section class="group" aria-labelledby="{uid}-slag">
-			<h3 id="{uid}-slag" class="vo-eyebrow">Slag · basicity ratios against this plant’s own p5–p95 band</h3>
+			<h3 id="{uid}-slag" class="vo-eyebrow">
+				Slag · plant p5–p95 band{plantToday?.slag ? ' · today: slag analyses, last 24 h' : ''}
+			</h3>
 			<CellTiles cells={slag.chemistry} min="9rem" />
 			<CellTiles cells={slag.ratios} min="9rem" />
 		</section>
 		<section class="group" aria-labelledby="{uid}-charging">
-			<h3 id="{uid}-charging" class="vo-eyebrow">Charging · as charged, at the plan’s production</h3>
+			<h3 id="{uid}-charging" class="vo-eyebrow">
+				Charging · as charged, at the plan’s production{plantToday?.charging
+					? ' · today: charge record, last 24 h'
+					: ''}
+			</h3>
 			<CellTiles cells={charging.cells} min="9rem" />
 			<p class="caption">{charging.caption}</p>
 		</section>
@@ -199,20 +204,6 @@ plan, when its first charge reaches the cohesive zone and the raceways (user dec
 		gap: var(--vo-space-2);
 		margin: 0 0 var(--vo-space-2);
 		font-size: var(--vo-fs-body);
-	}
-	.now {
-		display: grid;
-		gap: var(--vo-space-2);
-		margin-top: var(--vo-space-4);
-	}
-	.now-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--vo-space-2) var(--vo-space-3);
-	}
-	.now-head h3 {
-		margin: 0;
 	}
 	.sources {
 		margin: var(--vo-space-3) 0 0;

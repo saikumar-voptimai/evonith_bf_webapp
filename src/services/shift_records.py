@@ -7,7 +7,7 @@ At 06:10, 14:10 and 22:10 IST the shift that ended 10 min earlier (C, A, B) is f
   the shift's own window [start, end) (the twin's window on a completed shift equals page 10's shift);
 - plan decision: the latest decision taken in [start, end) (``twin.plan_decision``) with its run's headline;
 - report link: the Shift Reports view of the shift (``/reports?date=…&shift=…``), which opens the shift's newest
-  report. ``report.shift`` writes the closed report at HH:20, after the record, so the link names the shift, not a row.
+  report. ``report.shift`` writes the closed report at HH:05; a regenerated report is newer, so the link names the shift, not a row.
 
 ``twin.evaluate`` stores the shift's window from HH:10 (retried to HH:25); while it is missing the job tries again
 (``max_tries`` of the kind, 5 min apart, to HH:30) and the last try freezes what there is, the missing windows named.

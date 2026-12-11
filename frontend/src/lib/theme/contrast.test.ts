@@ -45,7 +45,8 @@ const SERIES = [
 	'vo-series-forge',
 	'vo-series-strata',
 	'vo-series-charged',
-	'vo-series-hmt'
+	'vo-series-hmt',
+	'vo-series-si'
 ];
 
 describe('contrastRatio', () => {

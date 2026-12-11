@@ -162,23 +162,23 @@ mark and the headline.
 
 ## 5. Components (`src/lib/components/`)
 
-| Component                                                          | Use                                                                                                                            |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| `shell/AppShell`, `NavRail`, `PageHeader`, `ShiftBand`, `UserMenu` | Application frame                                                                                                              |
-| `Panel`                                                            | Titled region: eyebrow, icon tile, note, data age, actions, footer; `tone="cream"` highlight; `flush` for edge-to-edge content |
-| `KpiTile`, `KpiStrip`                                              | Readout with unit, ±σ, change, plant band gauge, status, data age, series swatch                                               |
-| `StatusChip`, `Freshness`                                          | Status and data age                                                                                                            |
-| `DataTable`                                                        | Sortable table, units in the header, sticky header, empty and loading states                                                   |
-| `Tabs`                                                             | WAI-ARIA tabs, automatic activation                                                                                            |
-| `Modal`, `Drawer` (`Dialog`)                                       | Native `<dialog>`: focus contained, Escape and backdrop close, focus returned                                                  |
-| `FloatingWindow` | Non-modal window: dragged by its header, resized at the corner, folded or closed; place and size remembered per viewer (`storageKey`); a bottom sheet below 1024 px. Lists beside live content: runs, conversations, artifacts |
-| `Toaster` + `toasts`                                               | Notifications; critical ones stay until closed                                                                                 |
-| `JobButton`                                                        | Background job: queued, running with progress and elapsed time, finished, failed                                               |
-| `NumberInput`                                                      | Entry with unit and bounds; refuses, never clamps                                                                              |
-| `DateRange`                                                        | IST calendar days with presets                                                                                                 |
-| `EmptyState`, `ErrorState`, `Skeleton`                             | Empty, failed and loading states                                                                                               |
-| `Button`, `Formula`, `PlannedPage`                                 | Actions; chemical subscripts; highlighted placeholder of a page in preparation                                                 |
-| `inputs/LiveInputsStrip` (`src/lib/inputs/`)                       | The four live-input groups of the optimisers, each with a `Freshness` on its as-of time and a Stale chip (SV-7.3)              |
+| Component                                                          | Use                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `shell/AppShell`, `NavRail`, `PageHeader`, `ShiftBand`, `UserMenu` | Application frame                                                                                                                                                                                                              |
+| `Panel`                                                            | Titled region: eyebrow, icon tile, note, data age, actions, footer; `tone="cream"` highlight; `flush` for edge-to-edge content                                                                                                 |
+| `KpiTile`, `KpiStrip`                                              | Readout with unit, ±σ, change, plant band gauge, status, data age, series swatch                                                                                                                                               |
+| `StatusChip`, `Freshness`                                          | Status and data age                                                                                                                                                                                                            |
+| `DataTable`                                                        | Sortable table, units in the header, sticky header, empty and loading states                                                                                                                                                   |
+| `Tabs`                                                             | WAI-ARIA tabs, automatic activation                                                                                                                                                                                            |
+| `Modal`, `Drawer` (`Dialog`)                                       | Native `<dialog>`: focus contained, Escape and backdrop close, focus returned                                                                                                                                                  |
+| `FloatingWindow`                                                   | Non-modal window: dragged by its header, resized at the corner, folded or closed; place and size remembered per viewer (`storageKey`); a bottom sheet below 1024 px. Lists beside live content: runs, conversations, artifacts |
+| `Toaster` + `toasts`                                               | Notifications; critical ones stay until closed                                                                                                                                                                                 |
+| `JobButton`                                                        | Background job: queued, running with progress and elapsed time, finished, failed                                                                                                                                               |
+| `NumberInput`                                                      | Entry with unit and bounds; refuses, never clamps                                                                                                                                                                              |
+| `DateRange`                                                        | IST calendar days with presets                                                                                                                                                                                                 |
+| `EmptyState`, `ErrorState`, `Skeleton`                             | Empty, failed and loading states                                                                                                                                                                                               |
+| `Button`, `Formula`, `PlannedPage`                                 | Actions; chemical subscripts; highlighted placeholder of a page in preparation                                                                                                                                                 |
+| `inputs/LiveInputsStrip` (`src/lib/inputs/`)                       | The four live-input groups of the optimisers, each with a `Freshness` on its as-of time and a Stale chip (SV-7.3)                                                                                                              |
 
 ## 6. Charts and schematic (`src/lib/charts/`, `src/lib/furnace/`)
 
@@ -197,7 +197,7 @@ Colour:
   (scatter series): ΔE ≥ 9.5 (CVD) and ≥ 16.1 (normal).
 - Entity colours are aliases of the slots: `--vo-series-trace` = slot 1, `-forge` = 2 (its rolling bias ±1 SD on the
   FORGE page as a 14 % wash), `-strata` = 3 (±1σ band as a 14 % wash), `-hmt` = 4 (forecast interval 14 %),
-  `-charged` = context grey. Hiding a series never repaints the others.
+  `-si` = 6 (hot-metal Si, forecast interval 14 %), `-charged` = context grey. Hiding a series never repaints the others.
 - Text in a chart uses the text tokens (labels muted, values in text ink); the mark beside it carries the colour.
 
 Marks and axes:

@@ -20,34 +20,59 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-from utils.burden_engine.engine import Engine, Limits, Settings, value_in_use
+from utils.burden_engine.engine import (Engine, Limits, Settings, _item_fixed_at, _r_key, _total_cost,
+                                        bracket_rounds, value_in_use)
 from utils.burden_engine.facts import FactRegister
 from utils.coke_energy.slag_basis import SLAG_KEYS
 
 MODES = ("cheapest", "fixed", "max")
-#: Largest PCI a plan takes, kg/tHM as injected (the page's and the API's input bound).
+#: Largest PCI a plan takes, kg/tHM: bounds the plant's coal rate, dry (the page's and the API's input).
 PCI_MAX_KG_THM = 260.0
 
 
 # ---------------------------------------------------------------------------------------------- starting point
+def nut_moisture_pct(cal: Mapping[str, Any]) -> float:
+    """Nut-coke moisture of the calibration case, % (the laboratory's total moisture)."""
+    case = cal.get("case", {}) if isinstance(cal, Mapping) else {}
+    return float((case.get("nut") or {}).get("moist_pct", 0.0))
+
+
+def nut_as_charged(nut_dry_kg_thm: float, cal: Mapping[str, Any]) -> float:
+    """Nut coke as charged, kg/tHM (the engine's ``Settings.nut_plant``), from the plant's nut-coke rate, which is
+    dry: dry / (1 - moisture) with the nut-coke moisture of the calibration case."""
+    return float(nut_dry_kg_thm) / (1 - nut_moisture_pct(cal) / 100.0)
+
+
+def pci_moisture_pct(cal: Mapping[str, Any]) -> float:
+    """Moisture of the injected coal in the calibration case, %."""
+    case = cal.get("case", {}) if isinstance(cal, Mapping) else {}
+    return float((case.get("pci") or {}).get("moist_pct", 0.0))
+
+
+def pci_as_injected(pci_dry_kg_thm: float, cal: Mapping[str, Any]) -> float:
+    """PCI as injected, kg/tHM (the engine's ``Settings.pci_plant``), from the plant's coal rate, which is dry:
+    dry / (1 - moisture) with the coal moisture of the calibration case."""
+    return float(pci_dry_kg_thm) / (1 - pci_moisture_pct(cal) / 100.0)
+
+
 def fuel_defaults(regime: Mapping[str, Any] | None, thermal: Mapping[str, Any], cal: Mapping[str, Any],
                   live_pci: float | None = None) -> dict[str, Any]:
-    """PCI and nut coke defaults, kg/tHM as injected / as charged (user decision 7 Nov 2026). PCI: the live tag's
-    1-h mean (``live_pci``, the Blend Mix Optimiser's reading; ignored above ``PCI_MAX_KG_THM``: the tag spikes when
-    production stops and stuck at about 430 on 16-21 Oct 2026), else the regime window's median, else the
-    calibration's, else the page config. Nut coke: the page config (70 kg/tHM). Returns pci_kg_thm, nut_kg_thm and the
-    source of each."""
+    """PCI and nut coke defaults, kg/tHM, both the plant's rates, dry (user decision 7 Nov 2026). PCI: the live
+    tag's 1-h mean (``live_pci``, the Blend Mix Optimiser's reading; ignored above ``PCI_MAX_KG_THM``: the tag spikes
+    when production stops and stuck at about 430 on 16-21 Oct 2026), else the regime window's median, else the
+    calibration's, else the page config (``pci_as_injected`` gives the engine's as-injected value). Nut coke: the page
+    config (70 kg/tHM; ``nut_as_charged`` gives the engine's as-charged value). Returns pci_kg_thm, nut_kg_thm and
+    the source of each."""
     case = cal.get("case", {}) if isinstance(cal, Mapping) else {}
     reg = dict(regime or {})
     out: dict[str, Any] = {}
-    moist = float((case.get("pci") or {}).get("moist_pct", 0.0)) / 100.0
     v = reg.get("pci_kgthm_dry")
     if live_pci is not None and np.isfinite(live_pci) and 0 < live_pci <= PCI_MAX_KG_THM:
         out["pci_kg_thm"], out["pci_kg_thm_source"] = float(live_pci), "live tag, 1-h mean"
     elif v is not None and np.isfinite(v) and v > 0:
-        out["pci_kg_thm"], out["pci_kg_thm_source"] = float(v) / (1 - moist), "regime median"
+        out["pci_kg_thm"], out["pci_kg_thm_source"] = float(v), "regime median"
     elif case.get("pci_kg"):
-        out["pci_kg_thm"], out["pci_kg_thm_source"] = float(case["pci_kg"]) / (1 - moist), "calibration"
+        out["pci_kg_thm"], out["pci_kg_thm_source"] = float(case["pci_kg"]), "calibration"
     else:
         out["pci_kg_thm"], out["pci_kg_thm_source"] = float(thermal.get("pci_kg_thm", Settings.pci_plant)), "config"
     out["nut_kg_thm"], out["nut_kg_thm_source"] = float(thermal.get("nut_kg_thm", Settings.nut_plant)), "config"
@@ -57,7 +82,9 @@ def fuel_defaults(regime: Mapping[str, Any] | None, thermal: Mapping[str, Any], 
 def settings_from_regime(regime: Mapping[str, Any] | None, thermal: Mapping[str, Any], cal: Mapping[str, Any],
                          **overrides: Any) -> Settings:
     """Today's controls: the regime's medians where known, else the calibration's; thermal targets from the page config
-    (client basis, ASM-08); PCI and nut coke from ``fuel_defaults`` (regime median PCI, nut coke from the config)."""
+    (client basis, ASM-08); PCI and nut coke from ``fuel_defaults`` (regime median PCI, nut coke from the config: the
+    plant's dry rates, converted to as injected / as charged). A ``pci_plant`` or ``nut_plant`` override is as
+    injected / as charged, as the engine's fields."""
     case = cal.get("case", {})
     reg = dict(regime or {})
     pick = lambda key, fallback: float(reg[key]) if reg.get(key) is not None and np.isfinite(reg[key]) else float(fallback)
@@ -66,8 +93,8 @@ def settings_from_regime(regime: Mapping[str, Any] | None, thermal: Mapping[str,
         O2_per_air=pick("O2_per_air", case.get("O2_per_air", Settings.O2_per_air)),
         humidity_g=None,                 # today's Open-Meteo blast moisture, fetched live (DATA-11)
         HMT=float(thermal.get("HMT", Settings.HMT)), hm_Si=float(thermal.get("hm_Si", Settings.hm_Si)),
-        pci_plant=float(fuel_defaults(regime, thermal, cal)["pci_kg_thm"]),
-        nut_plant=float(fuel_defaults(regime, thermal, cal)["nut_kg_thm"]),
+        pci_plant=pci_as_injected(fuel_defaults(regime, thermal, cal)["pci_kg_thm"], cal),
+        nut_plant=nut_as_charged(fuel_defaults(regime, thermal, cal)["nut_kg_thm"], cal),
         Pb=pick("Pb", Settings.Pb), Pt=pick("Pt", Settings.Pt),
     )
     return replace(s, **overrides)
@@ -75,15 +102,22 @@ def settings_from_regime(regime: Mapping[str, Any] | None, thermal: Mapping[str,
 
 def limits_from(reg: FactRegister, slag: Mapping[str, float] | None = None, charging: Mapping[str, float] | None = None,
                 **overrides: Any) -> Limits:
-    """Register defaults (ASM-11/12/13, BAND-01), then the operator's saved slag limits and charging, then overrides."""
+    """Register defaults (ASM-11/12/13, BAND-01), then the operator's saved slag limits and charging, then overrides.
+    ``charging["ceiling_per_h"]`` (``burden_optimiser.yml``, user decision 9 Dec 2026) is the charges ceiling of the
+    held controls (``Limits.charges_ceiling``)."""
     d = dict(slag or {})
     d.update({k: v for k, v in (charging or {}).items() if k in ("charge_t", "charges_per_h")})
+    if (charging or {}).get("ceiling_per_h") is not None:
+        d["charges_ceiling"] = float(charging["ceiling_per_h"])
     d.update(overrides)
     return Limits.from_register(reg, **d)
 
 
 def o2_levels(eng: Engine, s: Settings, L: Limits, n: int = 9) -> list[float]:
-    """O2/air grid from today's up to the enrichment limit (the case report's grid)."""
+    """O2/air grid from today's up to the enrichment limit (the case report's grid); with the controls held, over the
+    oxygen setting's range (``Engine.oxygen_grid``, user decision 8 Dec 2026)."""
+    if L.hold_controls:
+        return eng.oxygen_grid(L, s, n)
     r_max = eng.hy.o2_per_air_from_tag(L.enrich_max)
     if r_max <= s.O2_per_air:
         return [s.O2_per_air]
@@ -91,11 +125,134 @@ def o2_levels(eng: Engine, s: Settings, L: Limits, n: int = 9) -> list[float]:
 
 
 # ---------------------------------------------------------------------------------------------- modes
+BLAST_ROWS = ("blast pressure", "blast volume", "oxygen flow")
+
+
+def blast_breaches(plan: Mapping[str, Any] | None, tol: float = 1e-3,
+                   rows: Sequence[str] = BLAST_ROWS) -> list[str]:
+    """The blast rows a plan breaks (``Engine.violation`` keys with a breach above ``tol``)."""
+    viol = dict((plan or {}).get("viol") or {})
+    return [k for k in rows if float(viol.get(k) or 0.0) > tol]
+
+
+#: Rows that cap the production of a fixed-production plan: the blast rows and the charging row (with held controls
+#: only when a charges ceiling is set, user decision 9 Dec 2026). More oxygen helps the blast rows only.
+CAPACITY_ROWS = (*BLAST_ROWS, "charging")
+
+
+#: O2 per air: the oxygen search of a fixed production stops at this bracket width (about 0.04 pt of enrichment tag,
+#: 50 Nm3/h of oxygen at 110,000 Nm3/h of hot blast).
+OXYGEN_TOL = 5e-4
+
+
+def oxygen_record(eng: Engine, L: Limits, s: Settings, used: float | None, trace=None) -> dict[str, Any] | None:
+    """The oxygen setting of a held-controls plan (user decision 8 Dec 2026): the range it may use (``lo`` = the recent
+    value, or the entry when lower; ``hi`` = the entry trimmed to RAFT max), the value entered, the value the plan
+    uses and the levels evaluated [(O2/air, feasible, cost Rs/tHM)]. None without held controls."""
+    if not getattr(L, "hold_controls", False):
+        return None
+    lo, hi = eng.oxygen_range(L, s)
+    return dict(recent=float(s.O2_per_air), lo=lo, hi=hi, entered=L.o2_per_air_max,
+                used=None if used is None else float(used), raised=used is not None and float(used) > lo + 1e-7,
+                trace=[list(x) for x in (trace or [])])
+
+
+def needs_more_oxygen(plan: Mapping[str, Any] | None) -> bool:
+    """A fixed-production plan that more O2 per air could make feasible or cheaper: none, or one that breaks or meets
+    the blast-pressure or hot-blast row (more oxygen lowers the blast per tonne)."""
+    if plan is None or blast_breaches(plan):
+        return True
+    return any(b in ("blast pressure", "blast volume") for b in plan.get("binding", []))
+
+
+def fixed_oxygen(eng: Engine, prod_t_day: float, s: Settings, L: Limits, first: Mapping[str, Any] | None,
+                 n: int = 5, tol: float = OXYGEN_TOL) -> tuple[Any, list[tuple[float, bool, float]]]:
+    """O2 per air of a fixed production with the controls held (user decision 8 Dec 2026). The plan at the low end of
+    ``Engine.oxygen_range`` (``first``) stands unless more oxygen could help (``needs_more_oxygen``) and the range is
+    open; then ``n`` - 1 levels up to the high end are evaluated (independent items of ``Engine.run_items``) and the
+    cheapest is refined between its neighbours by bracket rounds to ``tol``. A plan with a limit breach or above RAFT
+    max costs infinity; with none feasible the plan at the high end is returned (its breaches and the attainable
+    production report it). Returns (plan, [(O2/air, feasible, cost)] of the levels evaluated)."""
+    lo, hi = eng.oxygen_range(L, s)
+    found: dict[float, Any] = {_r_key(lo): first}
+
+    def cost(x: Mapping[str, Any] | None) -> float:
+        c = _total_cost(x)
+        return c if np.isfinite(c) and float(x["raft"]) <= L.RAFT_max + 1e-6 else math.inf
+
+    def trace() -> list[tuple[float, bool, float]]:
+        return sorted((k, bool(x is not None and x["feasible"]), cost(x)) for k, x in found.items())
+
+    if hi - lo < 1e-7 or not needs_more_oxygen(first):
+        return first, trace()
+    P = prod_t_day / 24
+    z0 = first["z"] if first is not None else None
+    network = s.omega_mode == "blend"
+
+    def at(levels: Sequence[float]) -> list[float]:
+        plans = eng.run_items(_item_fixed_at, [(replace(s, O2_per_air=float(r)), P, L, z0) for r in levels],
+                              network=network)
+        for r, x in zip(levels, plans):
+            found[_r_key(r)] = x
+        return [cost(x) for x in plans]
+
+    grid = [float(r) for r in np.linspace(lo, hi, max(2, int(n)))]
+    at(grid[1:])
+    costs = [cost(found[_r_key(r)]) for r in grid]
+    if any(np.isfinite(c) for c in costs):
+        i = min(range(len(grid)), key=lambda j: (costs[j], grid[j]))
+        a, b = grid[max(i - 1, 0)], grid[min(i + 1, len(grid) - 1)]
+        if b - a > tol:
+            seen = {0: {k: cost(x) for k, x in found.items()}}
+            bracket_rounds({0: (a, b)}, seen, lambda items: at([x for _, x in items]), k=4, tol=tol)
+        best = min(found.items(), key=lambda kv: (cost(kv[1]), kv[0]))[1]
+    else:
+        best = found[_r_key(hi)] or first
+    return best, trace()
+
+
 def run_fixed(eng: Engine, prod_t_day: float, s: Settings, L: Limits) -> dict[str, Any]:
-    """Step 2: cheapest blend at a fixed production with fuel in the objective, and the ore + flux answer."""
+    """Step 2: cheapest blend at a fixed production with fuel in the objective, and the ore + flux answer.
+
+    With ``L.blast_limits`` (user decision 1 Dec 2026) the plan is held to the blast limits at the held controls
+    (``Engine.held_settings``). Oxygen is one setting (user decision 8 Dec 2026): the plan starts at the low end of
+    ``Engine.oxygen_range`` and raises O2 per air up to the entered maximum when the blast limits need it
+    (``fixed_oxygen``); ``oxygen`` records it (``oxygen_record``). When the target still breaks a blast limit,
+    ``attainable`` is the maximum production the limits allow with the same controls, the oxygen up to the same
+    maximum, and the same blend options (``attainable_production``)."""
+    oxygen = None
+    if L.blast_limits:
+        s = eng.held_settings(L, None, s)
+        s0 = s
+        s = replace(s, O2_per_air=eng.oxygen_range(L, s)[0])
     with_fuel = eng.min_cost(prod_t_day=prod_t_day, s=s, L=L, fuel=True)
+    if L.blast_limits:
+        with_fuel, levels = fixed_oxygen(eng, prod_t_day, s, L, with_fuel)
+        s = replace(s, O2_per_air=float(with_fuel["settings"]["O2_per_air"]))
+        oxygen = oxygen_record(eng, L, s0, s.O2_per_air, levels)
     ore_only = eng.min_cost(prod_t_day=prod_t_day, s=s, L=L, fuel=False, z0=with_fuel["z"])
-    return dict(mode="fixed", with_fuel=with_fuel, ore_only=ore_only)
+    out = dict(mode="fixed", with_fuel=with_fuel, ore_only=ore_only, attainable=None, oxygen=oxygen)
+    breaks = blast_breaches(with_fuel, rows=CAPACITY_ROWS) if L.blast_limits and not with_fuel["feasible"] else []
+    if breaks:
+        out["attainable"] = attainable_production(eng, s0, L, breaks)
+    return out
+
+
+def attainable_production(eng: Engine, s: Settings, L: Limits, breaks: Sequence[str] = ()) -> dict[str, Any]:
+    """The highest production the limits allow with the controls of ``s`` held and the oxygen over its range
+    (maximum production, ``Engine.max_production`` on ``Engine.oxygen_grid``): t/d, the limits that bind there and
+    that plan; ``P_tday`` None when no production is feasible. The plan itself is not kept: its production, cost,
+    coke and blast are."""
+    Lh = replace(L, process=True, hold_controls=True)
+    grid = eng.oxygen_grid(Lh, s, 4)
+    top = eng.max_production(Lh, base=replace(s, O2_per_air=grid[0]), o2_grid=grid)
+    if top is None:
+        return dict(P_tday=None, binding=[], breaks=list(breaks))
+    binding = [b for b in top.get("binding", []) if not b.startswith(("min share", "max share"))]
+    return dict(P_tday=float(top["P_tday"]), binding=binding, breaks=list(breaks), cost_total=float(top["cost"]["total"]),
+                coke_kg_thm=float(top["out"]["K"]), blast_nm3h=float(top["blast_nm3h"]),
+                Pb_needed=float(top["Pb_needed"]), O2_nm3h=float(top["O2_nm3h"]), feasible=bool(top["feasible"]),
+                o2_per_air=float(top["settings"]["O2_per_air"]))
 
 
 def run_today(inputs: Mapping[str, Any], cal: Mapping[str, Any], shares_wet: Mapping[str, float], prod_t_day: float,
@@ -115,7 +272,7 @@ def run_today(inputs: Mapping[str, Any], cal: Mapping[str, Any], shares_wet: Map
                fluxes=[dict(f, max_t_day=None) for f in inputs["fluxes"]])
     eng = Engine(inp, cal, facts=facts, materials=ids, bounds=bounds)
     Lt = replace(L, slag_max=1000.0, Al2O3_max=100.0, MgO_min=0.0, MgO_Al2O3_min=0.0, charges_per_h=99.0,
-                 process=False)
+                 charges_ceiling=None, process=False, blast_limits=False)
     return eng._try(s, prod_t_day / 24, Lt, True)
 
 
@@ -123,7 +280,12 @@ def run_cheapest_level(eng: Engine, s: Settings, L: Limits, *, search_o2: bool =
                        P_lo: float = 84.0, step: float = 1.0) -> dict[str, Any]:
     """Step 1: the production level with the lowest ore + flux + fuel cost per tHM, the frontier, and the ceiling."""
     L = replace(L, process=True)
-    levels = o2_levels(eng, s, L, n_o2) if search_o2 else None
+    if L.hold_controls:   # the oxygen setting's range (user decision 8 Dec 2026): searched only with a maximum entered
+        levels = o2_levels(eng, s, L, n_o2)
+        s = replace(s, O2_per_air=levels[0])
+        levels = levels if len(levels) > 1 else None
+    else:
+        levels = o2_levels(eng, s, L, n_o2) if search_o2 else None
     best = eng.min_total_cost(L, base=s, P_lo=P_lo, step=step, o2_levels=levels)
     if best is None:
         return dict(mode="cheapest", best=None, frontier=pd.DataFrame(), top=None)
@@ -135,7 +297,12 @@ def run_cheapest_level(eng: Engine, s: Settings, L: Limits, *, search_o2: bool =
 
 
 def run_max(eng: Engine, s: Settings, L: Limits) -> dict[str, Any]:
-    r = eng.max_production(replace(L, process=True), base=s)
+    """Maximum production; with ``L.hold_controls`` over the oxygen setting's range (one level without an entered
+    maximum, user decision 8 Dec 2026)."""
+    grid = eng.oxygen_grid(L, s, 6) if L.hold_controls else None
+    if grid:
+        s = replace(s, O2_per_air=grid[0])
+    r = eng.max_production(replace(L, process=True), base=s, o2_grid=grid)
     return dict(mode="max", result=r)
 
 
@@ -180,6 +347,7 @@ def frontier_table(rows: Sequence[Mapping[str, Any]]) -> pd.DataFrame:
         recs.append(dict(prod_t_day=r["P_tday"], cost_rs_thm=r["cost"]["total"], ore_flux_rs_thm=r["cost"]["ore"] + r["cost"]["flux"],
                          fuel_rs_thm=r["cost"]["fuel"], coke_dry=r["out"]["K"],
                          coke_wet=r["out"].get("K_wet", r["out"]["K"]), fuel_rate=r["out"]["fuel_rate"],
+                         fuel_charged=r["out"].get("fuel_charged"),
                          slag=r["out"]["slag"], HBT=r["settings"]["HBT"], enrich_tag=r["enrich_tag"], blast_nm3h=r["blast_nm3h"],
                          O2_nm3h=r["O2_nm3h"], Pb_needed=r["Pb_needed"], charges_per_h=r["charges_per_h"],
                          binding=", ".join(b for b in r.get("binding", []) if not b.startswith(("min share", "max share")))))
@@ -267,10 +435,24 @@ def flux_compare_table(r: Mapping[str, Any], others: Sequence[tuple[str, Mapping
     return pd.DataFrame(rows)
 
 
+def fuel_split(r: Mapping[str, Any]) -> dict[str, float]:
+    """A plan's fuel, kg/tHM, on the plant's basis with the as-charged figures beside: ``coke_dry`` + ``nut`` (dry) +
+    ``pci`` (dry, the plant's coal rate) = ``total``, the plant's fuel rate (its fuel-rate tag, BAND-01); ``coke_wet``
+    + ``nut_wet`` + ``pci_wet`` (as injected) = ``total_charged``. Built from the parts, so a result stored before the
+    engine reported the plant basis reads the same."""
+    o, s = r["out"], r["settings"]
+    coke_dry, coke_wet = float(o["K"]), float(o.get("K_wet", o["K"]))
+    nut_wet, pci_wet = float(s["nut_plant"]), float(s["pci_plant"])
+    nut, pci = float(o.get("nut_dry", nut_wet)), float(o.get("pci_dry", pci_wet))
+    return dict(coke_dry=coke_dry, coke_wet=coke_wet, nut=nut, nut_wet=nut_wet, pci=pci, pci_wet=pci_wet,
+                total=coke_dry + nut + pci, total_charged=coke_wet + nut_wet + pci_wet)
+
+
 def plan_tiles(r: Mapping[str, Any], flux_ids: Sequence[str] = ()) -> dict[str, dict[str, float]]:
-    """The figures of the page-9-style result panels, grouped as the furnace runs: cost (Rs/tHM), fuel (kg/tHM),
-    slag (rate, t/d, chemistry and the three basicity ratios) and charging (t/d, charges/h, hot metal per charge,
-    flux kg/tHM). Coke, nut coke and PCI tonnages are as charged (wet coke, the operator's nut coke and PCI)."""
+    """The figures of the page-9-style result panels, grouped as the furnace runs: cost (Rs/tHM), fuel (kg/tHM,
+    ``fuel_split``: the plant's dry basis with as charged beside), slag (rate, t/d, chemistry and the three basicity
+    ratios) and charging (t/d, charges/h, hot metal per charge, flux kg/tHM). Coke, nut coke and PCI tonnages are as
+    charged (wet coke and nut coke, PCI as injected)."""
 
     o, c, s = r["out"], r["cost"], r["settings"]
     P_t = float(r["P_tday"])
@@ -284,8 +466,7 @@ def plan_tiles(r: Mapping[str, Any], flux_ids: Sequence[str] = ()) -> dict[str, 
         cost=dict(ore=float(c["ore"]), flux=float(c["flux"]), fuel=float(c["fuel"]), coke=float(c["coke"]),
                   nut=float(c["nut"]), pci=float(c["pci"]), slag_credit=float(c.get("slag_credit", 0.0)),
                   gross=float(c.get("gross", c["total"])), total=float(c["total"])),
-        fuel=dict(coke_dry=float(o["K"]), coke_wet=float(o.get("K_wet", o["K"])), nut=float(s["nut_plant"]),
-                  pci=float(s["pci_plant"]), total=float(o["fuel_rate"])),
+        fuel=fuel_split(r),
         slag=dict(rate=float(o["slag"]), t_day=float(o["slag"]) * P_t / 1000.0, Al2O3_pct=float(o["Al2O3_pct"]),
                   MgO_pct=float(o["MgO_pct"]), b2=ratio(ox["CaO"], ox["SiO2"]),
                   t_basicity=ratio(ox["CaO"] + ox["MgO"], ox["SiO2"]),
@@ -303,27 +484,32 @@ def plan_sentence(r: Mapping[str, Any], names: Mapping[str, str], flux_ids: list
     today's blend. kind is "saving", "dearer" or "plain" (no comparison)."""
     fer = sorted(((names.get(i, i), sh) for i, sh in r["share_wet"].items() if sh > 0.05), key=lambda t: -t[1])
     flux = [(names.get(i, i), r["wet_kg"].get(i, 0.0)) for i in flux_ids if r["wet_kg"].get(i, 0.0) >= 0.5]
-    # two decimals on the shares, flux and coke (user decision 11 Nov 2026); coke as charged (wet), the client's basis
+    # two decimals on the shares, flux and coke (user decision 11 Nov 2026); coke dry, the plant's basis, as charged
+    # in brackets
     text = "**Charge** " + ", ".join(f"{n} {sh:.2f} %" for n, sh in fer)
     text += (" with " + ", ".join(f"{n.lower()} {kg:.2f} kg/tHM" for n, kg in flux)) if flux else ", no flux"
-    text += f": Rs {r['cost']['total']:,.0f}/tHM, coke {r['out'].get('K_wet', r['out']['K']):.2f} kg/tHM as charged."
+    text += (f": Rs {r['cost']['total']:,.0f}/tHM, coke {r['out']['K']:.2f} kg/tHM dry "
+             f"({r['out'].get('K_wet', r['out']['K']):.2f} as charged).")
     if today is None:
         return "plain", text
     d = today["cost"]["total"] - r["cost"]["total"]
     if abs(d) < 0.5:
         return "plain", text + " Same cost as today's blend."
     lakh = abs(d) * r["P_tday"] / 1e5
-    dk = r["out"].get("K_wet", r["out"]["K"]) - today["out"].get("K_wet", today["out"]["K"])
+    dk = r["out"]["K"] - today["out"]["K"]
     text += (f" **Rs {abs(d):,.0f}/tHM {'less' if d > 0 else 'more'} than today's blend** (Rs {lakh:,.1f} lakh/day at "
-             f"this output; coke {dk:+.2f} kg/tHM).")
+             f"this output; coke {dk:+.2f} kg/tHM dry).")
     return ("saving" if d > 0 else "dearer"), text
 
 
 def cost_table(r: Mapping[str, Any]) -> pd.DataFrame:
-    c, o, s = r["cost"], r["out"], r["settings"]
+    """Cost per item, Rs/tHM, with its rate: dry first (the plant's basis), as charged / as injected (what is paid
+    for) in brackets."""
+    c, o, f = r["cost"], r["out"], fuel_split(r)
     rows = [("Ore", c["ore"], ""), ("Flux", c["flux"], ""),
-            ("Coke", c["coke"], f"{o['K_wet']:.1f} kg/tHM wet ({o['K']:.1f} dry)"),
-            ("Nut coke", c["nut"], f"{s['nut_plant']:.0f} kg/tHM"), ("PCI", c["pci"], f"{s['pci_plant']:.0f} kg/tHM")]
+            ("Coke", c["coke"], f"{f['coke_dry']:.1f} kg/tHM dry ({f['coke_wet']:.1f} as charged)"),
+            ("Nut coke", c["nut"], f"{f['nut']:.1f} kg/tHM dry ({f['nut_wet']:.1f} as charged)"),
+            ("PCI", c["pci"], f"{f['pci']:.1f} kg/tHM dry ({f['pci_wet']:.1f} as injected)")]
     if c.get("slag_credit", 0.0):
         rows.append(("Slag credit", -c["slag_credit"], f"{o['slag']:.0f} kg/tHM at Rs {c.get('slag_price', 0.0):,.0f}/t"))
     rows.append(("Total", c["total"], f"{c['total'] * r['P_tday'] / 1e5:,.1f} lakh Rs/day"))
@@ -523,7 +709,8 @@ def process_table(r: Mapping[str, Any]) -> pd.DataFrame:
     o, s, L = r["out"], r["settings"], r["limits"]
     rows = [
         ("Production", f"{r['P_th']:.1f} t/h · {r['P_tday']:,.0f} t/d", ""),
-        ("Fuel rate (coke wet + nut + PCI)", f"{o['fuel_rate']:.1f} kg/tHM", f"{L['fuel_min']:.0f} – {L['fuel_max']:.0f} (BAND-01)"),
+        ("Fuel rate (coke dry + nut coke dry + PCI)", f"{fuel_split(r)['total']:.1f} kg/tHM",
+         f"{L['fuel_min']:.0f} – {L['fuel_max']:.0f} (BAND-01)"),
         ("ηCO / top gas", f"{o['eta']:.1f} % · {o['T_top']:.0f} °C", f"top gas ≥ {L['T_top_min']:.0f} °C"),
         ("Shaft efficiency ω", f"{o['omega']:.3f}" + (f" ± {r['omega']['sigma_omega']:.3f}" if (r.get("omega") or {}).get("mode") == "blend" else ""),
          "STRATA-ω, " + (r.get("omega") or {}).get("certainty", "") + " certainty"
@@ -577,10 +764,25 @@ def relax_steps(eng: Engine, L: Limits, s: Settings) -> list[tuple[str, dict[str
     steps: list[tuple[str, dict[str, Any]]] = [
         ("Slag cap +10 kg/tHM", dict(L=dict(slag_max=L.slag_max + 10))),
         ("CaO/SiO₂ floor −0.01", dict(L=dict(B2_min=L.B2_min - 0.01))),
-        ("Charges per hour +0.1", dict(L=dict(charges_per_h=L.charges_per_h + 0.1))),
-        ("Charge mass +0.5 t", dict(L=dict(charge_t=L.charge_t + 0.5))),
-        ("Hot blast +40 °C", dict(S=dict(HBT=s.HBT + 40.0))),
     ]
+    if not L.hold_controls:   # held controls: no charging row (user decision 8 Dec 2026)
+        steps += [
+            ("Charges per hour +0.1", dict(L=dict(charges_per_h=L.charges_per_h + 0.1))),
+            ("Charge mass +0.5 t", dict(L=dict(charge_t=L.charge_t + 0.5))),
+        ]
+    elif L.charges_ceiling is not None:   # unless a ceiling is set (user decision 9 Dec 2026)
+        steps.append(("Charges ceiling +0.1 per hour", dict(L=dict(charges_ceiling=L.charges_ceiling + 0.1))))
+    steps.append(("Hot blast +40 °C", dict(S=dict(HBT=s.HBT + 40.0))))
+    if L.blast_limits:   # the blast limits of a fixed production (user decision 1 Dec 2026)
+        steps += [
+            ("Hot-blast pressure limit +0.05 bar", dict(L=dict(Pb_max=L.Pb_max + 0.05))),
+            ("Pressure-drop limit +0.05 bar", dict(L=dict(dP_max=L.dP_max + 0.05))),
+            ("Hot-blast limit +2,000 Nm³/h", dict(L=dict(V_max=L.V_max + 2000.0))),
+        ]
+        if L.hold_controls:   # oxygen is O2 per air (user decision 8 Dec 2026)
+            steps.append(("Oxygen per air +0.002", dict(S=dict(O2_per_air=s.O2_per_air + 0.002))))
+        else:
+            steps.append(("Oxygen-flow limit +200 Nm³/h", dict(L=dict(O2_flow_max=L.O2_flow_max + 200.0))))
     for v in eng.fer:
         if v.lo > 0:
             steps.append((f"{v.name} floor −2 pt", dict(bounds={v.id: (max(0.0, v.lo - 2), v.hi)})))
@@ -596,7 +798,10 @@ def _relaxed(eng: Engine, s: Settings, prod_t_day: float, L: Limits, ch: Mapping
         e = Engine(eng.inp, eng.cal, facts=eng.facts, materials=[v.id for v in eng.fer],
                    prices={v.id: v.price for v in eng.vars},
                    bounds={**{v.id: (v.lo, v.hi) for v in eng.fer}, **ch["bounds"]})
-    return e._try(replace(s, **ch.get("S", {})), prod_t_day / 24, replace(L, **ch.get("L", {})), True, z0=z0)
+    L2, s2 = replace(L, **ch.get("L", {})), replace(s, **ch.get("S", {}))
+    if L2.blast_limits:   # the blast-pressure ceiling follows the relaxed pressure limits
+        s2 = e.held_settings(L2, None, s2)
+    return e._try(s2, prod_t_day / 24, L2, True, z0=z0)
 
 
 def value_of_limits(eng: Engine, prod_t_day: float, s: Settings, L: Limits,
@@ -615,4 +820,8 @@ def value_of_limits(eng: Engine, prod_t_day: float, s: Settings, L: Limits,
             continue
         rows.append(dict(change=label, saving_rs_thm=base["cost"]["total"] - r["cost"]["total"],
                          note=", ".join(b for b in r["binding"] if not b.startswith(("min share", "max share")))))
-    return pd.DataFrame(rows).sort_values("saving_rs_thm", ascending=False, na_position="last")
+    # savings equal within Rs 0.000001 (the relaxations that do not bind: +-1e-13) keep the order of the steps, so
+    # the table is the same on every platform
+    out = pd.DataFrame(rows)
+    order = pd.to_numeric(out["saving_rs_thm"], errors="coerce").round(6) + 0.0
+    return out.loc[order.sort_values(ascending=False, na_position="last", kind="stable").index]

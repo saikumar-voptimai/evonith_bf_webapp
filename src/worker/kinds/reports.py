@@ -1,4 +1,4 @@
-"""Shift reports (SV-2.3, #295): ``report.shift`` at 06:20, 14:20, 22:20 IST and ``report.live`` on demand.
+"""Shift reports (SV-2.3, #295): ``report.shift`` at 06:05, 14:05, 22:05 IST and ``report.live`` on demand.
 
 report.shift   the shift that ended before the slot (C, A, B), or the ``shift_key`` of the request (a re-run)
 report.live    the running shift (``POST /api/reports/live``), data up to now

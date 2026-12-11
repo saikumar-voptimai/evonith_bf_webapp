@@ -3,7 +3,7 @@
 These notes are the static context the furnace commentary is given with every request, ahead of the fact register and
 the live results. They say what the page's numbers are, how they were made and validated, and where they are weak.
 They are written for a metallurgist and for the commentary model alike. Everything here holds for BF-02 at Evonith
-Steel as of 25 October 2026 (STRATA 1.5, fact register v1.8); the fact register version sent with the request governs
+Steel as of 25 October 2026 (STRATA 1.5; fact register v1.10 of 29 Nov 2026: every fact on the plant's dry fuel basis, DATA-17); the fact register version sent with the request governs
 any coefficient.
 
 ## 1. What the page answers
@@ -18,9 +18,30 @@ any coefficient.
     objective) and, with the live yard, next to **today's charged blend** (last 24 h of `charge_data`) priced at the
     same output, HMT / Si target and controls.
   * Maximum production: the ceiling, the blend and controls that reach it, and what binds.
+* **Controls held (decision of 1 Dec 2026; SPA, API and worker runs).** Every mode holds hot-blast temperature,
+  O₂ per air, top pressure, PCI and steam at the furnace's recent values: the median of the last hour when the
+  furnace ran steadily inside the bands, else of the last 3 h, else the running hours of the last 8 h, else the
+  14-day median. The production modes do not push them to their limits; a fixed production is held to the blast
+  limits (hot-blast pressure within its maximum and top pressure + pressure-drop maximum, hot blast, oxygen flow) and,
+  when the target breaks them, the result gives the highest production the limits allow at the same controls. Each
+  run lists the controls it held with the highest value each could be pushed to and the limit that sets it; quote
+  these as "held at X (max pushable Y, set by Z)" rather than as recommendations to move a control. Steam adds to the
+  blast moisture of the balance and RAFT. Runs marked controls "limits" (the case report, page 11) push hot-blast
+  temperature and the pressures to their limits and search oxygen.
+* **Oxygen is one setting; charges are a result (decision of 8 Dec 2026; held controls).** O₂ per air, enrichment
+  and oxygen flow are one quantity (flow = O₂ per air × air). Without an entry the plan holds the recent O₂ per air;
+  an entered maximum is the most the plant may use, and the plan raises O₂ per air from the recent value only as far
+  as the production or the blast limits need. The production is limited by the oxygen and the blast (hot-blast
+  pressure and pressure drop, hot blast, RAFT) and by the slag limits; the only charging-rate limit is a ceiling
+  above the normal rate (decision of 9 Dec 2026: 7.2 charges/h unless the run sets another) that binds only now and
+  then; when it binds, say that the ceiling, not the oxygen, held the plan back. The charges
+  per hour are the non-coke burden per hour divided by the burden per charge, a consequence of the production and
+  the blend: quote them as a result, never as a constraint. A leaner burden needs slightly more oxygen per tonne
+  (model +6.0, plant +5.4 ± 3.1 Nm³/tHM per +100 kg/tHM slag) and more charges per tonne.
 * **Fixed inputs.** PCI and nut coke rates are inputs, not choices. Unless the operator overrides them, PCI is the
-  live tag's 1-h mean (else the regime median) and nut coke 70 kg/tHM (decision of 7 Nov 2026). HMT and Si are
-  targets the coke is solved for. Raw-material chemistry is each material's latest valid lab sample, not a window
+  recent coal rate (the cascade above; page 11: the live tag's 1-h mean; else the regime median) and nut coke 70 kg/tHM (decision of 7 Nov 2026). Both inputs are the
+  plant's rates, dry: nut coke is charged at the nut-coke moisture of the calibration (70 dry is about 74 as
+  charged) and PCI is injected with the coal's moisture (about 1.5 %). HMT and Si are targets the coke is solved for. Raw-material chemistry is each material's latest valid lab sample, not a window
   average (`yard.chemistry_mode: latest`).
 
 ## 2. How coke is computed
@@ -41,16 +62,16 @@ any coefficient.
   units grow with the blend's reduction rate and the residence time in the zone. The reduction rate follows particle
   size, (11.25/d)^1.0: the laboratory RI differences (GAS-21) show no effect on the plant's omega, so the calibrated
   RI exponent is 0. Omega responds to the blend (pellet reduces fastest by size; NMDC ROM and Donimalai lumps slowest),
-  the coke layers, fuels, oxygen and blast (other-operation scale 0.80 ± 0.28) and nut coke (GAS-23: +0.0010 ± 0.0003
-  per kg/tHM). Blend scales (GAS-14): pellet 1.42 ± 0.45, lump ore 0.92 ± 0.46. **There is no production channel**
+  the coke layers, fuels, oxygen and blast (other-operation scale 0.87 ± 0.28) and nut coke (GAS-23: +0.0008 ± 0.0004
+  per kg/tHM dry). Blend scales (GAS-14): pellet 1.40 ± 0.45, lump ore 0.91 ± 0.46. **There is no production channel**
   (GAS-16 retired, since STRATA 1.4): the residence-time penalty of the network was not replicated on 2023–24 data and
   lowered out-of-sample skill in both periods; production lowers coke through the balance (fixed heat loss per hour
   spread over more tonnes; GAS-22). **There is no moisture term** (GAS-19 retired, STRATA 1.5): the day's Open-Meteo
   moisture enters the balance of every shift and plan, and with it in the balance a separate moisture term on omega is
   zero (0.0000 ± 0.0009 per g/Nm³) and lowers out-of-sample skill.
-  Coke responses of both models side by side: MOD-01..11 (10 pt pellet for sinter: Fixed-ω -1.7, STRATA-ω
-  -6.0 ± 1.2 kg/tHM; nut coke +10 kg/tHM: -9.9 and -13.1; production +1 t/h: -0.38 and
-  -0.41; blast moisture +1 g/Nm³: +0.80 and +0.88). 0.01 of omega is about 2.5 kg/tHM of coke.
+  Coke responses of both models side by side: MOD-01..11 (10 pt pellet for sinter: Fixed-ω -1.8, STRATA-ω
+  -6.1 ± 1.2 kg/tHM; nut coke +10 kg/tHM dry: -10.0 and -12.7; production +1 t/h: -0.24 and
+  -0.26; blast moisture +1 g/Nm³: +0.79 and +0.87). 0.01 of omega is about 2.5 kg/tHM of coke.
 * **Reducibility and RDI are measured (GAS-21, DATA-13).** Evonith laboratory tests as given: RI pellet 82, Lloyds CLO
   84, Geomin 79, NMDC ROM 61, Donimalai 78 %; RDI 7-28 %; Gomti not tested (65 % assumed). The ore RDIs act in the
   network as shaft fines. The RI-to-rate exponent (0) and the size exponent (1.0) are calibrated on the plant data and
@@ -71,9 +92,8 @@ any coefficient.
   inside 1σ; ASM-19) and offers a language-model review of that pick.
 * **Out-of-sample test (GAS-20).** Each day's omega and burnt coke predicted from the previous 14 days with every
   parameter estimated on earlier days only (175 days, Jan–Oct 2026; Open-Meteo daily moisture). Skill of STRATA 1.5
-  against holding omega: omega +0.144, burnt coke +0.120 (day; RMSE 5.99 against 6.39 kg/tHM) and +0.221 (7-day); time
-  splits +0.095 and +0.111. The moisture basis itself lowered the Fixed-ω error (6.94 → 6.39 kg/tHM; STRATA 1.4 on the
-  RH-scaled record: 6.44). By blend family (VAL-01..12) seven groups are Supported, one Neutral, four Modelled only
+  against holding omega: omega +0.127, burnt coke +0.119 (day; RMSE 6.09 against 6.49 kg/tHM) and +0.217 (7-day); time
+  splits +0.101 and +0.117 (dry fuel basis). By blend family (VAL-01..12) seven groups are Supported, one Neutral, four Modelled only
   (fewer than 10 days), none Disputed. Per ore (GAS-26), no ore is over- or under-credited in 2026 (joint p 0.45).
 * **Strict test on unseen 2023–24 data (GAS-25).** 411 stable days, Mar 2023 – Jul 2024, every parameter frozen at
   the 2026 fit, Open-Meteo daily ambient moisture + measured steam: day RMSE of burnt coke Fixed-ω 8.23, **STRATA 1.5
@@ -84,7 +104,7 @@ any coefficient.
   replacing sinter (+8 and +12 kg/tHM per 10 pt): a sinter-quality effect outside the model; sinter strength is not in
   the 2023–24 files (GAS-26, Measured gap).
 * **What the plant data could not settle.** Within periods the blend moves by 1–3 pt; the pellet effect is resolved to
-  about ±4 kg/tHM per 10 pt (GAS-15: +0.0123 ± 0.0041 ω per 10 pt replacing sinter). A switchback trial (pellet
+  about ±4 kg/tHM per 10 pt (GAS-15: +0.0134 ± 0.0043 ω per 10 pt replacing sinter). A switchback trial (pellet
   10 ↔ 20 % against Lloyds CLO, 3-day blocks, 30 days, matrix and fuel practice constant) measures the effect to
   ±2.8 kg/tHM; a single step needs about ±8 kg/tHM.
 * **Gas flow and wall flow by material (FLOW-15, FLOW-16).** Within days and within months the burden resistance does
@@ -103,26 +123,32 @@ any coefficient.
   (DATA-04); the plan takes the plan day's Open-Meteo relative humidity at Wardha mapped to 7–21 g/Nm³ (DATA-11,
   fetched live), which the top-gas H₂ confirms day by day (+0.041 pt H₂ per g/Nm³, the physically expected slope;
   DATA-16). The calibration is made at its window's Open-Meteo mean; a drier plan day than the window needs less coke
-  (+0.80 kg/tHM per g/Nm³ under Fixed-ω, +0.88 under STRATA-ω).
-* **Plausibility bands** (fact register): fuel rate 520–600 kg/tHM (coke wet + nut coke + PCI; the upper end is a
-  limit row, below 520 a result is marked infeasible and not reported), HMT 1,440–1,520 °C, Si 0.20–0.80 %.
+  (+0.79 kg/tHM per g/Nm³ under Fixed-ω, +0.87 under STRATA-ω).
+* **Plausibility bands** (fact register): fuel rate 520–600 kg/tHM (coke dry + nut coke dry + PCI, the plant's coal
+  rate, which is dry: the basis of the plant's fuel-rate tag; the upper end is a limit row, below 520 a result is marked infeasible and not
+  reported), HMT 1,440–1,520 °C, Si 0.20–0.80 %.
+
+* **Basis of the fuel figures.** Coke, nut coke, PCI and the fuel rate are reported dry, as the plant's rate tags:
+  coke dry + nut coke dry + PCI = fuel rate. The as-charged figures (the charge record weighs coke and nut coke
+  wet; PCI as injected carries the coal's moisture) are shown beside them; costs and charging tonnes are on the
+  as-charged tonnes.
 
 ## 3. Model check: is the model right on today's furnace?
 
 The page opens with the model against the furnace, before any plan.
 
 * **Burnt coke** (the measurement) = the dry coke rate that closes the oxygen balance at the metered blast air with
-  the analyser's ηCO, plus the 14-day median of (charged − burnt). That offset carries the blast meter's scale error.
-* **Energy balance** = the optimiser's model with omega and losses at the 14-day medians before the shift: out of
-  sample. **Oxygen balance** = ηCO fixed at the analyser value.
+  the analyser's ηCO, plus the offset (charged − burnt) of the stable shifts before (weights with a half-life of 3
+  days, at most 14 days). That offset carries the blast meter's scale error.
+* **Energy balance** = the optimiser's model with omega and losses from the stable shifts before the shift (the
+  same weights): out of sample. **Oxygen balance** = ηCO fixed at the analyser value.
 * **Verdict.** On track when, over the chosen period's stable shifts, the energy model's bias is within ±8 kg/tHM and
-  its SD within ±12 (about 1.5 × the validated shift SD). The validated record (DATA-06, Open-Meteo daily moisture,
-  546 stable shifts Dec 2025 – Oct 2026): by shift bias -0.9, SD 7.3, MAE 5.7, r 0.92 (86 % within ±10 kg/tHM); one
-  day SD 6.5; one week SD 5.4 (RH-scaled record: 7.8 / 7.0 / 5.8). Oxygen balance with the analyser's ηCO: SD 4.8, r
-  0.97. Last 14 days to 7 Oct 2026: bias -2.3, SD 4.2 over 38 stable shifts (95 % within ±10 kg/tHM).
+  its SD within ±12 (about twice the validated shift SD). The validated record (DATA-06, dry fuel basis, Open-Meteo
+  daily moisture, 587 stable shifts 17 Dec 2025 – 17 Nov 2026): by shift bias +0.4, SD 6.0, MAE 4.5, r 0.93 (90 % within
+  ±10 kg/tHM); one day SD 5.0; one week SD 2.4. Oxygen balance with the analyser's ηCO: SD 5.4, r 0.95.
 * A warning appears when the latest scored shift is more than 2 days old; then the check is for that older period.
 * **What to make of it.** On track means the coke figures of the plans can be read at face value within about
-  ±8 kg/tHM per shift and ±5 kg/tHM per day. "Check before trusting the plan" means the calibration window no longer
+  ±6 kg/tHM per shift and ±5 kg/tHM per day. "Check before trusting the plan" means the calibration window no longer
   describes the furnace (a gas-distribution change, a heat-load excursion, an analyser or meter fault): blend
   rankings still hold better than the absolute coke figure.
 
@@ -134,23 +160,22 @@ The page opens with the model against the furnace, before any plan.
 * **How it is shown** (`utils.coke_energy.transit`): Lin's concordance correlation coefficient (CCC = r × C_b, 1 only
   when the series are identical), Bland–Altman bias and 95 % limits, per averaging window; a fit of the window spread
   SD(W)² = A/W² (transit) + B/W (random) + C (floor); and the cross-correlation of shift-to-shift movements by lag.
-* **Result on 569 stable shifts, 2025-09-13 – 2026-10-07** (pipeline result with Open-Meteo daily moisture; the
-  moisture basis changes these figures by less than 0.1 kg/tHM):
+* **Result on 615 stable shifts, 6 Sep 2025 – 17 Nov 2026** (dry fuel basis, DATA-17):
 
   | Window | Windows | Bias, kg/tHM | SD | 95 % band | CCC |
   |---|---:|---:|---:|---:|---:|
-  | Shift (8 h) | 569 | +0.5 | 11.2 | ±22 | 0.86 |
-  | 1 day | 200 | +0.4 | 7.9 | ±15 | 0.92 |
-  | 2 days | 87 | +0.7 | 6.3 | ±12 | 0.93 |
-  | 3 days | 60 | +0.8 | 5.8 | ±11 | 0.94 |
-  | 5 days | 34 | +0.6 | 5.2 | ±10 | 0.92 |
-  | 1 week | 23 | +0.4 | 5.1 | ±10 | 0.92 |
+  | Shift (8 h) | 615 | 0.0 | 10.6 | ±21 | 0.87 |
+  | 1 day | 147 | +0.6 | 6.1 | ±12 | 0.92 |
+  | 2 days | 75 | +0.6 | 4.2 | ±8 | 0.96 |
+  | 3 days | 49 | +0.4 | 4.2 | ±8 | 0.93 |
+  | 5 days | 29 | 0.0 | 2.3 | ±5 | 0.97 |
+  | 1 week | 20 | 0.0 | 3.1 | ±6 | 0.96 |
 
-  C_b stays at 0.99–1.00: no level or scale difference, the CCC is limited by scatter, and the scatter averages
-  away to a floor of about ±5 kg/tHM SD over a week, which is instrument drift inside the 14-day offset window.
-  Shift-to-shift movements correlate 0.35 with the charged coke one shift earlier and 0.20 with the charged
-  coke one shift later: burnt follows charged, not the reverse. The uncalibrated oxygen balance closes on the charged
-  coke within 1.4 % over three months (1.4 % over six); coke in transit (≈ 133 t) is at most 0.3 % of that.
+  There is no level or scale difference: the CCC is limited by scatter, and the scatter averages away to about
+  ±3 kg/tHM SD over a week. Shift-to-shift movements correlate 0.59 within the shift, 0.43 with the charged coke one
+  shift earlier and 0.39 with the charged coke one shift later. The uncalibrated oxygen balance at the metered blast
+  gives 3.7 % more coke than is charged (the blast meter reads about 4.6 % above the air the balance needs; DATA-01);
+  the offset removes it. Coke in transit (≈ 133 t) is at most 0.3 % of three months' coke.
   Hourly data (charge dumps): gain 1.04 ± 0.31, no reverse link; 90 coke steps: delay 4 h (2–12 h), complete by 6–7 h.
 * **Limits of this evidence.** The level agreement is partly by construction (the 14-day offset); the spread, its
   decay and the direction of the lag are not. 8-hour shifts with one shared production figure cannot measure a 6–7 h
@@ -198,18 +223,26 @@ The page opens with the model against the furnace, before any plan.
   Lloyds CLO 18.6 / Geomin 13.4 / pellet 10.0 %, limestone 13.7 kg/tHM; RAFT 2,214 °C. Maximum production 2,412 t/d
   (charging binds); cheapest level 2,290 t/d at Rs 29,935/tHM; blast ≤ 105,000 Nm³/h → 2,257 t/d. Page-9 LP and the
   engine on the same yard and objective agree within 0.3 pt of share.
-* **Open-Meteo basis** (shipped calibration re-solved at its window mean, 18.45 g/Nm³: ω 0.801, Q_LZ 44.5, Q_UZ
-  21.5 GJ/h; plan day 15 Oct 2026, 15.2 g/Nm³). Same blend and UAT prices: Fixed-ω Rs 30,054/tHM, coke 303.2 kg/tHM.
-* **At the plant prices of 23 Oct 2026 with the slag credit** (DATA-14, ASM-20; slag 340 kg/tHM × 457.85 Rs/t =
-  Rs 156/tHM), Open-Meteo basis: Fixed-ω Rs 29,828/tHM, coke 303.2, sinter 58.0 / Lloyds CLO 18.5 / Geomin 13.5 /
-  pellet 10.0 %, limestone 13.6 kg/tHM; STRATA 1.5 Rs 29,860 ± 12/tHM, coke 302.0 ± 0.4 kg/tHM, sinter 61.5 / Lloyds
-  CLO 16.0 / Geomin 12.5 / pellet 10.0 %, no flux (High certainty). STRATA carries more sinter: sinter reduces faster
-  per unit Fe at its size, and its lime replaces the limestone. Cheapest level 2,303 t/d at Rs 29,623/tHM (Fixed-ω) and
-  2,283 t/d at Rs 29,647 (STRATA); maximum 2,412 t/d (charging) in both. Value of limits at 2,270 t/d: hot blast
-  +40 °C Rs 185 (Fixed-ω) / 197 (STRATA) per tHM, slag cap +10 kg/tHM 61 / 64, CaO/SiO₂ floor −0.01 30 / 29.
-* Pellet share at 2,270 t/d (rest re-optimised, plant prices, Open-Meteo basis): STRATA-ω cost is flat within Rs 50/tHM
-  between 0 and 12.5 % pellet (lowest Rs 29,830 at 5 %); coke falls about 1.2 kg/tHM per 2.5 pt; tiers High to 15 %,
-  Medium to 20 %, Low to 25 %, Investigate above. Fixed-ω coke is flat and its cost rises with the pellet price.
+* **Reference plan on the present basis** (recomputed 29 Nov 2026 with the STRATA 1.5 posterior refitted on dry-basis
+  evidence: shipped calibration on the dry fuel basis, 81
+  shifts at 17.8 g/Nm³, ω 0.787, Q_LZ 28.9, Q_UZ 14.7 GJ/h; reference yard at the plant prices of 23 Oct 2026 with the
+  slag credit, DATA-14, ASM-20; page 9's slag basis; plan day 15 Oct 2026 at 15.2 g/Nm³; PCI 190 and nut coke 70 kg/tHM
+  dry, the plant's rates; 2,270 t/d). Fixed-ω: Rs 29,757/tHM, coke 288.4 kg/tHM dry (295.4 as charged), fuel rate
+  548.4 dry, sinter 62.5 / Geomin 17.1 / NMDC ROM 10.4 / pellet 10.0 %, quartz 0.3 kg/tHM. STRATA 1.5: Rs 29,733 ±
+  11/tHM, coke 287.7 ± 0.4 kg/tHM dry, sinter 62.6 / Geomin 14.2 / Lloyds CLO 13.2 / pellet 10.0 %, quartz 3.7 kg/tHM
+  (High certainty). STRATA takes Lloyds CLO in place of NMDC ROM: the ROM lump reduces slowest at its size. Binding in
+  both: Al₂O₃ cap, CaO/SiO₂ floor, pellet floor, slag cap. Cheapest level 2,284 t/d at Rs 29,568/tHM (Fixed-ω) and
+  2,276 t/d at Rs 29,531 ± 17 (STRATA, High), both at hot blast 1,230 °C; maximum 2,397 t/d (charging binds) at
+  Rs 30,537 and Rs 30,374 ± 47 (STRATA Low: pellet 20 % and 99.8 t/h are outside what BF-02 ran). Value of limits at
+  2,270 t/d, Fixed-ω / STRATA, Rs/tHM: hot blast +40 °C 176 / 190, slag cap +10 kg/tHM 51 / 46, CaO/SiO₂ floor −0.01
+  3 / 2; pellet floor −2 pt 42 under Fixed-ω.
+* Coke and cost figures in decks and documents dated before 25 Nov 2026 are on another fuel basis (the coke was
+  taken heavier by its moisture) and another slag rule; they are not comparable with these.
+* Pellet share at 2,270 t/d (pellet pinned, rest re-optimised, 10 % yard floor relaxed): STRATA-ω coke falls about
+  1.2 kg/tHM per 2.5 pt of pellet (293.2 at 0 %, 281.1 at 25 %); its cost is flat within Rs 35/tHM between 0 and
+  12.5 % pellet (Rs 29,709 at 0 %) and rises to Rs 29,839 at 25 %; tiers High to 15 %, Medium to 20 %, Low to 25 %,
+  Investigate above. Fixed-ω coke is flat (288.4) and its cost rises by about Rs 53/tHM per 2.5 pt with the pellet
+  price.
 
 ## 8. What the engine does not see
 

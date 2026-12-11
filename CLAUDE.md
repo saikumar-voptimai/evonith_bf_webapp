@@ -841,38 +841,99 @@ format: ResponseFormat          # json (default) or csv
 Optimises the ferrous blend and flux for **ore + flux + fuel** cost per tHM and the **production level** under the
 day's limits. Coke for every candidate blend comes from the two-zone (Rist) balance in `utils/coke_energy`
 (page 10's model, unchanged), calibrated on the last 14 days of stable shifts. PCI and nut coke are fixed inputs per
-run; page defaults (`scenarios.fuel_defaults`, user decision 7 Nov 2026): PCI the live tag's 1-h mean
-(`services.optimiser.live_pci_kg_thm`, `BF_LIVE_PCI=0` in tests; else the regime median, then the calibration), nut coke
-70 kg/tHM; page 11 has an *Override PCI* toggle, the SPA field overrides when filled.
+run; page defaults (`scenarios.fuel_defaults`, user decision 7 Nov 2026): PCI the recent coal rate (API / worker / SPA:
+the recent-controls cascade below, 1 Dec 2026; page 11: the live tag's 1-h mean, `services.optimiser.live_pci_kg_thm`,
+`BF_LIVE_PCI=0` in tests; else the regime median, then the calibration), nut coke
+70 kg/tHM **dry, the plant's nut-coke rate** (26 Nov 2026: every boundary input — the config, the API's
+`nut_coke_kg_thm`, page 11's field — is the dry rate and `scenarios.nut_as_charged` converts it once to the engine's
+`Settings.nut_plant`, as charged, with the calibration case's nut-coke moisture; an explicit `nut_plant=` stays as
+charged); page 11 has an *Override PCI* toggle, the SPA field overrides when filled.
 
 - **Modes:** Step 1 cheapest production level (`Engine.min_total_cost` + frontier), Step 2 fixed production
   (`min_cost(fuel=True)` next to `fuel=False`, the page-9 objective), maximum production (`max_production`).
+- **Controls held (user decision 1 Dec 2026; API, worker and SPA, `OptimiserRunParams.controls` "held", the
+  default):** every mode holds hot-blast temperature, O₂ per air, top pressure, PCI and steam at the recent values,
+  `services/recent_controls.py`: the median of the 10-min means of `process_params` over the last 1 h when every bin
+  ran (hot blast ≥ 60,000 Nm³/h), lies in its band and the span is steady (max − min within the tag's `steady`), else
+  the last 3 h on the same test, else the running in-band bins of the last 8 h (≥ 50 % of them), else the 14-day
+  median of the calibration's regime, else a default (steam 0); a newest bin older than 30 min skips the InfluxDB
+  levels; settings `burden_optimiser.yml → recent_controls` (tag, band, steady, scale: the steam tag is kg/h, held in
+  t/h); a plan of another day or on the reference yard takes the 14-day median; `BF_RECENT_CONTROLS=0` (tests) skips
+  the read; `GET /api/optimiser/recent-controls` gives what a run started now would hold (the run form's hints). A
+  request's setting replaces a held value. Step 1 and maximum production do not push the controls to their limits or
+  search oxygen (`Limits.hold_controls`, `Engine.held_settings`); a fixed production is held to the blast limits
+  (`Limits.blast_limits`: blast pressure ≤ min(hot-blast pressure max, top pressure + pressure-drop max), hot blast,
+  oxygen flow, as hard rows); a target the blast limits refuse is infeasible and the result carries `attainable`
+  (`scenarios.attainable_production`: maximum production with the same controls, the limits broken and binding).
+  Steam (`Settings.steam_g_nm3`, API `steam_t_h` converted at the recent hot blast) adds to the blast moisture of the
+  balance and RAFT. Every result carries `controls` (`optimiser_results.ControlUsed`: each held control with its value,
+  source and span, and the max pushable value with every other input as planned, `Engine.pushable`, and the limit
+  that sets it; then hot-blast pressure needed, hot blast, oxygen flow and RAFT against their limits with the
+  furnace's recent value), shown by the SPA's *Controls used* panel as "value (max …)". `controls` "limits" keeps the
+  case report's search (Step 1 and maximum production at HBT max with oxygen searched, Step 2 without blast rows):
+  the case-report tests, page 11 and the chart fixture run it.
+- **Oxygen is one setting; the charges are a result (user decision 8 Dec 2026; held controls only):** O₂ per air,
+  enrichment and oxygen flow are one quantity (flow = O₂ per air × air). `OptimiserLimits.o2_per_air_max`
+  (`Limits.o2_per_air_max`, the SPA's *Oxygen per air, max*): unset holds the recent O₂ per air; set, it is the most
+  the plant may use. `Engine.oxygen_range` (recent value, or the entry when lower, up to the entry trimmed to RAFT max),
+  `Engine.oxygen_grid`; a fixed production starts at the low end and raises O₂ per air only when a blast row binds or
+  breaks (`scenarios.fixed_oxygen`: 4 levels up to the entry in parallel items, bracket rounds to 5e-4, cheapest
+  feasible); Step 1 and maximum production search the range; `attainable` too. The result carries `oxygen`
+  (`scenarios.oxygen_record`: recent, range, entry, value used, raised, levels), shown on the O₂-per-air row of
+  *Controls used*. With held controls there is no oxygen-flow row and no charging row (production is limited by the
+  oxygen and the blast: hot-blast pressure / pressure drop, hot blast, RAFT; client and literature,
+  `claude/oxygen_led_fixed_production_2026-12-08.md`): `charges_per_h` is reported (`charge_t` divides the non-coke
+  t/h), `charging_cap_th` and the view's `charges_per_h` / `o2_flow_max_nm3h` limits are None. The SPA form has no
+  oxygen-flow, enrichment-tag or charging entry. `controls` "limits" keeps all three rows (case report, page 11).
+  **Charges ceiling (user decision 9 Dec 2026, held controls):** a ceiling above the normal rate (the plant: median
+  6.25, p99 7.0 charges/h per hour of Jun–Dec 2026), so the oxygen limits the production and the ceiling binds only
+  now and then: `burden_optimiser.yml → charging.ceiling_per_h` (7.2; `limits_from` → `Limits.charges_ceiling`; every
+  held-controls run, the worker's included; null = none), replaced for one run by
+  `OptimiserLimits.charges_ceiling_per_h` (the SPA's *Advanced settings*, administrators, kept out of the main form; a
+  read-only caption gives the charge size and ceiling × charge size in t/h; `GET /api/optimiser/reference` →
+  `charging` gives the form the configured charge size, ceiling and normal rate). The engine default is None. `Limits.charging_rate`
+  is the rate in force (`charges_per_h` without held controls, the ceiling or None with them): the charging row, the
+  violation, `charging_cap_th`, the view's `charges_per_h` (+ `charges_ceiling_per_h`), the value-of-limits step
+  *Charges ceiling +0.1 per hour*, and a fixed production that breaks it reports `attainable` (`CAPACITY_ROWS`).
+  `run_today` lifts it. Tests `tests/test_burden_engine_oxygen.py`.
+  **Today beside the plan (SPA, user decision 9 Dec 2026):** `services/plant_today.py`, `GET /api/optimiser/today`
+  (Neon at most once per 5 min): the slag analyses of the 24 h ending at the newest complete sample (Al₂O₃, MgO,
+  means of the per-sample B2 / T-basicity / IB4 / MgO/Al₂O₃) and the charge record's last 24 h (charges/h, non-coke t
+  per charge). Each slag tile: constraint, plant p5–p95 band (`slag_bands.PLANT_SLAG_CHEMISTRY_BANDS` adds Al₂O₃,
+  MgO, MgO/Al₂O₃ on the same basis; page 9 does not read them; `SlagBand.unit`), chip and gauge, today at the right
+  of the band (`KpiTile.reference`, hollow marker; the word gives way to the dot in a tile under 15rem); the Charges
+  tile and the ceiling caption carry today's rate. Run-form hints read "Default: …" / "Last run set …"; long
+  explanations sit behind `components/InfoTip` (dust, controls held, blast limits); a held control's span times are
+  the hint's title (`cascadeNote`, `NumberInput.hintTitle`).
 - **Model check** (top of the page): latest shift's burnt coke next to the energy- and oxygen-balance predictions at
   its HMT / Si, the window record and a trend (`utils/burden_engine/model_check.py`, from the Coke Energy pipeline's
   `shifts` table; thresholds in `burden_optimiser.yml → model_check`). Step 2 also prices today's charged blend
   (`run_today`, last 24 h of `charge_data`) and shows the saving against it. A second tab compares burnt with charged
   coke per averaging window (`utils/coke_energy/transit.py`, CCC and Bland–Altman; `docs/burnt_vs_charged_coke.md`).
 - **Layout and commentary:** results follow page 9 (overview strip, Cost / Fuel / Slag / Charging panels with the plant
-  bands from `utils/slag_bands.py`, blend table beside a donut; user decision 11 Nov 2026: fuel figures as charged
-  (wet coke, dry alongside) and blend shares / kg with two decimals on page 11 and the SPA, so the parts add up as
-  shown; the run list's `coke_kg_thm` is wet). *Generate commentary* sends the optimiser notes
+  bands from `utils/slag_bands.py`, blend table beside a donut; blend shares / kg with two decimals on page 11 and the
+  SPA, so the parts add up as shown (user decision 11 Nov 2026). **Fuel figures on the plant's basis since 26 Nov 2026**
+  (the plant's rate tags are dry; this replaces "as charged first" of 11 Nov): coke dry + nut coke dry + PCI (the coal
+  rate, dry) = fuel rate (`out.fuel_rate`, BAND-01's basis in the LP row and `violation`; `scenarios.fuel_split`), with
+  the as-charged figures beside (`K_wet`, `nut_wet`, `fuel_charged`; API `coke_wet_kg_thm`, `nut_coke_wet_kg_thm`,
+  `fuel_charged_kg_thm`); the run list's `coke_kg_thm` is dry (a run stored before keeps the as-charged value it was
+  stored with); cost and charging tonnes stay on as-charged tonnes). *Generate commentary* sends the optimiser notes
   (`src/assets/burden_engine/optimiser_notes.md`), the fact register as a table and the run to the LLM; context is
   built in `utils/burden_engine/commentary.py` (pure, tested), the panel is `ui/burden_optimiser/commentary.py`.
 - **Engine:** `src/utils/burden_engine/` — pure numerical (no Streamlit). Sequential LP (HiGHS) re-linearising the
   balance; blast limit (Pb² − Pt²) = K·V^1.8 with burden-resistance rules; RAFT from `utils.energy_balance.raft`.
 - **Shaft efficiency:** Fixed-ω (Rist baseline, held at the calibration; ASM-01, `Settings.omega_mode="fixed"`, the
-  engine default and, since 11 Nov 2026, the page / SPA / API default) or STRATA-ω (ASM-18): `utils/burden_engine/omega_model.py` +
+  engine default and, since 11 Nov 2026, the page / API default; the SPA's default is STRATA-ω since 1 Dec 2026, issue #336) or STRATA-ω (ASM-18): `utils/burden_engine/omega_model.py` +
   `assets/burden_engine/omega_model.json` (**STRATA 1.5** — Stratified Transport & Reduction Analytics, formerly OMEGA:
   STRATA-Flow ring counter-current model of the thermal reserve zone; RI and RDI from the Evonith laboratory tests
   (set T26, GAS-21; Gomti 65 % without test), rate law [ln(1−RI)/ln(1−RI_sinter)]^β (11.25/d)^n with β 0, n 1.0
-  calibrated on the plant data; plant-data scales for pellet (1.42 ± 0.45) and lump ore (0.92 ± 0.46), an
-  other-operation channel (coke layers, fuels, O₂, blast; 0.80 ± 0.28) and a nut-coke term (0.0010 ± 0.0003 per
-  kg/tHM) from an out-of-sample-tested AR(1) posterior, GAS-13..26; **no production channel** since 1.4
+  calibrated on the plant data; plant-data scales for pellet (1.40 ± 0.45) and lump ore (0.91 ± 0.46), an
+  other-operation channel (coke layers, fuels, O₂, blast; 0.87 ± 0.28) and a nut-coke term (0.0008 ± 0.0004 per
+  kg/tHM dry; refit of 29 Nov 2026 on dry-basis evidence) from an out-of-sample-tested AR(1) posterior, GAS-13..26; **no production channel** since 1.4
   (`operating_scales.production_channel: false`, scale 0: it failed the strict 2023–24 test, GAS-16 retired, GAS-25);
   **no moisture term** since 1.5 (`moisture.coef` 0: the day's Open-Meteo moisture acts through the balance, GAS-19
   retired); gas-capacity channel retired), solved inside the balance via `rist.solve_2z(omega_fn=)`. Validation (Open-
-  Meteo daily moisture): 2026 expanding test RMSE 5.99 vs 6.39 kg/tHM for Fixed-ω (coke skill +0.120; STRATA 1.4 on the
-  RH-scaled record 6.44 vs 6.94); strict 2023–24 test with frozen parameters, 411 days, RMSE 8.00 vs 8.23
+  Meteo daily moisture): 2026 expanding test RMSE 6.09 vs 6.49 kg/tHM for Fixed-ω (coke skill +0.119; dry fuel basis); strict 2023–24 test with frozen parameters, 411 days, RMSE 8.00 vs 8.23
   (`validation.strict_2023_24` in the asset; on the smoothed day-of-year moisture 1.4 gave 7.40 vs 7.95).
   **No surrogate:** the ring quantities
   come from the STRATA-Flow network itself (`src/utils/strata_flow/`, vendored bf2_momentum v0.4.1, ~1.1 s per solve)
@@ -964,7 +1025,11 @@ run; page defaults (`scenarios.fuel_defaults`, user decision 7 Nov 2026): PCI th
   calls without settings). `COKE_ENERGY_TODAY=YYYY-MM-DD` fixes the plan day (tests: 2026-10-15). The 16 Oct case report
   (15 g/Nm³) is reproduced by the tests on `tests/fixtures/cal_2z_jul_oct_2026_case_report_15g.json`. The asset's
   `moisture.source` must match (tested).
-- **Fact register:** `src/config/facts_register.json` v1.8, 116 facts (schema in `config/schemas/`). Every coefficient outside the
+- **Fact register:** `src/config/facts_register.json` v1.10, 117 facts (schema in `config/schemas/`; v1.10 of 29 Nov 2026, user decision:
+  **every fact on the dry fuel basis**, DATA-17: COKE-01..16 re-derived on the shipped calibration (ω 0.787; PCI and nut coke per
+  +10 kg/tHM dry; reproduced by `tests/test_services_whatif.py`), ASM-01/03/08, DATA-01/05/06/12, GAS-10/11 from the dry-basis
+  pipeline, GAS-14/15/20/23 from the STRATA refit, MOD / VAL regenerated; BAND-01 on the plant's fuel rate, coke dry + nut coke
+  dry + PCI, the coal rate, dry). Every coefficient outside the
   balance, the plausibility bands (fuel rate 520–600 kg/tHM, HMT 1,440–1,520 °C, Si 0.20–0.80 %) and default limits.
   Change values there, not in code; retired facts are refused by `FactRegister.active()`. The register also holds the
   **trial list** (`trials`, `trial_rules`; user decision 13 Nov 2026, from slides 36 and 46 of the client deck of 27 Oct
@@ -993,7 +1058,7 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
 | SPA | `frontend/` | SvelteKit 3 (config inside `sveltekit()` in `vite.config.ts`, no `svelte.config.js`), Svelte 5 runes, TypeScript 6; imports from `src/lib` as `#lib/...` **with the file extension** (`#lib/api/client.ts`; `$lib` is removed in Kit 3, and TypeScript does not resolve extensionless `#lib` paths); static build with `200.html` fallback |
 | twin-api | `src/api/` | FastAPI, run with `src/` on the path (`uvicorn api.main:app --app-dir src`); routers (`auth`, `system`, `stream`, `jobs`, `twin`, `optimiser`, `reports`, `admin`, `status`, `operator_inputs`, `trace`, `furnacemind`, `bmo`; SV-1.6: twin now / series / transit / alarms, optimiser runs, latest plan, audited decisions; SV-2.3: `GET /api/reports`, `/api/reports/{id}`, `POST /api/reports/live`; SV-2.4: `/api/reports/thresholds`, report `kpis`; SV-2.1: `GET /api/status/snapshot`, `/api/status/trend`; SV-2.2: `/api/status/settings`; SV-4.1: `GET /api/admin/audit`, admin only; SV-4.2: `/api/admin/facts` register, versions, review, diff, export, admin only; SV-3.1: `GET` / `PUT /api/operator-inputs` (user / supervisor); SV-5.1: `POST` / `GET /api/fm/conversations[/{id}]`, `POST /api/fm/conversations/{id}/messages` as `text/event-stream` (user); SV-5.2: `GET /api/fm/skills`, ask with `skill`, `PUT /api/fm/conversations/{id}/messages/{seq}/feedback` (owner, audited `fm.feedback`), `GET .../datasets/{artifact_id}/csv`; store dependency `api.store`, views `services.twin_views`) call `services.*` only; errors are RFC 7807 problems (`api.errors.ApiError`); after changing a route run `make client` (or `python scripts/export_openapi.py && pnpm --dir frontend api:types`) and commit `frontend/src/lib/api/openapi.json` + `schema.d.ts` (a test fails on drift) |
 | Service layer | `src/services/` | All data assembly and model orchestration shared by the API, the worker and Streamlit. **No Streamlit or `ui.*` import** (tests/test_services_architecture.py, also transitive) |
-| Worker | `src/worker/` | `python -m worker`: arq 0.28 on Redis (`BF_REDIS_URL`); job kinds in `services.jobs.CATALOG` (role, time limit, retries, IST schedule, parameter model), handlers in `worker/kinds/` (`@handles("kind")`, `JobContext.progress`, CPU work through `ctx.run_cpu` in the process pool); events to the Redis stream `twin:events` (`services.events`, typed `StreamEvent`), forwarded by the API as SSE (`/api/stream`). Live forecasts (SV-1.5): `forecast.si` every 5 min, `forecast.charged_coke` at HH:07 (`services/forecasts.py`, `worker/kinds/forecasts.py`), same ledgers as page 9 (format unchanged; `utils/jsonl_log.py`: incremental reads, cross-process append lock); page 9 reads them per `setting_bmo.yml → bmo.forecast_issuer` (auto / worker / page); attempts in `attempts/YYYY-MM.jsonl` of each storage folder; gap check `scripts/forecast_gaps.py`. Schedule (SV-1.7, IST): `twin.evaluate` HH:10 (`worker/kinds/twin.py`: the window's last hourly row is in the build of about HH:06; retried to HH:25; backfill of 24 h; drift alarm; `twin.snapshot` event), `optimiser.step2` 06:15/14:15/22:15 (Fixed-ω and STRATA-ω in parallel at the configured target, 2,270 t/d; user decision 11 Nov 2026: no production from the twin window or the regime unless a request gives one), `optimiser.step1` 06:30/14:30/22:30, `calibration.nightly` 02:30 (`services/day_calibration.py`: the day's calibration of every worker optimiser run + its network Jacobian; page 11 stays live), `learn.shadow` 03:00 (`services/learn.py`), `report.shift` 06:20/14:20/22:20 (SV-2.3, the closed shift; `report.live` on demand), `shift.close` 06:10/14:10/22:10 (SV-2.5, handover record; retried to HH:30), housekeeping 04:00 (runtime statistics in its result). Every scheduler job carries `scheduled_for` (its slot); `services/schedule.py`: slots, catch-up at start (latest slot within 30 min runs, other slots since the last heartbeat `twin:worker:alive` recorded as `scheduler (skipped)`), audit; `services/jobstats.py` (p50/p95 of `run_s`, the execution time over the tries); routes `GET /api/jobs/stats`, `/api/jobs/schedule`; check `scripts/schedule_audit.py --days 14` |
+| Worker | `src/worker/` | `python -m worker`: arq 0.28 on Redis (`BF_REDIS_URL`); job kinds in `services.jobs.CATALOG` (role, time limit, retries, IST schedule, parameter model), handlers in `worker/kinds/` (`@handles("kind")`, `JobContext.progress`, CPU work through `ctx.run_cpu` in the process pool); events to the Redis stream `twin:events` (`services.events`, typed `StreamEvent`), forwarded by the API as SSE (`/api/stream`). Live forecasts (SV-1.5): `forecast.si` every 5 min, `forecast.charged_coke` at HH:07 (`services/forecasts.py`, `worker/kinds/forecasts.py`), same ledgers as page 9 (format unchanged; `utils/jsonl_log.py`: incremental reads, cross-process append lock); page 9 reads them per `setting_bmo.yml → bmo.forecast_issuer` (auto / worker / page); attempts in `attempts/YYYY-MM.jsonl` of each storage folder; gap check `scripts/forecast_gaps.py`. Schedule (SV-1.7, IST): `twin.evaluate` HH:10 (`worker/kinds/twin.py`: the window's last hourly row is in the build of about HH:06; retried to HH:25; backfill of 24 h; drift alarm; `twin.snapshot` event), `optimiser.step2` 06:15/14:15/22:15 (Fixed-ω and STRATA-ω in parallel at the configured target, 2,270 t/d; user decision 11 Nov 2026: no production from the twin window or the regime unless a request gives one), `optimiser.step1` 06:30/14:30/22:30, `calibration.nightly` 02:30 (`services/day_calibration.py`: the day's calibration of every worker optimiser run + its network Jacobian; page 11 stays live), `learn.shadow` 03:00 (`services/learn.py`), `report.shift` 06:05/14:05/22:05 (SV-2.3, the closed shift; 5 min after it, issue #335; `report.live` on demand), `shift.close` 06:10/14:10/22:10 (SV-2.5, handover record; retried to HH:30), housekeeping 04:00 (runtime statistics in its result). Every scheduler job carries `scheduled_for` (its slot); `services/schedule.py`: slots, catch-up at start (latest slot within 30 min runs, other slots since the last heartbeat `twin:worker:alive` recorded as `scheduler (skipped)`), audit; `services/jobstats.py` (p50/p95 of `run_s`, the execution time over the tries); routes `GET /api/jobs/stats`, `/api/jobs/schedule`; check `scripts/schedule_audit.py --days 14` |
 | Cache | `src/utils/memo.py` | `@memo(ttl_seconds=, max_entries=, copy=)` replaces `st.cache_data` outside Streamlit; key = argument values |
 | Twin evaluation | `src/services/twin.py`, `src/utils/coke_energy/twin.py`, `src/utils/burden_engine/strata_window.py` | Window W = [t − 8 h, t) aggregated and balanced by the pipeline's statements (`build_shift_inputs(key_fn=window_key(...))`); calibrated quantities (FORGE's ω, Q_LZ, Q_UZ, r_H; TRACE's charged − burnt offset) from the stable shifts of the pipeline result by the pipeline's calibration (`pipeline.calibration_values`; `coke_energy.yml → calibration_tracker`, user decision 12 Nov 2026: exponential weights 0.5^(age / 3 d) over the stable shifts that ended before the window began and are at most 14 d old, at least 4; `method: median` restores the web's 14-day median, which stays for the oxygen-balance model's heat allowance U and is the `PipelineSettings` default the older twin tests run on; FORGE − TRACE SD per stable shift 6.9 → 5.9 kg/tHM on Dec 2025 – Nov 2026, 9.0 → 7.4 on 2023–24, TRACE against 3-day charged coke 5.2 → 3.9); a window on a completed shift must equal page 10 (`tests/test_twin_window.py`, `tests/test_coke_energy_tracker.py`); the FORGE calibration view and the TRACE correction list each shift's share. The optimiser's own calibration (`data/burden_engine/calibration.py`, pooled 14 days) is unchanged. K_STRATA = the K_FORGE balance at ω_STRATA (anchor A = the stable shifts dated in the 14 days before, ω_A = ω_cal, states B / P / F of the window, network in exact mode: `OmegaModel.calibrate(..., jacobian=False)`). Drift alarm `services/drift.py` + `utils/coke_energy/drift.py`: CUSUM on AR(1) innovations of ω_imp − ω_STRATA between non-overlapping windows (lag 8 h), alarm `omega_drift` high / low, settings `coke_energy.yml → twin.drift`. Burden column `utils/coke_energy/burden_column.py` + `services/transit.py`: descent times, ledger of the charges by zone, coke in transit, implied lag (`twin.transit`). HMT forecast `utils/coke_energy/hmt_forecast.py` (gated: shown only with `twin.hmt_forecast.gate.status: passed`; gate run `scripts/hmt_gate.py`) |
 | Blend Mix Optimiser | `src/services/bmo.py` | Page 9's orchestration (SV-3.4): `BlendCase`, `run_balanced` / `run_intensive` / `fall_back_to_lp`, `comparison_view`, `charged_prediction`, `si_forecast_for_page`, `take_snapshot`. Provider, model service, dataset, clock and live tags are arguments, so the Sandbox still swaps page 9's loaders. Golden page-9 runs: `tests/test_bmo_golden.py` (5 plant days, AppTest, about 4 min); rebuild with `python -m tests.bmo_golden --write` and review the JSON diff |
@@ -1034,13 +1099,72 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   administrator; writes audited (`facts.propose`, `facts.review`). `utils.burden_engine.facts.load_register()` = the file
   with the latest approved overlay made against its version (`services.facts.approved_overlay`, memo 60 s), else the
   file; `load_register(path)` / `overlay=False` read the file only; retired facts refused (`RetiredFactError`). The
-  export is the next file version (v1.8 -> v1.9, changed facts stamped with the approval day IST, revision-log entry).
+  export is the next file version (v1.10 -> v1.11, changed facts stamped with the approval day IST, revision-log entry).
 - Burnt vs charged (SV-4.4, `/admin/burnt-vs-charged`): `services/burnt_vs_charged.py` (windows 1 shift - 1 month via
   `transit.window_pairs` + `concordance` = `window_agreement`, `decompose_window_sd`, `lag_scan`, `closure` + per month;
   leak-water check `utils/coke_energy/leak_check.py`: recent 3 d vs 14 d step of charged - raw burnt, top-gas H2, RAFT,
   model `strata_flow.plant_effects.leak_for_gap`, thresholds `coke_energy.yml -> twin.burnt_vs_charged.leak_check`),
   bases all / stable; 8 s for both on 1,325 shifts, so `twin.trace` builds it after the TRACE view (`trace.refresh`) into
   `burnt_vs_charged.json` beside it; `GET /api/admin/burnt-vs-charged?basis=` (`api/routers/burnt_vs_charged.py`, admin).
+  Charge-record check (20 Nov 2026; dry basis 25 Nov 2026): the pipeline leaves out a shift whose charge record on
+  the tag's basis (dry coke + dry nut coke + the coal rate, dry, `pipeline.RECORD_FUELS`) lies outside ±9 % of the
+  plant's fuel-rate tag (`ACT. FUEL RATE`; `pipeline.exclusion_reasons`,
+  `coke_energy.yml → charge_record_check`, `PipelineSettings.fuel_rate_band_pct`, None = the web model): coke counted
+  at half in Nov 2025, PCI read high on 6-16 Dec 2025 and 16-21 Oct 2026. The twin window fails with the reason; the
+  analysis lists them (`excluded`, page panel *Shifts left out*). All-shift CCC 0.32 / 0.29 / 0.25 → 0.81 / 0.90 / 0.96
+  (shift / day / week); no stable shift is among them (docs/burnt_vs_charged_coke.md, update of 20 Nov 2026).
+  Re-evaluation (21 Nov 2026): `services.twin.due_windows` also takes failed windows of the backfill period and, over
+  `coke_energy.yml → dpr_carry_forward_days` (7; was a fixed 3), windows flagged `provisional_dpr` whose day's DPR has
+  arrived since (`twin.provisional_dpr_dates`); before, a window that failed on a late DPR stayed failed. The
+  18–20 Nov charged − burnt step (+28 kg/tHM) is attributed in docs/burnt_vs_charged_coke.md (update of 21 Nov 2026).
+- **Dry basis of coke and nut coke (25 Nov 2026, branch `fuel_correction`, user decision):** the charge record weighs
+  coke and nut coke wet; the plant's coke-rate, nut-coke-rate and fuel-rate tags are dry (fuel-rate tag = coke rate +
+  nut-coke rate + PCI rate). `offline_feed.fuel_chemistry` holds `tm` (total moisture as charged: coke 2-6 %, nut coke
+  5-10 %) and `moisture` (inherent, 0.45 %). The hourly dataset's `COKE_MOIST%` / `NUTCOKE_MOIST%` held the total
+  moisture up to 6 Dec 2025 and hold the inherent one since; **they keep their values** (features of the BMO fuel, Si
+  and unit-cost models), the dataset builder adds `COKE_TM%` / `NUTCOKE_TM%` beside them. The balance takes the total
+  moisture from the laboratory: `utils/coke_energy/fuel_moisture.py` (`hourly_total_moisture`: each coke type's latest
+  `tm` before the hour ends, weighted by the tonnes of that type in `charge_data`; `with_total_moisture`;
+  `on_total_moisture` in `build_shift_inputs`), `data.coke_energy.sources.fetch_fuel_moisture`, the `moisture` step of
+  `services.coke_energy.Loaders` and `hourly_frame` (page 10 and `services.twin.load_frames` build from the same frame;
+  a window fails as on a missing tap when the laboratory cannot be read; a loader set without the step reads the
+  dataset's columns). **The plant's coal rate (PCI) is already dry** (user, 26 Nov 2026): `PCI_DRY = PCI_CALC_MT`, no
+  deduction (the web model deducted `PCI_IM%`); the inherent moisture stays in the balance as water injected with the
+  coal (`rist.py`). Wet in the charge: coke, nut coke, ores, pellet; dry: sinter, PCI. On the dry basis the record equals the
+  coke-rate tag within 0.3 % per month (was +2.1 %); charged, TRACE and FORGE are 6 kg/tHM lower, model error against
+  charged coke unchanged (FORGE SD 10.6 -> 10.3, FORGE - TRACE 5.8 -> 5.8 over the stable shifts), the raw oxygen
+  balance closes at 102.9 % (the blast meter reads 4 % high; TRACE offset about −11 kg/tHM in 2026, near 0 since Oct
+  2026), calibrated Q_LZ / Q_UZ lower (docs/burnt_vs_charged_coke.md, update of 25-26 Nov 2026). The
+  stable filter's blast-meter band moved with the basis, `whatif.STABLE_BOUNDS` -9..+15 -> -6..+18 % (a shift's
+  meter-against-reconciled figure rose 2.9 points; the same shifts stay stable; a threshold on a
+  basis-dependent quantity moves with the basis). Shipped calibration `cal_2z_jul_oct_2026.json` recalibrated (81
+  shifts: K 300.0, nut coke 69.3, PCI 184.6 dry, omega 0.787, Q_LZ 28.9, Q_UZ 14.7 GJ/h, 17.8 g/Nm3; the 15 g
+  case-report fixture is unchanged). Test data: `tests/twin_data.TOTAL_MOISTURE` puts the
+  synthetic world on the basis, `shift_rows()` the recorded fixture rows (`golden_web.json` checks them as recorded). Twin
+  snapshots carry `versions.coke_basis` (`services.twin.COKE_BASIS`); `due_windows` takes stored windows of the
+  backfill period on another basis (after a release run `twin.evaluate` with `backfill_hours: 168` once). Page 9's
+  fuel-ash inputs already used `tm` (`data/bmo/context_provider.py`). Tests `tests/test_coke_energy_fuel_moisture.py`.
+  **One source of truth (29 Nov 2026):** the branch `feature/coke-moisture-dry-basis` (a second implementation of the
+  same change: TM mapped into `COKE_MOIST%` by the dataset builder with a default TM, band left at -9..+15 %, STRATA
+  seed and posterior refitted, COKE facts restated) is merged here with this branch's design kept throughout; taken
+  from it: `hmt_forecast.k_arr` reads `COKE_TM%` where joined, the charged-now default factor 1.70 -> 1.66
+  (`charge_record.Settings`), `value_of_limits` keeps the step order among equal savings (the fixture no longer
+  depends on the platform), the test fakes patch `sources.fetch_fuel_moisture` (those tests read the plant database
+  before), and the reference results of `optimiser_notes.md` section 7 recomputed on the present basis.
+  **Dry basis only (29 Nov 2026, user decisions):** (1) a missing moisture takes the previous measured value:
+  `fuel_moisture.MAX_GAP_HOURS = None` (no limit on the carry-forward; 24 h before, after which the hour fell back to
+  the dataset's inherent moisture), a coke type without a sample in the last 48 h takes the median of its last three
+  (`FRESH_HOURS`, `DEFAULT_SAMPLES`), hours before the first value take the first (`carried_forward`); there is no
+  fixed default. (2) Nothing on the earlier basis is kept: fact register v1.10, the STRATA 1.5 posterior refitted on
+  dry-basis evidence (`omega_model.json`, `strata_evidence_seed.csv`: the seed's day values moved by their change
+  with the basis over the 622 shifts stable on both; network channels as in the seed), and nut coke and PCI enter
+  the STRATA state dry (`OmegaState.nut` / `.pci`: `Engine._omega_ref_state`, `plan_state` via `nut_dry` / `pci_dry`,
+  `strata_window.omega_state` from `NUT_DRY`); MOD-11 and COKE-01/02 are per +10 kg/tHM dry. `Settings.nut_plant` /
+  `pci_plant` and the What-if page's levers remain the masses charged and injected (labelled). (3) Re-tests on dry
+  coke (tracked coke, thermal forecasts, burnt against charged): no change of any scatter; the plant's coke-rate,
+  nut-coke-rate and fuel-rate tags are dry set-points and its charging system adds the laboratory's moisture
+  (2.52 % against 2.52 %), so the dry basis corrects the model's level only (project doc
+  `claude/dry_basis_restatement_2026-11-29.md`).
 - Calibration console (SV-4.6, `/admin/calibration`): `services/calibration_console.py` reads what `calibration.nightly`
   stored (`day_calibration`, now with the window's `mask` = `utils.burden_engine.calibration.shift_mask` over
   `whatif.STABLE_BOUNDS` and the calibration `settings`; values unrounded = `live_calibration`), the Jacobian cache
@@ -1051,9 +1175,12 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
 - User, hopper and burden admin (SV-4.7, `/admin/users`, tabs `?tab=hoppers|burden`): the Welcome page's tools
   (`ui/user_management`, `hopper_admin_page`, `burden_admin_page`) and `services/plant_admin.py` share the form logic
   (`domain/plant_config.py`) and the session-level writes of `furnace_data.relational` (`UserRepository.create_user`,
-  `HopperHistoryRepository` / `BurdenHistoryRepository.add_snapshot` and `delete_rows`); the service writes them on the
-  twin store's database (Neon `identity` / `plant_master` / `ops_config`) inside `audit.admin_write` (`user.create`,
-  `hopper.assign`, `hopper.delete`, `burden.update`, `burden.delete`). A save adds a wide snapshot effective from an
+  `HopperHistoryRepository` / `BurdenHistoryRepository.add_snapshot` and `delete_rows`); the service reads and writes
+  them on the plant database (`services/plant_db.py`: `BF_PLANT_DB_URL`, else `DATABASE_URL` = the Streamlit tools',
+  the sign-in's and the data fetches'; 25 Nov 2026: `BF_TWIN_DB_URL` is the Neon `developer` branch, whose `identity` /
+  `plant_master` / `ops_config` copies stop in May 2026) inside `audit.admin_write(..., target=)` (`user.create`,
+  `hopper.assign`, `hopper.delete`, `burden.update`, `burden.delete`; audit row in the twin store, one transaction when
+  both are one database, else the audit row commits just before the change). A save adds a wide snapshot effective from an
   aware time and keeps the earlier rows (SCD-2). `GET/POST /api/admin/users|hoppers|burden`, `DELETE
   .../hoppers|burden/history?ids=` (admin); 503 when the plant tables are missing.
 - Validation and STRATA-Learn console (SV-4.5, `/admin/validation`): `services/learn_console.py` reads what `learn.shadow`
@@ -1070,10 +1197,20 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   without it (`narrative_status` failed).
 - Shift handover record (SV-2.5): `services/shift_records.py` + `worker/kinds/shift.py`; `shift.close` freezes the closed
   shift once into `twin.shift_record` (hourly snapshots ending in the shift, the shift window's K / ω as columns, latest
-  plan decision in the shift with its run, `report_ref` = `/reports?date=…&shift=…` since the report comes at HH:20);
+  plan decision in the shift with its run, `report_ref` = `/reports?date=…&shift=…`, the shift's newest report);
   waits for the shift window to HH:30, then freezes what there is; idempotent per shift, backfills 3 shifts without a
   record. `GET /api/shift-records`, `/{shift_key}` (user, read-only: 405 on writes, trigger on the table); a report's
   `record` links it, the /reports page shows it (`#handover-record`, not printed).
+- Charge balance (user decision 1 Dec 2026, Furnace Status page, `lib/status/ChargeBalancePanel.svelte`):
+  `services/charge_balance.py`, `GET /api/status/charge-balance?hours=` (user). Each hour of the hourly dataset (the
+  charge record's tonnes, the latest analyses, the laboratory's coke total moisture as the twin's frame) through page
+  9's ledger `calculate_full_slag_balance` with page 9's held C / Si / S and dust rows (operator inputs laid over
+  `setting_bmo.yml`; no DPR): burden Fe (dry), Fe charged, model hot metal (Fe less the dust's, closed on the held
+  chemistry) and slag per hour and per charge, slag CaO/SiO₂ / Al₂O₃ / MgO beside the tap analyses, the production tag
+  and the running 3 h against it (flag ±8 %: Apr 2025 – Dec 2026 the 3-h gap is −8.5 / −0.7 / +6.1 % at p5 / p50 /
+  p95, the single hour ±14 %, as the record lumps the hour's 6-7 charges). `PELLET_PCT_FE2O3` of the dataset holds
+  the pellet's Fe(T) (about 63.7 %) and is read as Fe. Per charge = the hour's / its charges until the record is
+  written per charge.
 - Furnace status (SV-2.1): `services/status.py` gives the V-Board snapshot and trend views; limits come from the fact
   register via `limits: {fact, low, high}` in `furnace_status.yml`. `services/live_status.py`: API processes write their
   SSE client counts to `twin:live:subscribers:*` (TTL 20 s); while the total is above 0 the worker heartbeat takes one
@@ -1089,7 +1226,7 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   (`bmo/ConstraintsPanel`: the ores with a **tick** per row (`ore_editor.selected_ore_ids`, one save per tick),
   price, bounds, stock and the composition (six oxides, *Full composition* toggle for the rest), flux, fuel, live
   inputs) and page 11's run form (`optimiser/RunPanel`: modes *Fixed production* / *Cheapest production level* /
-  *Maximum production* on the two-zone engine; Fixed-ω first and default; the production target and the slag /
+  *Maximum production* on the two-zone engine; STRATA-ω the default, the shaft efficiency, certainty filter and risk aversion (*Advanced settings*) for administrators only (issue #336); the production target and the slag /
   charging limits are entered here only (user decision 12 Nov 2026: one place per entry; page 9's production /
   slag-window / charging sections left the panel); *Top-gas dust and fuel ash* = page 11's expander, entries per
   stream → `OptimiserRunParams.dust`, applied by `services.optimiser.dust_overrides`, recorded as `RunCase.dust_set`,
@@ -1119,15 +1256,35 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   it with the taps published by then (`created_at`), next to the last tap held; watch when the newest tap is beyond
   2σ or two in a row beyond 1σ on one side. The SV-1.4 forecast (`hmt_forecast_c` of the snapshots, gate pending)
   is no longer shown here: it divides a coke surplus by dK/dHMT = 0.09 kg/tHM per °C, so 1 kg/tHM of noise is
-  11 °C; (5) a folded chart of ηCO and top-gas temperature measured vs the balance's; below it page 11's model
+  11 °C. **Fuel delivered as an input of the tap forecasts, and the hot-metal Si** (user decision 30 Nov 2026):
+  `utils/coke_energy/fuel_input.py` (`Delivered.deviation(target, origin)`: dry kg/tHM of coke + nut coke per
+  tonne of ferrous burden of the charges dumped 4–8 h before a tap, at the factor of `charge_record`, against the
+  `ref_h` before that band; a forecast uses the charges published by its origin and fills the rest of the band
+  with the newest 2 h of charges × 0.85 per hour of lead); `hmt_filter.run / filter_taps / backtest(effect=)` run
+  on the taps less `gain × deviation` and a forecast adds the effect of its target. HMT: gain 0.125 °C per kg/tHM,
+  reference 24 h (`twin.live_model.hmt.fuel_input`). Si: the same filter with its own parameters (τ 3.45 h,
+  s_d 0.174 %, r 0.117 %; `twin.live_model.si`, horizon 4 h, scored at 2 h and 4 h, low limit = lower edge of
+  BAND-03), gain 0.0040 % per kg/tHM, reference 168 h; `SiView` (`LiveModelView.si`, None when the taps carry no
+  Si), `FuelInput` on both views, every score with `rmse_no_input_*` (a second back-test without the input). Test
+  on 5 Sep 2025 – 30 Nov 2026 with each period scored on the other's fit, RMSE with / without the input: Si 0.94 /
+  0.93 at 2 h / 4 h on Jun–Nov 2026 and 0.98 on Sep 2025 – May 2026; HMT 0.993–1.000, intervals include 1; the
+  shipped values on 13–30 Nov 2026 (after the fit record): Si 0.963 / 0.958, HMT 0.994 / 0.992 (the gate G4 of
+  13 Nov 2026, 5 % at 2 h and 4 h on two periods, is met by the Si forecast on Jun–Nov 2026 only; the input is in
+  the model by the user's decision; the Si gain comes from the fuel level against the week, below 1 % with a 24-h
+  reference). The charge record is read over `Settings.fuel_days` (33 d: scored
+  days, settling days, longest reference). SPA: `siTiles`, `siSeries`, `siPlantBand`, `fuelTile` in
+  `live-model.ts`, the *Hot-metal silicon* block of `LiveModelPanel`, entity colour `series-si` (= slot 6, also
+  the Live Twin's Si). Tests `tests/test_fuel_input.py`, `tests/test_services_live_model.py`; (5) a folded chart of ηCO and top-gas temperature measured vs the balance's; below it page 11's model
   check per shift over 7 / 14 / 30 days on the FORGE view (`utils.burden_engine.model_check` verdict, thresholds
   `burden_optimiser.yml → model_check`). Read again every 5 min and on every `twin.snapshot` event; the taps and the
-  charge record are read from Neon at most once per 5 min. The plan panel (`PlanPanels`, props `live`, `acceptedAt`) shows the
-  shift record's verdict with bias and typical error, the plan's dry coke next to charged now, burnt and model, the
-  time of each live input and, for an accepted plan, when its first charge reaches the cohesive zone and the
+  charge record are read from Neon at most once per 5 min. The plan panel (`PlanPanels`, props `live`, `acceptedAt`) shows one
+  coke, the plan coke the blend needs (`overviewTiles` *Plan coke, dry* with σ and the change from today's blend; issue
+  #336: charged now, burnt and model are on the Live model tab), the shift record's verdict as a chip (bias and typical
+  error in its title) and, for an accepted plan, when its first charge reaches the cohesive zone and the
   raceways (`tau_cz_h`, `tau_raceway_h` of the newest window). Uncertainty bands of `TimeSeriesChart` are drawn
   above the plant band and the future shading (z 2). The run form
-  always opens on Fixed production and Fixed-ω (no mode adopted from the shown run, user decision 12 Nov 2026); the
+  always opens on Fixed production and STRATA-ω (no mode adopted from the shown run, user decision 12 Nov 2026; STRATA-ω
+  since issue #336); the
   SPA copy names no Streamlit page number. Chart end labels of different series are kept a line apart
   (`timeseries.spreadLabels`, `plotHeight` from the component). Ore
   editing: every role ticks and sets price and bounds; **administrators also replace the composition**
@@ -1207,7 +1364,9 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   snapshot `#lib/status/fixtures/snapshot.json` (written by `scripts/export_chart_fixtures.py`, checked by
   `tests/test_chart_fixtures.py`). `GET /api/status/settings` serves the display rules of `furnace_status.yml`
   (stale-after, live-age, refresh choices, trend intervals, longest custom range, operating-state rule, zones); the SPA
-  holds no copy. `FurnaceSchematic` takes `zoneStatus` (icon and word per zone button) and `onselect`.
+  holds no copy. `FurnaceSchematic` takes `zoneStatus` (icon and word per zone button) and `onselect`. Board grid (issue #336): one
+  column below 1100 px; two at 1100–1599 px with the heat load (its own grid item) under the furnace and the performance
+  under the left panels; three from 1600 px (performance and heat load in the right column).
 - Shift Reports page (SV-2.4, `routes/reports/+page.svelte`, URL `?date=&shift=&id=`; since 12 Nov 2026 the report
   list is a strip above the full-width report, `ReportList horizontal`, user decision): state in
   `#lib/reports/shift-reports.svelte.ts` (list, report, thresholds, twin row of the shift via `/api/twin/series`
@@ -1301,7 +1460,9 @@ Nothing here changes the app outside demo mode.
   `DEMO_ADMIN_HREFS` / `demoRows` / `demoAdminPath`; `/admin/users` redirects to `/admin`), the optimiser hides its
   Streamlit links.
 - **Store:** the demo runs on its own twin store, `src/storage/demo/twin_demo.sqlite` (git-ignored), Redis database 1,
-  its own outbox, no scheduled jobs (`DEMO_SKIP_SCHEDULES`). `scripts/demo_seed.py` (run by `--demo` when the file is
+  its own outbox, no scheduled jobs (`DEMO_SKIP_SCHEDULES`), and the plant's admin tables on the demo store
+  (`BF_PLANT_DB_URL=twin`, since the 25 Nov 2026 change that sends admin writes to the plant database: no demo write
+  reaches it; the views answer 503). `scripts/demo_seed.py` (run by `--demo` when the file is
   missing; `--reseed` rebuilds) copies from the normal store, anonymised: optimiser runs of 4 days, twin windows, shift
   reports and records of 10 days, leaving out shifts whose closing twin window did not evaluate (`--keep-failed` keeps
   them), stamped at the head migration. Times read from a SQLite store get UTC attached (`data/twin/models.py`,
@@ -1327,6 +1488,10 @@ Worker:     BF_REDIS_URL (API and worker), BF_WORKER_POOL, BF_WORKER_MAX_JOBS, B
             BF_WORKER_CATCH_UP (0 = no catch-up of missed slots at start; tests: 0),
             BF_WORKER_LIVE_STATUS (0 = no live furnace-status snapshots from the heartbeat; tests: 0),
             BF_STRATA_SOLVERS (network-solver processes per STRATA-ω run; default min(8, cpus); 0 or 1 = serial; tests: 0)
+Optimiser:  BF_RECENT_CONTROLS (0 = no InfluxDB read of the recent controls, the 14-day median; tests: 0),
+            BF_LIVE_PCI (0 = no live PCI default on page 11; tests: 0)
 Twin store: BF_TWIN_DB_URL (default DATABASE_URL; `off` disables), BF_TEST_DATABASE_URL (tests; else a local cluster)
+Plant admin: BF_PLANT_DB_URL (admin users / hoppers / burden; default DATABASE_URL; `twin` = the twin store's database;
+            tests: twin, since data.db loads .env)
 Demo:       BF_DEMO (1: names replaced, demo notice; set by `scripts/dev.py --demo`, section 13)
 ```

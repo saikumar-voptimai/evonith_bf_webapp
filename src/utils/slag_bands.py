@@ -16,6 +16,16 @@ PLANT_SLAG_BANDS: dict[str, tuple[float, float]] = {
     "ib4": (0.793, 0.902),
 }
 
+#: Plant p5-p95 of the slag's Al2O3 (%), MgO (%) and MgO/Al2O3 over the same 6,515 hours: the first 6,515 hours of the
+#: hourly dataset with CaO, SiO2, MgO and Al2O3 (1 Apr 2025 - 11 Aug 2026), the window that reproduces the three bands
+#: above to 0.001. Shown beside the Blend & Fuel Optimiser's slag tiles (user decision 9 Dec 2026); page 9 does not
+#: read them.
+PLANT_SLAG_CHEMISTRY_BANDS: dict[str, tuple[float, float]] = {
+    "al2o3": (16.38, 20.57),
+    "mgo": (6.91, 8.69),
+    "mgo_al2o3": (0.365, 0.485),
+}
+
 
 def band_note(value: float | None, low: float, high: float) -> tuple[str, bool]:
     """Where a value sits against the plant's own operating band: caption text, and whether it is in band.

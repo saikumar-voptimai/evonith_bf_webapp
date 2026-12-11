@@ -21,6 +21,8 @@ import {
 	type OperatorInputsDocument,
 	type OperatorInputsView,
 	type OptimiserResult,
+	type PlantToday,
+	type RecentControlsNow,
 	type Reference,
 	type RunForm,
 	type RunLookup,
@@ -33,6 +35,10 @@ export const COMMENTARY_KIND = 'optimiser.commentary';
 export const RUNS_LIMIT = 30;
 /** The reference (plant bands, facts, assumptions) changes with a release or a fact version: shared for 5 min. */
 export const REFERENCE_TTL_MS = 5 * 60_000;
+/** The recent controls (the run form's hints) are read again every minute, the API's InfluxDB cadence. */
+export const RECENT_REFRESH_MS = 60_000;
+/** Today's slag analyses and charging rate are read again every 5 min, the API's Neon cadence. */
+export const TODAY_REFRESH_MS = 5 * 60_000;
 
 export interface OptimiserApi {
 	runs(limit: number): Promise<RunSummary[]>;
@@ -45,6 +51,10 @@ export interface OptimiserApi {
 	/** The latest commentary on a run; null when none is written yet. */
 	commentary(runId: string): Promise<CommentaryView | null>;
 	startCommentary(runId: string): Promise<Schemas['RunSubmitted']>;
+	/** The controls a plan started now would hold (recent 1 h / 3 h / 8 h / 14-day cascade). */
+	recentControls(): Promise<RecentControlsNow>;
+	/** The furnace's last 24 h: slag analyses and charging rate. */
+	today(): Promise<PlantToday>;
 }
 
 export const optimiserApi: OptimiserApi = {
@@ -90,6 +100,12 @@ export const optimiserApi: OptimiserApi = {
 		return (
 			await api.POST('/api/optimiser/runs/{run_id}/commentary', { params: { path: { run_id: runId } } })
 		).data!;
+	},
+	async recentControls() {
+		return (await api.GET('/api/optimiser/recent-controls')).data!;
+	},
+	async today() {
+		return (await api.GET('/api/optimiser/today')).data!;
 	}
 };
 
@@ -105,6 +121,10 @@ export class OptimiserPage {
 	readonly reference = new Resource<Reference>();
 	readonly inputs = new Resource<OperatorInputsView>();
 	readonly commentary = new Resource<CommentaryView | null>();
+	/** The controls a run started now would hold; the form's hints. */
+	readonly recent = new Resource<RecentControlsNow>();
+	/** The furnace's last 24 h: today's value beside each slag quantity and the charging ceiling. */
+	readonly today = new Resource<PlantToday>();
 	readonly runJob: JobTracker;
 	readonly commentaryJob: JobTracker;
 
@@ -133,6 +153,14 @@ export class OptimiserPage {
 		);
 		void this.loadReference();
 		void this.reloadInputs();
+		void this.loadRecent();
+		void this.loadToday();
+		const timer = setInterval(() => void this.loadRecent(), RECENT_REFRESH_MS);
+		const todayTimer = setInterval(() => void this.loadToday(), TODAY_REFRESH_MS);
+		this.#stops.push(
+			() => clearInterval(timer),
+			() => clearInterval(todayTimer)
+		);
 		void this.loadRuns().then(() => {
 			const id = initialRun(this.runs.data ?? [], requested);
 			if (id && id !== this.selected) void this.select(id);
@@ -150,6 +178,14 @@ export class OptimiserPage {
 		return this.runs.load(() => this.#api.runs(RUNS_LIMIT));
 	}
 
+	loadRecent(): Promise<void> {
+		return this.recent.load(() => this.#api.recentControls());
+	}
+
+	loadToday(): Promise<void> {
+		return this.today.load(() => this.#api.today());
+	}
+
 	loadReference(): Promise<void> {
 		return this.reference.load(() => this.#api.reference());
 	}
@@ -160,7 +196,8 @@ export class OptimiserPage {
 	}
 
 	/** Show a run: its result and commentary. `adoptMode` sets the form's mode and shaft efficiency to the run's; the
-	 * page never asks for it (user decision 12 Nov 2026: the form opens on Fixed production and Fixed-ω). */
+	 * page never asks for it (user decision 12 Nov 2026: the form opens on Fixed production; with STRATA-ω since
+	 * issue #336). */
 	async select(id: string, options: { adoptMode?: boolean } = {}): Promise<void> {
 		this.selected = id;
 		this.notice = null;

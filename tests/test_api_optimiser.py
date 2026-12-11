@@ -3,8 +3,10 @@ called in-process, results validated against the schema, and the commentary job 
 
 The case report's inputs: the reference yard at its own (UAT) prices, the Jul-Oct 2026 calibration at 15 g/Nm³
 (``tests/fixtures/cal_2z_jul_oct_2026_case_report_15g.json``, as ``tests/test_burden_engine.py``), Fixed-ω, HMT
-1,470 °C, Si 0.3836 %, PCI 190 and nut coke 70 kg/tHM, the calibration's controls, the register's limits. The
-production cases (Step 1, maximum production) are slow: ``BURDEN_ENGINE_FAST=1`` skips them."""
+1,470 °C, Si 0.3836 %, PCI 190 as injected and nut coke 70 kg/tHM as charged (the API takes the plant's dry rates,
+``PCI_DRY`` and ``NUT_DRY``),
+the calibration's controls, the register's limits. The production cases (Step 1, maximum production) are slow:
+``BURDEN_ENGINE_FAST=1`` skips them."""
 
 from __future__ import annotations
 
@@ -35,19 +37,26 @@ from tests.test_api_auth import PASSWORDS, build
 from tests.test_api_live import session_cookie
 from utils.burden_engine.commentary import NOTES_PATH, SYSTEM_PROMPT, load_assumptions
 from utils.burden_engine.facts import ENGINE_FACTS, load_register
-from utils.slag_bands import PLANT_SLAG_BANDS
+from utils.slag_bands import PLANT_SLAG_BANDS, PLANT_SLAG_CHEMISTRY_BANDS
 from worker.kinds import optimiser as optimiser_kind
 from worker.runtime import JobContext
 
 CASE_CAL = os.path.join(os.path.dirname(__file__), "fixtures", "cal_2z_jul_oct_2026_case_report_15g.json")
 slow = pytest.mark.skipif(os.environ.get("BURDEN_ENGINE_FAST") == "1", reason="production cases are slow")
 
-#: The case report's controls and thermal targets (Settings at the calibration point, PCI 190, nut coke 70).
+with open(CASE_CAL, encoding="utf-8") as _fh:
+    _CASE = json.load(_fh)["case"]
+_NUT_MOIST_PCT, _PCI_MOIST_PCT = float(_CASE["nut"]["moist_pct"]), float(_CASE["pci"]["moist_pct"])
+#: The case report's nut coke, 70 kg/tHM as charged, as the plant's dry rate the API takes (69.7 at 0.45 % moisture).
+NUT_DRY = 70.0 * (1 - _NUT_MOIST_PCT / 100)
+#: The case report's PCI, 190 kg/tHM as injected, as the plant's dry coal rate the API takes (187.2 at 1.49 %).
+PCI_DRY = 190.0 * (1 - _PCI_MOIST_PCT / 100)
+#: The case report's controls and thermal targets (Settings at the calibration point, PCI 190, nut coke 70 as charged).
 CASE_SETTINGS = {
     "hmt_c": 1470.0,
     "hm_si_pct": 0.3836,
-    "pci_kg_thm": 190.0,
-    "nut_coke_kg_thm": 70.0,
+    "pci_kg_thm": PCI_DRY,
+    "nut_coke_kg_thm": NUT_DRY,
     "blast_moisture_g_nm3": 15.0,
     "hbt_c": 1188.4,
     "o2_per_air": 0.05209,
@@ -151,7 +160,21 @@ def test_step2_reproduces_cases_1_and_2_of_the_case_report(api) -> None:
     assert plan["feasible"] and plan["production_t_d"] == pytest.approx(2270.0)
     assert plan["fuel"]["coke_dry_kg_thm"] == pytest.approx(302.2, abs=0.3)
     assert plan["slag"]["rate_kg_thm"] == pytest.approx(340.0, abs=0.1)
-    assert plan["fuel"]["fuel_rate_kg_thm"] == pytest.approx(563.5, abs=0.3)
+    # the plant's basis leads: coke dry + nut coke dry + PCI = fuel rate; 563.5 was this plan's as-charged sum
+    fuel = plan["fuel"]
+    assert fuel["fuel_rate_kg_thm"] == pytest.approx(559.0, abs=0.3)
+    assert fuel["fuel_charged_kg_thm"] == pytest.approx(563.5, abs=0.3)
+    assert fuel["nut_coke_kg_thm"] == pytest.approx(NUT_DRY) and fuel["nut_coke_wet_kg_thm"] == pytest.approx(70.0)
+    assert fuel["pci_kg_thm"] == pytest.approx(PCI_DRY) and fuel["pci_wet_kg_thm"] == pytest.approx(190.0)
+    assert fuel["coke_dry_kg_thm"] + fuel["nut_coke_kg_thm"] + fuel["pci_kg_thm"] == pytest.approx(
+        fuel["fuel_rate_kg_thm"], abs=1e-9
+    )
+    assert fuel["coke_wet_kg_thm"] + fuel["nut_coke_wet_kg_thm"] + fuel["pci_wet_kg_thm"] == pytest.approx(
+        fuel["fuel_charged_kg_thm"], abs=1e-9
+    )
+    assert plan["charging"]["pci_t_d"] == pytest.approx(190.0 * 2.27)  # as injected
+    assert plan["charging"]["nut_coke_t_d"] == pytest.approx(70.0 * 2.27)  # tonnes stay as charged
+    assert "kg/tHM dry (" in res["lead"]["text"] and res["lead"]["text"].endswith("as charged).")
     assert plan["cost"]["total_rs_thm"] == pytest.approx(30092, abs=5)
     assert plan["process"]["raft_c"] == pytest.approx(2212, abs=2)
     assert {b["limit"] for b in plan["binding"]} >= {"slag cap", "basicity min", "Al2O3 max"}
@@ -165,7 +188,14 @@ def test_step2_reproduces_cases_1_and_2_of_the_case_report(api) -> None:
     assert ore["cost"]["total_rs_thm"] == pytest.approx(30175, abs=5)
     sh = shares(ore)
     assert sh["sinter_sp_02"] == pytest.approx(58.0, abs=0.1) and sh["lloyds_pellet"] == pytest.approx(10.0, abs=0.1)
-    assert sh["geomin_clo"] == pytest.approx(16.5, abs=0.2) and flux(ore)["dolomite"] == pytest.approx(20.0, abs=0.3)
+    # held controls: no 6.5 charges/h row (user decision 8 Dec 2026). The plan with it was Geomin 16.5 %, dolomite
+    # 20.0 kg/tHM at the same cost within Rs 1/tHM; without it the plan needs 6.52 charges/h, below the configured
+    # ceiling of 7.2 charges/h (user decision 9 Dec 2026), which does not bind
+    assert sh["geomin_clo"] == pytest.approx(14.2, abs=0.2) and flux(ore)["dolomite"] == pytest.approx(24.9, abs=0.3)
+    assert "charging" not in {b["limit"] for b in ore["binding"]}
+    assert ore["charging"]["charging_cap_t_h"] == pytest.approx(7.2 * 26.46)
+    assert ore["limits"]["charges_ceiling_per_h"] == pytest.approx(7.2) and ore["limits"]["charges_per_h"] == 7.2
+    assert ore["charging"]["charges_per_h"] == pytest.approx(6.52, abs=0.01)
     assert sum(b["share_wet_pct"] for b in plan["blend"]) == pytest.approx(100.0, abs=0.1)
     # page 9's blend-table columns and Slag Balance Details on the plan (the breakup of the slag rate)
     sinter = next(b for b in plan["blend"] if b["id"] == "sinter_sp_02")
@@ -184,8 +214,12 @@ def test_step2_reproduces_cases_1_and_2_of_the_case_report(api) -> None:
     assert "Si 0.60 %" in plan["slag"]["basis"] and plan["slag"]["dust_kg_thm"] == pytest.approx(36.2, abs=0.2)
     # page 9's fuel-ash inputs and dust rows on the plan: the calibration's analyses, the burden sheet's dust row
     ash = {x["fuel"]: x for x in plan["slag"]["fuel_ash"]}
-    assert list(ash) == ["Coke", "Nut coke", "PCI"] and ash["PCI"]["wet_kg_thm"] == pytest.approx(plan["fuel"]["pci_kg_thm"])
+    assert list(ash) == ["Coke", "Nut coke", "PCI"]
+    assert ash["PCI"]["wet_kg_thm"] == pytest.approx(fuel["pci_wet_kg_thm"])
+    assert ash["PCI"]["dry_kg_thm"] == pytest.approx(fuel["pci_kg_thm"], rel=1e-6)
     assert ash["Coke"]["wet_kg_thm"] == pytest.approx(plan["fuel"]["coke_wet_kg_thm"], rel=1e-6)
+    assert ash["Nut coke"]["wet_kg_thm"] == pytest.approx(fuel["nut_coke_wet_kg_thm"], rel=1e-6)
+    assert ash["Nut coke"]["dry_kg_thm"] == pytest.approx(fuel["nut_coke_kg_thm"], rel=1e-6)
     assert ash["Coke"]["ash_kg_thm"] == pytest.approx(ash["Coke"]["dry_kg_thm"] * ash["Coke"]["ash_pct"] / 100, rel=1e-9)
     assert 50 < ash["Coke"]["sio2_pct"] < 60 and ash["Coke"]["slag_kg_thm"] > ash["Nut coke"]["slag_kg_thm"] > 0
     dust = plan["slag"]["dust"]
@@ -223,7 +257,8 @@ def test_a_run_can_deduct_its_own_dust(api) -> None:
 
 @slow
 def test_step1_reproduces_case_4_of_the_case_report(api) -> None:
-    res = run_through_api(api, {"mode": "step1", **CASE})
+    # the case report's search: controls pushed to their limits, oxygen searched (controls "limits")
+    res = run_through_api(api, {"mode": "step1", **CASE, "controls": "limits"})
     assert res["plan"]["production_t_d"] == pytest.approx(2283, abs=3)
     assert res["plan"]["cost"]["total_rs_thm"] == pytest.approx(29900, abs=10)
     assert res["plan"]["process"]["hbt_c"] == pytest.approx(1230.0)
@@ -233,12 +268,55 @@ def test_step1_reproduces_case_4_of_the_case_report(api) -> None:
 
 @slow
 def test_maximum_production_reproduces_case_3_of_the_case_report(api) -> None:
-    res = run_through_api(api, {"mode": "max_production", **CASE})
+    res = run_through_api(api, {"mode": "max_production", **CASE, "controls": "limits"})
     plan = res["plan"]
     assert plan["production_t_d"] == pytest.approx(2404, abs=3)
     assert plan["cost"]["total_rs_thm"] == pytest.approx(30758, abs=10)
     assert "charging" in {b["limit"] for b in plan["binding"]}
     assert shares(plan)["lloyds_pellet"] == pytest.approx(19.5, abs=0.3)
+
+
+# ----------------------------------------------------------------------- held controls (user decision 1 Dec 2026)
+def test_step2_holds_the_controls_within_the_blast_limits(api) -> None:
+    """Every mode holds the controls; a fixed production is held to the blast limits. The case report's Step 2 needs
+    2.83 bar g, inside min(hot-blast pressure max, top pressure + pressure-drop max): the same plan, each held control
+    reported with its source and how far it could be pushed, the computed blast against its limits."""
+    res = run_through_api(api, {"mode": "step2", "production_t_d": 2270, **CASE})
+    assert res["status"] == "ok" and res["controls_mode"] == "held" and res["attainable"] is None
+    assert res["plan"]["cost"]["total_rs_thm"] == pytest.approx(30092, abs=10)
+    assert res["case"]["limits"]["blast_limits"] is True and res["case"]["limits"]["hold_controls"] is True
+    ctl = {c["key"]: c for c in res["controls"]}
+    assert [c["key"] for c in res["controls"] if c["kind"] == "held"] == [
+        "hbt_c", "o2_per_air", "top_pressure_bar_g", "pci_kg_thm", "steam_t_h"
+    ]  # fmt: skip
+    assert ctl["hbt_c"]["value"] == pytest.approx(1188.4) and ctl["hbt_c"]["source"] == "set for this run"
+    assert ctl["hbt_c"]["max_value"] == pytest.approx(1230.0) and ctl["hbt_c"]["max_by"] == "hot-blast temperature max"
+    assert ctl["steam_t_h"]["value"] == 0.0 and ctl["steam_t_h"]["max_by"] == "RAFT min"
+    pb = ctl["hot_blast_pressure_bar_g"]
+    assert pb["kind"] == "computed"
+    assert pb["value"] == pytest.approx(res["plan"]["process"]["hot_blast_pressure_needed_bar_g"])
+    assert pb["value"] <= pb["max_value"] + 1e-6
+
+
+def test_step2_beyond_the_blast_limits_gives_the_attainable_production(api) -> None:
+    res = run_through_api(api, {"mode": "step2", "production_t_d": 2450, **CASE})
+    assert res["status"] == "infeasible" and not res["plan"]["feasible"]  # the best infeasible blend, with its breaches
+    assert {v["limit"] for v in res["plan"]["violations"]} & {"blast pressure", "blast volume", "oxygen flow"}
+    a = res["attainable"]
+    assert a["breaks"] and set(a["breaks"]) <= {"Hot-blast pressure", "Hot blast", "Oxygen flow"}
+    assert 2200 < a["production_t_d"] < 2450 and a["hot_blast_pressure_needed_bar_g"] <= 2.85 + 1e-3
+    assert {c["key"] for c in res["controls"] if c["kind"] == "held"} >= {"hbt_c", "steam_t_h"}
+
+
+def test_steam_enters_the_blast_moisture_and_raft(api) -> None:
+    dry = run_through_api(api, {"mode": "step2", "production_t_d": 2270, **CASE})["plan"]
+    wet = run_through_api(
+        api, {"mode": "step2", "production_t_d": 2270, **CASE, "settings": CASE_SETTINGS | {"steam_t_h": 1.5}}
+    )["plan"]
+    g = wet["process"]["steam_g_nm3"]
+    assert wet["process"]["steam_t_h"] == pytest.approx(1.5, rel=0.05) and 10 < g < 16
+    assert wet["process"]["raft_c"] < dry["process"]["raft_c"] - 50
+    assert wet["fuel"]["coke_dry_kg_thm"] > dry["fuel"]["coke_dry_kg_thm"] + 5
 
 
 # ------------------------------------------------------------------------------------------------- requests
@@ -261,6 +339,46 @@ def test_settings_and_limits_of_a_request_replace_the_defaults(api) -> None:
     bad = call(api, "POST", "sup", "/api/optimiser/runs", json={"mode": "step2", "settings": {"hmt_c": 1700}})
     assert bad.status_code == 422
     assert call(api, "POST", "op", "/api/optimiser/runs", json={"mode": "step2"}).status_code == 403
+
+
+def test_the_nut_coke_of_a_request_is_the_plants_dry_rate() -> None:
+    """On the shipped calibration (laboratory total moisture of the nut coke): the default 70 kg/tHM and a request's
+    value are the plant's nut-coke rate, dry; the engine holds them as charged; the stored case shows both."""
+    cfg = dict(svc.read_page_config(0))
+    ref = dict(calibration_basis="reference", yard_basis="reference", cfg=cfg)
+    case = svc.default_case("step2", **ref)
+    moist = case.calibration["nut_coke_moisture_pct"]
+    assert 3.0 < moist < 9.0 and case.calibration["coke_moisture_pct"] > 1.0
+    assert case.args[3]["nut_plant"] == pytest.approx(70.0 / (1 - moist / 100)) and case.args[3]["nut_plant"] > 73.0
+    set_ = svc.default_case("step2", settings={"nut_coke_kg_thm": 65.0}, **ref)
+    assert set_.args[3]["nut_plant"] == pytest.approx(65.0 / (1 - moist / 100))
+    assert set_.summary()["overrides"]["settings"] == {"nut_coke_kg_thm": 65.0}  # as requested
+    shown = optimiser_results.case_view(svc.jsonable(set_.summary())).settings
+    assert shown.nut_coke_kg_thm == pytest.approx(65.0)
+    assert shown.nut_coke_wet_kg_thm == pytest.approx(set_.args[3]["nut_plant"])
+    # a run stored before the case carried the moisture: the dry rate of its plan
+    old = svc.jsonable(set_.summary())
+    del old["calibration"]["nut_coke_moisture_pct"]
+    assert optimiser_results.case_view(old).settings.nut_coke_kg_thm is None
+    assert optimiser_results.case_view(old, {"out": {"nut_dry": 65.0}}).settings.nut_coke_kg_thm == 65.0
+    assert svc.settings_overrides({"nut_coke_kg_thm": 70.0, "pci_kg_thm": 180.0, "hbt_c": None}, {}) == {
+        "nut_plant": 70.0, "pci_plant": 180.0}  # fmt: skip
+    # PCI likewise: the default (here the calibration's coal rate) and a request's value are dry
+    pci_moist = case.calibration["pci_moisture_pct"]
+    assert 0.5 < pci_moist < 4.0
+    shipped = svc.fallback_calibration(dict(cfg.get("calibration") or {}).get("fallback_path"))
+    dry = float(shipped["case"]["pci_kg"])
+    assert case.args[3]["pci_plant"] == pytest.approx(dry / (1 - pci_moist / 100)) and case.args[3]["pci_plant"] > dry
+    set_ = svc.default_case("step2", settings={"pci_kg_thm": 180.0}, **ref)
+    assert set_.args[3]["pci_plant"] == pytest.approx(180.0 / (1 - pci_moist / 100))
+    shown = optimiser_results.case_view(svc.jsonable(set_.summary())).settings
+    assert shown.pci_kg_thm == pytest.approx(180.0) and shown.pci_wet_kg_thm == pytest.approx(set_.args[3]["pci_plant"])
+    old = svc.jsonable(set_.summary())
+    del old["calibration"]["pci_moisture_pct"]
+    assert optimiser_results.case_view(old).settings.pci_kg_thm is None
+    assert optimiser_results.case_view(old, {"out": {"pci_dry": 180.0}}).settings.pci_kg_thm == 180.0
+    with pytest.raises(ValueError, match="unknown setting"):
+        svc.settings_overrides({"nut": 70.0}, {})
 
 
 def test_result_and_commentary_routes_answer_404_and_422(api) -> None:
@@ -320,7 +438,7 @@ def test_a_failed_run_and_the_critical_assumptions_validate() -> None:
 
 UNITS = ("kg/tHM", "t/d", "t/h", "Rs/tHM", "Rs/t", "lakh Rs/d", "°C", "%", "count", "dimensionless", "charges/h",
          "t", "kg", "s", "bar g", "bar", "Nm³/h", "g/Nm³", "Nm³ O₂ per Nm³ air", "in the limit's unit",
-         "in the band's unit", "in the fact's unit")  # fmt: skip
+         "in the band's unit", "in the fact's unit", "in the control's unit")  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -329,7 +447,8 @@ UNITS = ("kg/tHM", "t/d", "t/h", "Rs/tHM", "Rs/t", "lakh Rs/d", "°C", "%", "cou
      "ShaftEfficiency", "NetworkSolves", "FrontierPoint", "ValueOfLimit", "CriticalAssumption", "BlendRow", "FluxRow",
      "BindingLimit", "Violation", "OptimiserSettings", "OptimiserLimits", "CommentaryView", "PlanLimits",
      "RunSettings", "TodayPoint", "RunCase", "YardMaterial", "YardFlux", "YardFuel", "PlanLead", "OptimiserReference",
-     "SlagBand", "RegisterBand", "FactRow", "ModelFactRow"],
+     "SlagBand", "RegisterBand", "FactRow", "ModelFactRow", "ControlSpan", "Attainable", "RecentControlsNow",
+     "ControlLevel", "ControlUsed", "RecentControl"],
 )  # fmt: skip
 def test_every_numeric_field_states_its_unit(schema) -> None:
     spec = build().openapi()["components"]["schemas"][schema]
@@ -433,7 +552,12 @@ def test_the_recorded_result_equals_page_11() -> None:
         ("cost", "gross"): plan["cost"]["gross_rs_thm"],
         ("fuel", "coke_dry"): plan["fuel"]["coke_dry_kg_thm"],
         ("fuel", "coke_wet"): plan["fuel"]["coke_wet_kg_thm"],
+        ("fuel", "nut"): plan["fuel"]["nut_coke_kg_thm"],
+        ("fuel", "nut_wet"): plan["fuel"]["nut_coke_wet_kg_thm"],
+        ("fuel", "pci"): plan["fuel"]["pci_kg_thm"],
+        ("fuel", "pci_wet"): plan["fuel"]["pci_wet_kg_thm"],
         ("fuel", "total"): plan["fuel"]["fuel_rate_kg_thm"],
+        ("fuel", "total_charged"): plan["fuel"]["fuel_charged_kg_thm"],
         ("slag", "rate"): plan["slag"]["rate_kg_thm"],
         ("slag", "t_day"): plan["slag"]["t_d"],
         ("slag", "b2"): plan["slag"]["cao_sio2"],
@@ -474,13 +598,18 @@ def test_the_recorded_result_equals_page_11() -> None:
     assert plan["slag"]["basis"].startswith("Slag on the Blend Mix Optimiser's basis") and plan["slag"]["dust_kg_thm"] > 0
     assert [res["lead"]["kind"], res["lead"]["text"]] == exp["lead"]
     bands = {b["key"]: b for b in data["reference"]["slag_bands"]}
-    assert {k: (b["lo"], b["hi"]) for k, b in bands.items()} == {k: tuple(v) for k, v in PLANT_SLAG_BANDS.items()}
+    assert {k: (b["lo"], b["hi"]) for k, b in bands.items()} == {
+        k: tuple(v) for k, v in {**PLANT_SLAG_BANDS, **PLANT_SLAG_CHEMISTRY_BANDS}.items()
+    }
 
 
 def test_the_case_and_yard_of_a_run_are_served_in_the_api_names(api) -> None:
     res = run_through_api(api, {"mode": "step2", "production_t_d": 2270, **CASE, "limits": {"slag_max_kg_thm": 345}})
     case = res["case"]
-    assert case["settings"] == CASE_SETTINGS  # the request's values, in the request's names
+    # the request's values, in the request's names; the nut coke also as the engine charges it
+    assert case["settings"] == pytest.approx(
+        CASE_SETTINGS | {"nut_coke_wet_kg_thm": 70.0, "pci_wet_kg_thm": 190.0, "steam_t_h": 0.0}
+    )
     assert case["settings_set"] == sorted(CASE_SETTINGS) and case["limits_set"] == ["slag_max_kg_thm"]
     assert case["limits"]["slag_max_kg_thm"] == 345.0 and case["limits"]["fuel_max_kg_thm"] == 600.0
     assert case["limits"]["process"] is False and case["certainty_filter"] is None  # Fixed-ω
@@ -500,8 +629,9 @@ def test_the_reference_serves_the_plant_bands_facts_and_assumptions(api) -> None
     ref = got.json()
     reg = load_register()
     assert {b["key"]: (b["lo"], b["hi"]) for b in ref["slag_bands"]} == {
-        k: tuple(v) for k, v in PLANT_SLAG_BANDS.items()
+        k: tuple(v) for k, v in {**PLANT_SLAG_BANDS, **PLANT_SLAG_CHEMISTRY_BANDS}.items()
     }
+    assert {b["key"]: b["unit"] for b in ref["slag_bands"]}["al2o3"] == "%"
     assert {b["fact_id"]: (b["lo"], b["hi"]) for b in ref["bands"]} == {
         f: reg.band(f) for f in ("BAND-01", "BAND-02", "BAND-03")
     }
@@ -535,6 +665,9 @@ def test_a_run_started_on_the_page_appears_on_the_live_twin_plan_card(api) -> No
     assert latest.status_code == 200 and latest.json()["id"] == out["run_id"]
     assert latest.json()["trigger"] == "user" and latest.json()["requested_by"] == "sup"
     assert call(api, "GET", "op", "/api/optimiser/runs").json()[0]["id"] == out["run_id"]
+    # the run list's headline is on the plant's basis: coke dry, fuel rate = coke dry + nut coke dry + PCI
+    assert latest.json()["coke_kg_thm"] == pytest.approx(302.2, abs=0.3)
+    assert latest.json()["fuel_rate_kg_thm"] == pytest.approx(559.0, abs=0.3)
     assert out["run_id"] and out["status"] == "ok"  # the job's result names the run (read by job id with Redis)
     result = call(api, "GET", "op", f"/api/optimiser/runs/{out['run_id']}/result").json()
     assert result["case"]["settings_set"] == sorted(CASE_SETTINGS) and result["production_target_t_d"] == 2270.0
