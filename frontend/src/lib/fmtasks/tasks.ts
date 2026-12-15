@@ -6,7 +6,7 @@
 import type { Schemas } from '../api/client.ts';
 import type { StatusKind } from '../components/status.ts';
 import { formatDuration, istDateTime } from '../time/format.ts';
-import type { ReasoningLevel } from '../furnacemind/furnacemind.ts';
+import { reasoningLabel, type ReasoningLevel } from '../furnacemind/furnacemind.ts';
 
 export type Task = Schemas['TaskView'];
 export type TaskRun = Schemas['TaskRunView'];
@@ -58,7 +58,7 @@ export function emptyDraft(options: TaskOptions | null): Draft {
 		skills: [],
 		tools: [...(options?.default_tools ?? [])],
 		kind: 'times',
-		times: ['06:15', '14:15', '22:15'],
+		times: ['06:05', '14:05', '22:05'],
 		days: [...ALL_DAYS],
 		everyMinutes: 240,
 		minute: 0,
@@ -266,11 +266,9 @@ export function withSkillTools(
 	return [...names];
 }
 
-/** `Medium · openai/gpt-5.4-nano (recommended)`. */
+/** `Medium (recommended)`, `Fast`, `High reasoning`: the profile, never a model name. */
 export function modelLabel(option: ModelOption): string {
-	return (
-		[option.key, option.model].filter(Boolean).join(' · ') + (option.recommended ? ' (recommended)' : '')
-	);
+	return (option.label || reasoningLabel(option.key)) + (option.recommended ? ' (recommended)' : '');
 }
 
 /** `Shift Pulse · latest (v3)` / `Shift Pulse · v1 pinned`. */
@@ -312,7 +310,7 @@ export function stepFacts(step: RunStep): string[] {
 	if (step.tool_calls) out.push(`${step.tool_calls} tool call${step.tool_calls === 1 ? '' : 's'}`);
 	if (step.figures) out.push(`${step.figures} chart${step.figures === 1 ? '' : 's'}`);
 	if (step.retries) out.push(`${step.retries} retr${step.retries === 1 ? 'y' : 'ies'}`);
-	if (step.fallback_used) out.push(`answered by ${step.fallback_used}`);
+	if (step.fallback_used) out.push(`answered by ${reasoningLabel(step.fallback_used)}`);
 	return out;
 }
 
@@ -348,7 +346,7 @@ export function runFacts(run: TaskRun): string[] {
 	if (run.figures) out.push(`${run.figures} chart${run.figures === 1 ? '' : 's'}`);
 	if (run.datasets) out.push(`${run.datasets} dataset${run.datasets === 1 ? '' : 's'}`);
 	if (run.retries) out.push(`${run.retries} retr${run.retries === 1 ? 'y' : 'ies'}`);
-	if (run.fallback_used) out.push(`answered by ${run.fallback_used}`);
+	if (run.fallback_used) out.push(`answered by ${reasoningLabel(run.fallback_used)}`);
 	return out;
 }
 

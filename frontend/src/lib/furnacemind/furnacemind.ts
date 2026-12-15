@@ -22,6 +22,22 @@ export type ReasoningLevel = Conversation['reasoning_level'];
 
 export const REASONING_LEVELS: ReasoningLevel[] = ['Low', 'Medium', 'High'];
 
+/**
+ * What the app calls each reasoning level (user decision 15 Dec 2026: no model name is shown). Equal to
+ * `LEVEL_LABELS` of `services/model_names.py` (tests/test_services_model_names.py).
+ */
+export const REASONING_LABELS: Record<ReasoningLevel, string> = {
+	Low: 'Fast',
+	Medium: 'Medium',
+	High: 'High reasoning'
+};
+
+/** `Low` -> `Fast`, `High` -> `High reasoning`; any other value as it is. */
+export function reasoningLabel(level: string | null | undefined): string {
+	if (!level) return '';
+	return (REASONING_LABELS as Record<string, string>)[level] ?? level;
+}
+
 /** Events of a turn's stream (`event:` is the type). */
 export type StreamEvent =
 	| Schemas['FmUserMessageEvent']
@@ -259,13 +275,12 @@ export function csvName(part: DatasetPart, suffix = ''): string {
 	return `${base}${suffix}.csv`;
 }
 
-/** One line under an answer: duration, tool calls and model. */
+/** One line under an answer: duration and tool calls. */
 export function answerFacts(message: Message): string[] {
 	const facts: string[] = [];
 	const duration = message.meta?.['duration_s'];
 	if (typeof duration === 'number') facts.push(formatQuantity(duration, 1, 's'));
 	const calls = message.meta?.['tool_calls'];
 	if (typeof calls === 'number') facts.push(`${calls} tool ${calls === 1 ? 'call' : 'calls'}`);
-	if (message.model) facts.push(message.model);
 	return facts;
 }

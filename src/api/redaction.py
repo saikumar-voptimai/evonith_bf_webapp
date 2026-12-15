@@ -1,5 +1,9 @@
-"""Demo mode on the wire (``BF_DEMO=1``; user decision 16 Nov 2026, demo branch): every ``/api`` response leaves the
-twin-api with the plant, site, supplier and mine names replaced (``utils.demo``, rules in ``config/demo.yml``).
+"""What every ``/api`` response leaves the twin-api without:
+
+* the language models' ids, always (user decision 15 Dec 2026): a configured model id becomes its reasoning profile's
+  label, ``Fast`` / ``Medium`` / ``High reasoning`` (``services.model_names.hide_bytes``);
+* in demo mode (``BF_DEMO=1``; user decision 16 Nov 2026, demo branch) the plant, site, supplier and mine names
+  (``utils.demo``, rules in ``config/demo.yml``).
 
 A pure ASGI middleware, so it sees every body the routes produce, also the server-sent events of the live stream and
 of FurnaceMind's answers:
@@ -13,7 +17,8 @@ of FurnaceMind's answers:
 Read-only views that show ids as text (``id_paths`` of ``config/demo.yml``) get the names inside their ids replaced
 as well; every other response keeps its ids, which the SPA sends back on a save.
 
-Anything else (images, downloads of other types) passes unchanged. With demo mode off the middleware is a no-op.
+Anything else (images, downloads of other types) passes unchanged. With demo mode off, a body that names no
+configured model leaves as it came (a byte scan, no JSON parse).
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
+from services import model_names
 from utils import demo
 
 Scope = MutableMapping[str, Any]
@@ -38,18 +44,29 @@ def _content_type(headers: list[tuple[bytes, bytes]]) -> str:
     return ""
 
 
-class DemoRedaction:
-    """Redacts the bodies of ``/api`` responses while demo mode is on."""
+def _buffered(raw: bytes, content_type: str, *, names: bool, ids: bool) -> bytes:
+    if names:
+        raw = demo.redact_text_bytes(raw) if content_type.startswith("text/") else demo.redact_json_bytes(raw, ids=ids)
+    return model_names.hide_bytes(raw)
+
+
+def _event(event: bytes, *, names: bool) -> bytes:
+    return model_names.hide_bytes(demo.redact_sse_event(event) if names else event)
+
+
+class ResponseRedaction:
+    """Takes the model ids, and in demo mode the plant's names, out of the bodies of ``/api`` responses."""
 
     def __init__(self, app: Callable[[Scope, Receive, Send], Awaitable[None]]) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope.get("type") != "http" or not demo.enabled() or not str(scope.get("path", "")).startswith("/api"):
+        if scope.get("type") != "http" or not str(scope.get("path", "")).startswith("/api"):
             await self.app(scope, receive, send)
             return
 
-        ids = demo.ids_on(str(scope.get("path", "")))
+        names = demo.enabled()
+        ids = names and demo.ids_on(str(scope.get("path", "")))
         mode = "pass"
         start: Message | None = None
         content_type = ""
@@ -81,12 +98,7 @@ class DemoRedaction:
                 chunks.append(body)
                 if more:
                     return
-                raw = b"".join(chunks)
-                out = (
-                    demo.redact_text_bytes(raw)
-                    if content_type.startswith("text/")
-                    else demo.redact_json_bytes(raw, ids=ids)
-                )
+                out = _buffered(b"".join(chunks), content_type, names=names, ids=ids)
                 assert start is not None
                 headers = [(k, v) for k, v in start.get("headers", []) if k.lower() != b"content-length"]
                 headers.append((b"content-length", str(len(out)).encode("latin-1")))
@@ -96,9 +108,9 @@ class DemoRedaction:
                 pending += body.replace(b"\r\n", b"\n")
                 events = pending.split(b"\n\n")
                 pending = events.pop()  # the unfinished tail waits for the next chunk
-                out = b"".join(demo.redact_sse_event(e) + b"\n\n" for e in events)
+                out = b"".join(_event(e, names=names) + b"\n\n" for e in events)
                 if not more and pending:
-                    out += demo.redact_sse_event(pending)
+                    out += _event(pending, names=names)
                     pending = b""
                 if out or not more:
                     await send({"type": "http.response.body", "body": out, "more_body": more})

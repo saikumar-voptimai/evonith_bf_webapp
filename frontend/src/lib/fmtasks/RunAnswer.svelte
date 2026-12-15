@@ -14,7 +14,12 @@ owner can ask a follow-up.
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import DatasetPanel from '#lib/furnacemind/DatasetPanel.svelte';
 	import FigurePanel from '#lib/furnacemind/FigurePanel.svelte';
-	import { latestArtifacts, messageArtifacts, type ArtifactRef } from '#lib/furnacemind/furnacemind.ts';
+	import {
+		latestArtifacts,
+		messageArtifacts,
+		reasoningLabel,
+		type ArtifactRef
+	} from '#lib/furnacemind/furnacemind.ts';
 	import MessageItem from '#lib/furnacemind/MessageItem.svelte';
 	import {
 		isActive,
@@ -54,7 +59,7 @@ owner can ask a follow-up.
 	const skillLabels = $derived(
 		(detail?.skills ?? []).map((s) => (s.version ? `${s.name} v${s.version}` : s.name))
 	);
-	const model = $derived(run?.model ?? detail?.model ?? null);
+	const model = $derived(detail?.reasoning_level ? reasoningLabel(detail.reasoning_level) : null);
 	const steps = $derived(run?.steps ?? []);
 
 	function pick(ref: ArtifactRef): void {

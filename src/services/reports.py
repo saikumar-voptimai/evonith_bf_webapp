@@ -39,6 +39,7 @@ from reports.furnace_report.data import ReportTimeframe, ShiftReportData
 from reports.furnace_report.status import ATTENTION_FROM, UNSTABLE_FROM, Thresholds, evaluate, load_thresholds
 from reports.furnace_report.timeframe import get_report_timeframe
 from reports.rendering import ReportDocument
+from services import model_names
 from utils.shift_windows import last_completed_shift, previous_shift
 
 if TYPE_CHECKING:  # the service imports the data sources (InfluxDB, Neon): loaded by ``generate`` only
@@ -413,9 +414,8 @@ def detail_data(row: Any, thresholds: Thresholds | None = None) -> dict[str, Any
     data = _get(row, "data") or {}
     return summary_data(row) | {
         "narrative": _get(row, "narrative"),
-        "narrative_error": _get(row, "narrative_error"),
+        "narrative_error": model_names.hide(_get(row, "narrative_error")),
         "narrative_tries": _get(row, "narrative_tries") or 0,
-        "narrative_model": _get(row, "narrative_model"),
         "data": data,
         "document": _get(row, "document") or {},
         "kpis": kpi_checks(data, thresholds),
@@ -434,7 +434,7 @@ def job_result(report: GeneratedReport, report_id: str | None) -> dict[str, Any]
         "furnace_status": report.data.status,
         "narrative_status": report.narrative.status,
         "narrative_tries": report.narrative.tries,
-        "narrative_error": report.narrative.error,
+        "narrative_error": model_names.hide(report.narrative.error),
     }
     out.update({k: values[k] for k in SUMMARY_FIELDS if k.endswith(("_t_h", "_kg_thm", "_pct"))})
     if report_id is None:

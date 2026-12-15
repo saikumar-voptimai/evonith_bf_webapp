@@ -5227,18 +5227,6 @@
             "title": "Missing",
             "type": "array"
           },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Model that wrote it",
-            "title": "Model"
-          },
           "notes_sha1": {
             "anyOf": [
               {
@@ -8477,21 +8465,9 @@
             "description": "The owner's feedback on an answer; null when not given"
           },
           "meta": {
-            "description": "Reasoning level, model status and error, duration_s (s), tool_calls (count); a quick skill's question: skill (slug) and display (the text the chat shows instead of the prompt)",
+            "description": "Reasoning level, model status and error, duration_s (s), tool_calls (count); a quick skill's question: skill (slug) and display (the text the chat shows instead of the prompt). No model id (services.model_names)",
             "title": "Meta",
             "type": "object"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Model that answered",
-            "title": "Model"
           },
           "parts": {
             "description": "What the answer showed, in order",
@@ -16914,18 +16890,6 @@
       },
       "ModelOption": {
         "properties": {
-          "effort": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Reasoning effort sent with it",
-            "title": "Effort"
-          },
           "key": {
             "enum": [
               "Low",
@@ -16935,17 +16899,10 @@
             "title": "Key",
             "type": "string"
           },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "OpenRouter model id",
-            "title": "Model"
+          "label": {
+            "description": "What the app calls it: Fast, Medium or High reasoning",
+            "title": "Label",
+            "type": "string"
           },
           "recommended": {
             "default": false,
@@ -16954,7 +16911,8 @@
           }
         },
         "required": [
-          "key"
+          "key",
+          "label"
         ],
         "title": "ModelOption",
         "type": "object"
@@ -22744,18 +22702,6 @@
             "title": "Kind",
             "type": "string"
           },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Model that answered",
-            "title": "Model"
-          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -24530,18 +24476,6 @@
             ],
             "description": "Why there is no narrative: the error of each try",
             "title": "Narrative Error"
-          },
-          "narrative_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Model that wrote the narrative",
-            "title": "Narrative Model"
           },
           "narrative_status": {
             "enum": [
@@ -29163,18 +29097,6 @@
             "title": "Instruction",
             "type": "string"
           },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Model id of the profile when the run started",
-            "title": "Model"
-          },
           "reasoning_level": {
             "anyOf": [
               {
@@ -29184,7 +29106,7 @@
                 "type": "null"
               }
             ],
-            "description": "Model profile of the run",
+            "description": "Reasoning profile of the run (Low, Medium, High)",
             "title": "Reasoning Level"
           },
           "revision": {
@@ -29357,17 +29279,6 @@
               }
             ],
             "title": "Job Id"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
           },
           "requested_by": {
             "title": "Requested By",
@@ -29703,18 +29614,6 @@
               }
             ],
             "title": "Last Run At"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Model id of the reasoning profile",
-            "title": "Model"
           },
           "name": {
             "title": "Name",

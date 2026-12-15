@@ -50,8 +50,7 @@ class TaskRunDetail(BaseModel):
     instruction: str = Field("", description="The instruction as the run asked it")
     skills: list[RunSkill] = Field(default_factory=list, description="The skills the run ran, in order")
     tools: list[str] = Field(default_factory=list, description="Tools the run was offered")
-    reasoning_level: str | None = Field(None, description="Model profile of the run")
-    model: str | None = Field(None, description="Model id of the profile when the run started")
+    reasoning_level: str | None = Field(None, description="Reasoning profile of the run (Low, Medium, High)")
     conversation: fm.FmConversation | None = Field(None, description="The answer; null before the run has one")
     can_continue: bool = Field(False, description="The signed-in user owns the conversation and may ask a follow-up")
 
@@ -117,7 +116,6 @@ def get_run(
         skills=[RunSkill.model_validate(s) for s in skills],
         tools=list(ran.get("tools") or []),
         reasoning_level=ran.get("reasoning_level"),
-        model=ran.get("model"),
         conversation=conversation,
         can_continue=conversation is not None and conversation.owner == _principal(request).username,
     )

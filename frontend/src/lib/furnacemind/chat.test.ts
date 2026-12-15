@@ -6,7 +6,7 @@ import type { Conversation, Message, Part, SkillList, StreamEvent } from './furn
 const T = '2026-10-29T04:30:00Z';
 
 function msg(seq: number, role: 'user' | 'assistant', content: string, parts: Part[] = []): Message {
-	return { seq, role, content, parts, status: 'complete', created_at: T, meta: {}, model: null };
+	return { seq, role, content, parts, status: 'complete', created_at: T, meta: {} };
 }
 
 function conv(id: string, messages: Message[] = [], running = false): Conversation {

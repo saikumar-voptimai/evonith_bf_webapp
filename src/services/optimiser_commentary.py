@@ -21,6 +21,7 @@ from typing import Any
 
 import pandas as pd
 
+from services import model_names
 from services.optimiser_results import flux_ids_of
 from utils.burden_engine.commentary import SYSTEM_PROMPT, CommentaryContext, build_context, load_notes
 from utils.burden_engine.facts import FactRegister, load_register
@@ -211,9 +212,8 @@ def view(row: Any) -> dict[str, Any]:
         "generated_at": _get(row, "generated_at"),
         "status": _get(row, "status"),
         "text": _get(row, "body"),
-        "error": _get(row, "error"),
+        "error": model_names.hide(_get(row, "error")),
         "tries": _get(row, "tries") or 0,
-        "model": _get(row, "model"),
         "missing": list(_get(row, "missing") or []),
         "notes_sha1": _get(row, "notes_sha1"),
         "facts_version": _get(row, "facts_version"),

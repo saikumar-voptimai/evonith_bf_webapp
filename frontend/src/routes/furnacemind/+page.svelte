@@ -33,6 +33,7 @@
 		messageArtifacts,
 		parseTrial,
 		REASONING_LEVELS,
+		reasoningLabel,
 		runningLabel,
 		toolTrace
 	} from '#lib/furnacemind/furnacemind.ts';
@@ -155,7 +156,7 @@
 					<span class="k">Reasoning</span>
 					<select bind:value={chat.reasoning} disabled={chat.busy}>
 						{#each REASONING_LEVELS as level (level)}
-							<option value={level}>{level}</option>
+							<option value={level}>{reasoningLabel(level)}</option>
 						{/each}
 					</select>
 				</label>

@@ -11,7 +11,8 @@ notes, with the tools it allows, on the model it names, at the times it names:
 * **tools**: the agent's tools the job allows (``TOOLS``). A step is offered the tools its skill names that the job
   allows (a plant analysis also its chart), the composing turn the job's tools; the agent loop refuses any other
   (``agents.furnacemind.graph``);
-* **model**: a reasoning profile (``reasoning_level``: Low, Medium, High = the configured OpenRouter models);
+* **model**: a reasoning profile (``reasoning_level``: Low, Medium, High = the configured OpenRouter models, shown as
+  Fast, Medium and High reasoning; no view names a model id, ``services.model_names``);
 * **when**: ``TaskSchedule`` in IST: set times on chosen weekdays, every 15 minutes to every day, or on request only.
 
 A run follows ``agents.furnacemind.job_graph`` (prepare → each skill → compose → check) as FurnaceMind turns in one
@@ -50,6 +51,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from data.twin.models import FmTask, FmTaskRun
 from data.twin.repositories import Actor, NotFound, TwinStore
+from services import model_names
 from services.fm_tools import _TOOL_LABELS, DEFAULT_TOOLS, TOOL_NAMES, TOOLS, ToolOption
 
 log = logging.getLogger(__name__)
@@ -255,7 +257,7 @@ def _span(minutes: int) -> str:
 
 
 def describe(schedule: TaskSchedule | Mapping[str, Any]) -> str:
-    """The schedule in words, e.g. "Every day at 06:15, 14:15 and 22:15 IST", "Every 15 min (00:05, 00:20 …) IST"."""
+    """The schedule in words, e.g. "Every day at 06:05, 14:05 and 22:05 IST", "Every 15 min (00:05, 00:20 …) IST"."""
     sched = _schedule(schedule)
     if sched.kind == "manual":
         return "On request only"
@@ -284,10 +286,13 @@ class SchedulePreset(BaseModel):
     schedule: TaskSchedule
 
 
-#: Schedules the job form offers as a start (the shift-end slots follow the shift report of HH:05, so a skill reads
-#: the closed shift).
+#: Shift ends + 5 min, IST (user decision 15 Dec 2026): the handover job runs beside the shift report of HH:05 (the
+#: Shift Reports page's full document with its charts and tables); ``closed_shift`` gives the shift that just ended.
+SHIFT_END_TIMES = ["06:05", "14:05", "22:05"]
+
+#: Schedules the job form offers as a start.
 PRESETS: tuple[SchedulePreset, ...] = (
-    SchedulePreset(id="shift_end", label="After every shift", schedule=TaskSchedule(times=["06:15", "14:15", "22:15"])),
+    SchedulePreset(id="shift_end", label="After every shift", schedule=TaskSchedule(times=SHIFT_END_TIMES)),
     SchedulePreset(id="morning", label="Every morning", schedule=TaskSchedule(times=["07:00"])),
     SchedulePreset(id="weekly", label="Weekly, Monday", schedule=TaskSchedule(times=["08:00"], days=[0])),
     SchedulePreset(id="every_15m", label="Every 15 minutes", schedule=TaskSchedule(kind="interval", every_minutes=15)),
@@ -397,8 +402,8 @@ TEMPLATES: tuple[TaskTemplate, ...] = (
             "Turn the notes above into a handover note for the incoming shift: five bullet points at most, the KPIs "
             "that moved with their numbers, what to watch in the next 8 hours, and one action with its expected effect."
         ),
-        schedule=TaskSchedule(times=["06:15", "14:15", "22:15"]),
-        note="Shift Pulse and Thermal Watch after every shift, written as one handover note.",
+        schedule=TaskSchedule(times=SHIFT_END_TIMES),
+        note="Shift Pulse and Thermal Watch 5 minutes after every shift, written as one handover note.",
     ),
     TaskTemplate(
         id="thermal_morning",
@@ -466,7 +471,6 @@ class RunStep(BaseModel):
     duration_s: float | None = Field(None, description="Time the turn took, s")
     tool_calls: int = Field(0, description="Tool calls, count")
     figures: int = Field(0, description="Charts, count")
-    model: str | None = Field(None, description="Model that answered")
     retries: int = Field(0, description="Model calls tried again, count")
     fallback_used: str | None = Field(None, description="Reasoning profile that answered after the job's model failed")
     error: str | None = None
@@ -490,7 +494,6 @@ class TaskRunView(BaseModel):
     tool_calls: int | None = Field(None, description="Tool calls of the turns, count")
     figures: int | None = Field(None, description="Charts in the answer, count")
     datasets: int | None = Field(None, description="Dataset previews in the answer, count")
-    model: str | None = None
     steps: list[RunStep] = Field(default_factory=list, description="The run's turns in order")
     retries: int | None = Field(None, description="Model calls tried again, count")
     fallback_used: str | None = Field(None, description="Reasoning profile that answered after the job's model failed")
@@ -516,7 +519,6 @@ class TaskView(BaseModel):
     schedule_text: str = Field(..., description="The schedule in words")
     runs_per_day: float | None = Field(None, description="Runs on an average day; null on request only")
     reasoning_level: ReasoningLevel
-    model: str | None = Field(None, description="Model id of the reasoning profile")
     enabled: bool
     revision: int
     created_at: datetime
@@ -528,8 +530,7 @@ class TaskView(BaseModel):
 
 class ModelOption(BaseModel):
     key: ReasoningLevel
-    model: str | None = Field(None, description="OpenRouter model id")
-    effort: str | None = Field(None, description="Reasoning effort sent with it")
+    label: str = Field(..., description="What the app calls it: Fast, Medium or High reasoning")
     recommended: bool = False
 
 
@@ -557,25 +558,22 @@ class TaskOptions(BaseModel):
 
 
 def model_options() -> list[ModelOption]:
-    """The reasoning profiles of the settings (``settings.llm.openrouter.reasoning_profiles``)."""
+    """The reasoning profiles a job can run on, by their labels (user decision 15 Dec 2026: no model id is shown)."""
+    return [
+        ModelOption(key=key, label=model_names.level_label(key) or key, recommended=key == RECOMMENDED_LEVEL)
+        for key in LEVELS
+    ]
+
+
+def _profile_model(level: str) -> str | None:
+    """The model id of a reasoning profile, for the run's own record (never in a view)."""
     try:
         from utils.settings import settings
 
-        profiles = dict(settings.llm.openrouter.reasoning_profiles or {})
-    except Exception:  # noqa: BLE001 - settings not configured: the levels without their model ids
-        profiles = {}
-    out = []
-    for key in LEVELS:
-        profile = profiles.get(key)
-        out.append(
-            ModelOption(
-                key=key,
-                model=getattr(profile, "model_name", None),
-                effort=getattr(profile, "reasoning_effort", None),
-                recommended=key == RECOMMENDED_LEVEL,
-            )
-        )
-    return out
+        profile = (settings.llm.openrouter.reasoning_profiles or {}).get(level)
+    except Exception:  # noqa: BLE001 - settings not configured
+        return None
+    return getattr(profile, "model_name", None)
 
 
 def library_options(store: TwinStore | None) -> list[LibrarySkillOption]:
@@ -618,6 +616,14 @@ def options(store: TwinStore | None = None) -> TaskOptions:
     )
 
 
+def _step_view(stored: Mapping[str, Any]) -> RunStep:
+    """A stored step (a run of before 15 Dec 2026 also holds the model that answered: left out) with its error's
+    model ids hidden."""
+    step = RunStep.model_validate({k: v for k, v in dict(stored).items() if k != "model"})
+    step.error = model_names.hide(step.error)
+    return step
+
+
 def run_view(row: FmTaskRun) -> TaskRunView:
     meta = dict(row.meta or {})
     return TaskRunView(
@@ -633,13 +639,12 @@ def run_view(row: FmTaskRun) -> TaskRunView:
         conversation_id=str(row.conversation_id) if row.conversation_id else None,
         job_id=row.job_id,
         summary=row.summary or "",
-        error=row.error,
+        error=model_names.hide(row.error),
         duration_s=meta.get("duration_s"),
         tool_calls=meta.get("tool_calls"),
         figures=meta.get("figures"),
         datasets=meta.get("datasets"),
-        model=meta.get("model"),
-        steps=[RunStep.model_validate(s) for s in meta.get("steps") or []],
+        steps=[_step_view(s) for s in meta.get("steps") or []],
         retries=meta.get("retries"),
         fallback_used=meta.get("fallback_used"),
     )
@@ -680,7 +685,6 @@ def task_view(
     row: FmTask, last: FmTaskRun | None = None, library: Mapping[str, LibrarySkillOption] | None = None
 ) -> TaskView:
     schedule = TaskSchedule.model_validate(row.schedule or {"kind": "manual"})
-    models = {m.key: m.model for m in model_options()}
     return TaskView(
         id=str(row.id),
         owner=row.owner,
@@ -692,7 +696,6 @@ def task_view(
         schedule_text=describe(schedule) + ("" if row.enabled or schedule.kind == "manual" else " (paused)"),
         runs_per_day=runs_per_day(schedule),
         reasoning_level=row.reasoning_level,  # type: ignore[arg-type]
-        model=models.get(row.reasoning_level),  # type: ignore[call-overload]
         enabled=row.enabled,
         revision=int(row.revision or 1),
         created_at=_aware(row.created_at),  # type: ignore[arg-type]
@@ -948,7 +951,7 @@ class _Collected:
 
 def closed_shift(at: datetime) -> tuple[date, str]:
     """The shift a job's skill reports on: the one before the shift running at ``at`` (IST date, label), so a
-    handover at 14:15 reads shift A complete rather than the first 15 minutes of B. Page 7 opens on the running one."""
+    handover at 14:05 reads shift A complete rather than the first 5 minutes of B. Page 7 opens on the running one."""
     from utils.shift_windows import last_completed_shift, previous_shift
 
     return previous_shift(*last_completed_shift(at.astimezone(IST)))
@@ -1034,7 +1037,7 @@ class _JobRun:
         instruction = (task.instruction or "").strip()
         compose = bool(instruction) or len(steps) > 1
         self.total = len(steps) + (1 if compose else 0)
-        model = {m.key: m.model for m in model_options()}.get(self.level)  # type: ignore[call-overload]
+        model = _profile_model(self.level)
         snapshot = {
             "task": {
                 "name": task.name,
@@ -1117,11 +1120,10 @@ class _JobRun:
             tool_calls=int((message.meta or {}).get("tool_calls") or 0),
             figures=figures,
             datasets=datasets,
-            model=message.model,
         )
         if message.status == "failed":
             tried = f"{self.settings.tries} tries" + (
-                f" and the {client.fallback_used} model" if client.fallback_used else ""
+                f" and the {model_names.level_label(client.fallback_used)} profile" if client.fallback_used else ""
             )
             last = client.failures[-1] if client.failures else (message.meta or {}).get("model_error") or ""
             return StepOutcome(
@@ -1208,7 +1210,6 @@ def execute_run(
             duration_s=outcome.duration_s or None,
             tool_calls=outcome.tool_calls,
             figures=outcome.figures,
-            model=outcome.model,
             retries=outcome.retries,
             fallback_used=outcome.fallback_used,
             error=outcome.error,
@@ -1225,21 +1226,18 @@ def execute_run(
                 duration_s=c.duration_s or None,
                 tool_calls=c.tool_calls,
                 figures=c.figures,
-                model=c.model,
                 retries=c.retries,
                 fallback_used=c.fallback_used,
                 error=c.error,
             )
         )
     outcomes = [o for _p, o in result.steps] + ([result.compose] if result.compose is not None else [])
-    models = [o.model for o in outcomes if o.model]
     fallbacks = [o.fallback_used for o in outcomes if o.fallback_used]
     meta = {
         "duration_s": round(hooks.elapsed(), 1),
         "tool_calls": sum(o.tool_calls for o in outcomes),
         "figures": sum(o.figures for o in outcomes),
         "datasets": sum(o.datasets for o in outcomes),
-        "model": models[-1] if models else None,
         "steps": [s.model_dump(mode="json") for s in steps],
         "retries": sum(o.retries for o in outcomes),
         "fallback_used": fallbacks[-1] if fallbacks else None,

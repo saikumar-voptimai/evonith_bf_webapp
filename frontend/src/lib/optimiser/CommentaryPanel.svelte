@@ -94,7 +94,7 @@ model, time and what the context lacked.
 			{#if view.error}<p class="muted">{view.error}</p>{/if}
 		{/if}
 		<p class="muted">
-			{at ? `${istDateTime(at)} IST` : ''}{view.model ? ` · ${view.model}` : ''} · requested by {view.requested_by}{view.facts_version
+			{at ? `${istDateTime(at)} IST` : ''} · requested by {view.requested_by}{view.facts_version
 				? ` · fact register v${view.facts_version}`
 				: ''}
 		</p>

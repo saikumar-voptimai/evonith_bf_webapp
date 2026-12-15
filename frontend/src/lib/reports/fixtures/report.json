@@ -44,7 +44,6 @@
     "narrative": "Shift B needs **attention**: fuel rate 541.7 kg/tHM, above 530; ETA CO 46.2 %.\n\nAgainst shift A:\n- production up 1.2 t/h\n- belly spread wider\n\nWatch the belly Q4 and keep the blast at 231,000 Nm\u00b3/h.",
     "narrative_error": null,
     "narrative_tries": 1,
-    "narrative_model": "fake/model-1",
     "data": {
       "shift_date": "2026-10-26",
       "shift_label": "B",

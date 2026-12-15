@@ -13,6 +13,8 @@ import {
 	previewCsv,
 	previewRows,
 	questionText,
+	REASONING_LEVELS,
+	reasoningLabel,
 	runningLabel,
 	skillLabel,
 	toolTrace,
@@ -64,7 +66,6 @@ function message(seq: number, parts: Part[], extra: Partial<Message> = {}): Mess
 		status: 'complete',
 		created_at: '2026-10-29T04:30:00Z',
 		meta: { duration_s: 4.26, tool_calls: 2 },
-		model: 'deepseek/r1',
 		...extra
 	};
 }
@@ -144,6 +145,14 @@ describe('dataset preview', () => {
 	});
 });
 
+describe('reasoning levels', () => {
+	it('shows a level by its label, never a model name', () => {
+		expect(REASONING_LEVELS.map(reasoningLabel)).toEqual(['Fast', 'Medium', 'High reasoning']);
+		expect(reasoningLabel('Other')).toBe('Other');
+		expect(reasoningLabel(null)).toBe('');
+	});
+});
+
 describe('messages', () => {
 	it('shows a quick skill by its display text and an answer with its facts', () => {
 		const skill = message(1, [], {
@@ -153,7 +162,7 @@ describe('messages', () => {
 		});
 		expect(questionText(skill)).toBe('Heatloads - last 8h');
 		expect(questionText(message(1, [], { role: 'user', content: 'Why?', meta: {} }))).toBe('Why?');
-		expect(answerFacts(message(2, []))).toEqual(['4.3 s', '2 tool calls', 'deepseek/r1']);
+		expect(answerFacts(message(2, []))).toEqual(['4.3 s', '2 tool calls']);
 	});
 
 	it('parses the stream events the page knows', () => {

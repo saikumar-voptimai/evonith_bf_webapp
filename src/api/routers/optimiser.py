@@ -104,7 +104,6 @@ class CommentaryView(BaseModel):
     text: str | None = Field(None, description="The commentary (Markdown), generated text")
     error: str | None = Field(None, description="Error of each try (failed)")
     tries: int = Field(0, description="LLM calls made, count")
-    model: str | None = Field(None, description="Model that wrote it")
     missing: list[str] = Field(default_factory=list, description="What the context lacked")
     notes_sha1: str | None = Field(None, description="SHA-1 of the optimiser notes in the context")
     facts_version: str | None = Field(None, description="Fact register version in the context")

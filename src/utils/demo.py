@@ -1,7 +1,7 @@
 """Demo mode (``BF_DEMO=1``; user decision 16 Nov 2026, demo branch): the names of the existing plant, its site, its
 suppliers and its mines are replaced wherever the app shows them, by the rules of ``config/demo.yml``.
 
-Pure functions, no web framework: the twin-api applies them to every response (``api.demo.DemoRedaction``), the
+Pure functions, no web framework: the twin-api applies them to every response (``api.redaction.ResponseRedaction``), the
 FurnaceMind service to the skill questions it stores and ``agents.furnace_tools`` to the tool results the model reads,
 so a name reaches neither the screen nor the model.
 

@@ -14,6 +14,7 @@ schedule is on. Mount it when the form opens; it starts from `task` (a change) o
 	import X from '@lucide/svelte/icons/x';
 	import Button from '#lib/components/Button.svelte';
 	import Dialog from '#lib/components/Dialog.svelte';
+	import { reasoningLabel } from '#lib/furnacemind/furnacemind.ts';
 	import {
 		draftFrom,
 		draftProblems,
@@ -70,7 +71,6 @@ schedule is on. Mount it when the form opens; it starts from `task` (a change) o
 	const perDay = $derived(runsPerDay(draft));
 	const templateNote = $derived(options.templates.find((t) => t.id === template)?.note ?? '');
 	const fallback = $derived(options.fallback_models.find((m) => m !== draft.reasoning) ?? null);
-	const chosenModel = $derived(options.models.find((m) => m.key === draft.reasoning) ?? null);
 	const lastMinute = $derived(Math.min(59, draft.everyMinutes - 1));
 
 	function librarySkill(slug: string) {
@@ -410,8 +410,9 @@ schedule is on. Mount it when the form opens; it starts from `task` (a change) o
 					{/each}
 				</select>
 				<span class="hint">
-					{#if chosenModel?.effort}Reasoning {chosenModel.effort}.
-					{/if}A busy or failing model is tried again{fallback ? `; then the ${fallback} model answers` : ''}.
+					A busy or failing model is tried again{fallback
+						? `; then the ${reasoningLabel(fallback)} profile answers`
+						: ''}.
 				</span>
 			</label>
 			<label class="check">

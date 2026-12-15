@@ -1426,8 +1426,9 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   library skills in order, each the latest published version or a pinned one (`fm_task.skills` [{slug, version}],
   `revision`), then an instruction that combines their notes (either alone is enough), at IST times on chosen
   weekdays, every 15 min to 1 day (`every_minutes` ∈ `INTERVAL_MINUTES`, slots from IST midnight + `minute`;
-  `every_hours` still read) or on request only, on a model of the reasoning profiles (default Medium) with the tools
-  it allows (`services/fm_tools.TOOLS`, 16 tools in groups; equal to `get_openai_tool_schemas()` and `SKILL_TOOLS`,
+  `every_hours` still read; the *After every shift* preset and the handover template at 06:05 / 14:05 / 22:05,
+  `SHIFT_END_TIMES`, beside the Shift Reports page's `report.shift`, user decision 15 Dec 2026) or on request only,
+  on a reasoning profile (default Medium) with the tools it allows (`services/fm_tools.TOOLS`, 16 tools in groups; equal to `get_openai_tool_schemas()` and `SKILL_TOOLS`,
   tested). Tables `twin.fm_task` / `twin.fm_task_run` (twin_0010, 0011: run status `partial`); `services/fm_tasks.py`
   (schedule math `next_run` / `slots_between` / `describe` / `runs_per_day`, presets, seven templates naming library
   slugs, `save_task` / `delete_task` audited `fm.task.save` / `fm.task.delete`, `dispatch`, `execute_run`); routes
@@ -1439,7 +1440,7 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   skipped, and a run without an end after 40 min is closed as failed. A run (`agents/furnacemind/job_graph.py`, a
   LangGraph: prepare → one step per skill → compose → check) is a FurnaceMind conversation of the job's owner titled
   "Job: <name> · <IST time>": `prepare` pins the versions and stores the job's snapshot in the run; each skill step is
-  one turn on the shift that closed before the slot (`fm_tasks.closed_shift`, so a 14:15 handover reads shift A) with
+  one turn on the shift that closed before the slot (`fm_tasks.closed_shift`, so a 14:05 handover reads shift A) with
   the tools its skill names that the job allows (an analysis also `show_skill_chart`; `skill_turn_tools`); a failed
   step leaves the run `partial` and the next step runs; `compose`
   (an instruction, or several skills) gets the notes and the job's tools, and when it fails the notes are the answer.
@@ -1458,6 +1459,16 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   ordered skills, tool warnings and the model, `RunAnswer` with the steps). The rail marks the most specific item
   (`NavRail`). Tests `tests/test_services_fm_skills.py`, `test_api_fm_skills.py`, `test_services_fm_tasks.py`,
   `test_api_fm_tasks.py`, `test_furnacemind_job_graph.py`, `lib/fmskills/skills.test.ts`, `lib/fmtasks/tasks.test.ts`.
+- **No model names** (user decision 15 Dec 2026): the reasoning profiles `Low` / `Medium` / `High` (stored keys) read
+  **Fast**, **Medium** and **High reasoning** (`services/model_names.LEVEL_LABELS` = the SPA's `REASONING_LABELS` in
+  `lib/furnacemind/furnacemind.ts`, tested). No view carries a model id: the FurnaceMind message (no `model`;
+  `meta` without `primary_model` / `actual_model` / `reasoning_effort`, `visible_meta`), the job options (`key`,
+  `label`, `recommended`), job, run and step views, the run detail, the optimiser commentary and the shift report's
+  narrative (no `narrative_model`); errors pass `model_names.hide`. The rows keep the model for the record (the run's
+  snapshot `task.model`). Every `/api` body then passes `api.redaction.ResponseRedaction` (outermost middleware, demo
+  mode or not): each configured model id (the profiles', `OPENROUTER_MODEL`, `OPENAI_MODEL`, the memory model; with
+  or without provider, tag or date) becomes its profile's label, another configured model `AI model`. Streamlit
+  (`/legacy`) is unchanged. Tests `tests/test_services_model_names.py`.
 - Retirement of Streamlit pages (SV-6.7): `docs/retirement.md` lists per page the Svelte replacement, parity tests,
   gate, shadow use and sign-off (none retired yet; G2 / G3 pending). Retire with `retirement=Retirement(date,
   routes)` on the `AppPageDescriptor`: the page leaves the navigation, the Welcome tiles, the feedback list and
@@ -1510,7 +1521,7 @@ Nothing here changes the app outside demo mode.
   mines, deck and bucket names; case-insensitive, word-bounded, case style kept: `LLOYDS CLO` → `SOURCE B CLO`). Ids
   joined by underscores (`lloyds_clo`) are left alone on the wire, because the SPA sends them back on a save; read-only
   views that draw ids as text get them replaced too (`id_paths`: `/api/strata`). Host paths (the Jobs and health disk
-  rows) become "the app disk"; a regex rule that starts with "/" says `bounded: false`. Applied (1) to every `/api` response by `api.demo.DemoRedaction` (outermost ASGI middleware: JSON,
+  rows) become "the app disk"; a regex rule that starts with "/" says `bounded: false`. Applied (1) to every `/api` response by `api.redaction.ResponseRedaction` (outermost ASGI middleware: JSON,
   problem+json, CSV, text, server-sent events per event), (2) to every message the LLM reads, ids included
   (`agents.llm.llm_client.messages_for_model` in `OpenRouterClient._base_kwargs`; also the FurnaceMind tool results in
   `furnace_tools.execute_openai_tool_call` and the skill question / system prompt in `services.furnacemind.start_skill`),

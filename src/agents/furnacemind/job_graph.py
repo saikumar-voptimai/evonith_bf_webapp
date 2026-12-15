@@ -51,7 +51,6 @@ class StepOutcome:
     tool_calls: int = 0
     figures: int = 0
     datasets: int = 0
-    model: str | None = None
     error: str | None = None
     retries: int = 0
     fallback_used: str | None = None

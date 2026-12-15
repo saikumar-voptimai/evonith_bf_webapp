@@ -23,6 +23,7 @@
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import RunAnswer from '#lib/fmtasks/RunAnswer.svelte';
 	import TaskEditor from '#lib/fmtasks/TaskEditor.svelte';
+	import { reasoningLabel } from '#lib/furnacemind/furnacemind.ts';
 	import { FmTasksPage } from '#lib/fmtasks/tasks.svelte.ts';
 	import {
 		canChange,
@@ -208,7 +209,7 @@
 						</div>
 						<div>
 							<dt>Model</dt>
-							<dd>{task.reasoning_level}{task.model ? ` · ${task.model}` : ''}</dd>
+							<dd>{reasoningLabel(task.reasoning_level)}</dd>
 						</div>
 						<div>
 							<dt>Runs</dt>

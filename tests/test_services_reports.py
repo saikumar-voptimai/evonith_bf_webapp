@@ -291,7 +291,7 @@ def test_the_report_data_equal_the_reports_tab(store, monkeypatch) -> None:
     assert (
         detail["status"] == "complete"
         and detail["narrative_tries"] == 1
-        and detail["narrative_model"] == "fake/model-1"
+        and "narrative_model" not in detail
     )
 
 

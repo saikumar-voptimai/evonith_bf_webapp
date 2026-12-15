@@ -491,7 +491,7 @@ def test_after_the_tries_the_fallback_model_answers(store, agent) -> None:
     task = _task(store, svc.TaskSchedule(kind="manual"), ist(2026, 12, 11, 9, 0))
     view = execute(store, svc.request_run(store, task.id, "sup").id)
     assert view.status == "complete" and view.fallback_used == "Low" and view.retries == 2
-    assert view.model == "fake/low" and view.steps[0].fallback_used == "Low"
+    assert view.steps[0].fallback_used == "Low" and "fake/low" not in view.model_dump_json()  # the profile, no id
     assert low.offered  # the fallback answered the turn's calls
 
 

@@ -83,9 +83,9 @@ const OPTIONS: TaskOptions = {
 		}
 	],
 	models: [
-		{ key: 'Low', model: 'm/low', effort: 'low', recommended: false },
-		{ key: 'Medium', model: 'm/mid', effort: 'medium', recommended: true },
-		{ key: 'High', model: 'm/high', effort: 'high', recommended: false }
+		{ key: 'Low', label: 'Fast', recommended: false },
+		{ key: 'Medium', label: 'Medium', recommended: true },
+		{ key: 'High', label: 'High reasoning', recommended: false }
 	],
 	fallback_models: ['Medium', 'Low'],
 	interval_minutes: [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440],
@@ -171,7 +171,7 @@ describe('the form draft', () => {
 		expect(d.tools).toEqual(['fetch_ml_data', 'execute_python_plot']);
 		expect(scheduleOf(d)).toEqual({
 			kind: 'times',
-			times: ['06:15', '14:15', '22:15'],
+			times: ['06:05', '14:05', '22:05'],
 			days: [0, 1, 2, 3, 4, 5, 6],
 			minute: 0
 		});
@@ -236,8 +236,9 @@ describe('the form draft', () => {
 	it('starts on the recommended model', () => {
 		expect(emptyDraft(OPTIONS).reasoning).toBe('Medium');
 		expect(emptyDraft(null).reasoning).toBe('Medium');
-		expect(modelLabel(OPTIONS.models[1]!)).toBe('Medium · m/mid (recommended)');
-		expect(modelLabel(OPTIONS.models[0]!)).toBe('Low · m/low');
+		expect(modelLabel(OPTIONS.models[1]!)).toBe('Medium (recommended)');
+		expect(modelLabel(OPTIONS.models[0]!)).toBe('Fast');
+		expect(modelLabel(OPTIONS.models[2]!)).toBe('High reasoning');
 	});
 
 	it('holds the first run of an interval inside the interval', () => {
@@ -353,11 +354,11 @@ describe('runs', () => {
 		]);
 	});
 
-	it('lists a run’s tries and the model that answered', () => {
+	it('lists a run’s tries and the profile that answered, never a model name', () => {
 		expect(runFacts(run(1, 'complete', { duration_s: 90, retries: 2, fallback_used: 'Low' }))).toEqual([
 			'1 min 30 s',
 			'2 retries',
-			'answered by Low'
+			'answered by Fast'
 		]);
 	});
 
@@ -373,7 +374,6 @@ describe('runs', () => {
 			figures: 1,
 			retries: 1,
 			fallback_used: null,
-			model: 'm/mid',
 			error: null
 		};
 		expect(stepStatus(step)).toEqual({ kind: 'ok', label: 'Done' });

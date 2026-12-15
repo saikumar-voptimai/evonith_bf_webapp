@@ -178,7 +178,6 @@ class ShiftReportDetail(ShiftReportSummary):
     narrative: str | None = Field(None, description="The LLM's handover analysis (null without narrative)")
     narrative_error: str | None = Field(None, description="Why there is no narrative: the error of each try")
     narrative_tries: int = Field(..., description="LLM calls made, count (2 = first call and the retry)")
-    narrative_model: str | None = Field(None, description="Model that wrote the narrative")
     data: ShiftReportDataView
     document: ReportDocumentView
     kpis: list[KpiStatusView] = Field(

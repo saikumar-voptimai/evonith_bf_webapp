@@ -52,6 +52,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 
 from data.twin.repositories import Actor, NotFound, TwinStore
+from services import model_names
 from services.twin_views import utc
 from utils import demo
 
@@ -156,12 +157,12 @@ class FmMessage(BaseModel):
     content: str = Field(..., description="Text replayed to the model (user question or final answer)")
     parts: list[MessagePart] = Field(default_factory=list, description="What the answer showed, in order")
     status: Literal["complete", "failed"] = Field(..., description="failed: the model was unavailable")
-    model: str | None = Field(None, description="Model that answered")
     created_at: datetime = Field(..., description="UTC")
     meta: dict[str, Any] = Field(
         default_factory=dict,
         description="Reasoning level, model status and error, duration_s (s), tool_calls (count); a quick skill's "
-        "question: skill (slug) and display (the text the chat shows instead of the prompt)",
+        "question: skill (slug) and display (the text the chat shows instead of the prompt). No model id "
+        "(services.model_names)",
     )
     feedback: FmFeedback | None = Field(None, description="The owner's feedback on an answer; null when not given")
 
@@ -269,9 +270,8 @@ def message_view(row: Any, feedback: Any | None = None) -> FmMessage:
         content=row.content or "",
         parts=list(row.parts or []),
         status=row.status,
-        model=row.model,
         created_at=utc(row.created_at),
-        meta=dict(row.meta or {}),
+        meta=model_names.visible_meta(row.meta),
         feedback=None if feedback is None else feedback_view(feedback),
     )
 

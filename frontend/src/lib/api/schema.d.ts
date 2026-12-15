@@ -4901,11 +4901,6 @@ export interface components {
              */
             missing?: string[];
             /**
-             * Model
-             * @description Model that wrote it
-             */
-            model?: string | null;
-            /**
              * Notes Sha1
              * @description SHA-1 of the optimiser notes in the context
              */
@@ -6611,14 +6606,9 @@ export interface components {
             feedback?: components["schemas"]["FmFeedback"] | null;
             /**
              * Meta
-             * @description Reasoning level, model status and error, duration_s (s), tool_calls (count); a quick skill's question: skill (slug) and display (the text the chat shows instead of the prompt)
+             * @description Reasoning level, model status and error, duration_s (s), tool_calls (count); a quick skill's question: skill (slug) and display (the text the chat shows instead of the prompt). No model id (services.model_names)
              */
             meta?: Record<string, unknown>;
-            /**
-             * Model
-             * @description Model that answered
-             */
-            model?: string | null;
             /**
              * Parts
              * @description What the answer showed, in order
@@ -10789,20 +10779,15 @@ export interface components {
         /** ModelOption */
         ModelOption: {
             /**
-             * Effort
-             * @description Reasoning effort sent with it
-             */
-            effort?: string | null;
-            /**
              * Key
              * @enum {string}
              */
             key: "Low" | "Medium" | "High";
             /**
-             * Model
-             * @description OpenRouter model id
+             * Label
+             * @description What the app calls it: Fast, Medium or High reasoning
              */
-            model?: string | null;
+            label: string;
             /**
              * Recommended
              * @default false
@@ -13630,11 +13615,6 @@ export interface components {
              * @enum {string}
              */
             kind: "skill" | "compose";
-            /**
-             * Model
-             * @description Model that answered
-             */
-            model?: string | null;
             /** Name */
             name: string;
             /**
@@ -14498,11 +14478,6 @@ export interface components {
              * @description Why there is no narrative: the error of each try
              */
             narrative_error?: string | null;
-            /**
-             * Narrative Model
-             * @description Model that wrote the narrative
-             */
-            narrative_model?: string | null;
             /**
              * Narrative Status
              * @enum {string}
@@ -16889,13 +16864,8 @@ export interface components {
              */
             instruction: string;
             /**
-             * Model
-             * @description Model id of the profile when the run started
-             */
-            model?: string | null;
-            /**
              * Reasoning Level
-             * @description Model profile of the run
+             * @description Reasoning profile of the run (Low, Medium, High)
              */
             reasoning_level?: string | null;
             /**
@@ -16963,8 +16933,6 @@ export interface components {
             id: number;
             /** Job Id */
             job_id?: string | null;
-            /** Model */
-            model?: string | null;
             /** Requested By */
             requested_by: string;
             /**
@@ -17147,11 +17115,6 @@ export interface components {
             last_run?: components["schemas"]["TaskRunView"] | null;
             /** Last Run At */
             last_run_at?: string | null;
-            /**
-             * Model
-             * @description Model id of the reasoning profile
-             */
-            model?: string | null;
             /** Name */
             name: string;
             /**

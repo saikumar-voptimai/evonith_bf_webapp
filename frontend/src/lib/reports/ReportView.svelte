@@ -536,7 +536,7 @@ column on A4 (print theme; `print.ts` plans the pages).
 			<p class="muted">No narrative: the report was generated without the LLM.</p>
 		{/if}
 		<p class="muted job-line">
-			{#if detail.narrative_model}Written by {detail.narrative_model} in {detail.narrative_tries}
+			{#if detail.narrative_status === 'ok' && detail.narrative_tries}Narrative written in {detail.narrative_tries}
 				{detail.narrative_tries === 1 ? 'try' : 'tries'}.
 			{/if}
 			{#if detail.job_id}Job {detail.job_id.slice(0, 8)}.{/if}

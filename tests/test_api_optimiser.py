@@ -493,7 +493,7 @@ def test_the_commentary_job_uses_the_optimiser_notes_and_retries_once(api, monke
     assert "Coke Energy shift results" in user  # the model check is listed as not available
     got = call(api, "GET", "op", f"/api/optimiser/runs/{res['run_id']}/commentary", params={"context": True}).json()
     assert got["status"] == "ok" and got["text"] == "**Furnace and model today** - on track."
-    assert got["notes_sha1"] == hashlib.sha1(notes.encode("utf-8")).hexdigest() and got["model"] == "test/model"
+    assert got["notes_sha1"] == hashlib.sha1(notes.encode("utf-8")).hexdigest() and "model" not in got
     assert got["context"] == user and got["context_sha1"] == hashlib.sha1(user.encode("utf-8")).hexdigest()
     assert re.fullmatch(r"\d+\.\d+", got["facts_version"])
     assert call(api, "GET", "op", f"/api/optimiser/runs/{res['run_id']}/commentary").json()["context"] is None
