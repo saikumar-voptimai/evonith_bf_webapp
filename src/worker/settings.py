@@ -26,6 +26,7 @@ from arq import cron, func
 from arq.connections import RedisSettings
 
 import worker.kinds  # noqa: F401  (registers the handlers)
+from services import billing
 from services.events import RedisEventBus
 from services.job_archive import open_job_archive
 from services.jobs import ARQ_FUNCTION, CATALOG, QUEUE_NAME, JobStore
@@ -109,6 +110,8 @@ async def on_startup(ctx: dict[str, Any]) -> None:
     ctx["running"] = set()
     ctx["name"] = worker_name()
     ctx["started_at"] = datetime.now(UTC)
+    # The credits ledger behind the AI model calls of the worker's jobs (services.billing; None when off).
+    ctx["billing"] = await asyncio.to_thread(billing.install, "twin-worker")
     if live_status_enabled():
         from services.live_status import LiveStatusProducer
 
@@ -147,6 +150,8 @@ async def on_shutdown(ctx: dict[str, Any]) -> None:
     archive = ctx.get("archive")
     if archive is not None:
         await archive.close()
+    if ctx.get("billing") is not None:  # charges the ledger could not take yet: one more try before they are lost
+        await asyncio.to_thread(billing.flush)
     log.info("twin-worker %s stopped", ctx.get("name"))
 
 

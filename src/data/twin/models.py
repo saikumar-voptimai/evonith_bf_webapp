@@ -109,6 +109,10 @@ FM_TASK_RUN_STATES = ("queued", "running", "complete", "partial", "failed", "ski
 FM_SKILL_COLLECTIONS = ("quick", "library")
 #: State of a skill version: being edited, in use, replaced by a later published version.
 FM_SKILL_VERSION_STATES = ("draft", "published", "superseded")
+#: Whom a FurnaceMind preference applies to: the person who saved it, or everyone (and the shift reports).
+FM_PREFERENCE_SCOPES = ("personal", "plant")
+#: Where a preference came from: a feedback note the check found general, or written on the AI control page.
+FM_PREFERENCE_SOURCES = ("feedback", "manual")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -585,12 +589,56 @@ class FmFeedback(TwinBase):
     comment: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
+    #: The AI check of a thumbs-down note (twin_0012, ``services.fm_preferences``): ``decision`` (conversation: about
+    #: that answer only; preference: general, saved as ``preference_id``; skipped, failed), ``reason``, ``at``, the
+    #: ``updated_at`` of the feedback it checked. Null until checked; a later save of the feedback clears it. Deferred:
+    #: read only from a store that has it (``FurnaceMindRepository.has_review``), so a store a release has not yet
+    #: migrated still shows its conversations.
+    review: Mapped[dict[str, Any] | None] = mapped_column(JSON_DOC, deferred=True)
 
     __table_args__ = (
         UniqueConstraint("conversation_id", "seq"),
         CheckConstraint(_in("rating", FM_RATINGS), name="rating"),
         CheckConstraint("seq >= 1", name="seq"),
         Index("ix_fm_feedback_updated_at", "updated_at"),
+    )
+
+
+class FmPreference(TwinBase):
+    """How a person, or the whole plant, wants FurnaceMind's answers (user decisions 16 Dec 2026), sent with every AI
+    answer (``services.fm_preferences.prompt_block``): a ``personal`` one of ``owner`` (from a thumbs-down note the
+    check found general, or written on the AI control page), or a ``plant`` one (no owner; supervisors and
+    administrators write it, or make a personal one plant-wide). Turned off with ``active``; changes write their
+    audit row (``fm.preference.*``) in the same transaction."""
+
+    __tablename__ = "fm_preference"
+
+    id: Mapped[int] = mapped_column(BIG_ID, Identity(), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(16))
+    owner: Mapped[str | None] = mapped_column(String(128))
+    owner_id: Mapped[str | None] = mapped_column(String(64))
+    text: Mapped[str] = mapped_column(String(300))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    source: Mapped[str] = mapped_column(String(16), default="manual", server_default="manual")
+    #: The feedback it came from (null when written by hand, or the feedback's conversation was deleted).
+    feedback_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.fm_feedback.id", ondelete="SET NULL")
+    )
+    #: Where it came from in words ("from your feedback on 16 Dec 2026, answer about ...").
+    source_note: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    created_by: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime]
+    updated_by: Mapped[str] = mapped_column(String(128))
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        CheckConstraint(_in("scope", FM_PREFERENCE_SCOPES), name="scope"),
+        CheckConstraint(_in("source", FM_PREFERENCE_SOURCES), name="source"),
+        CheckConstraint(
+            "(scope = 'plant' AND owner IS NULL) OR (scope = 'personal' AND owner IS NOT NULL)", name="owner"
+        ),
+        Index("ix_fm_preference_scope_owner", "scope", "owner"),
+        Index("ix_fm_preference_updated_at", "updated_at"),
     )
 
 
@@ -813,6 +861,7 @@ TIME_INDEXED = {
     "fm_task_run": ("created_at",),
     "fm_skill": ("updated_at",),
     "fm_skill_version": ("created_at",),
+    "fm_preference": ("updated_at",),
 }
 
 

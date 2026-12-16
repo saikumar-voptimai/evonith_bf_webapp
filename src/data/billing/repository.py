@@ -290,10 +290,11 @@ class BillingStore:
         feature: str | None = None,
         group_id: str | None = None,
         actor_id: str | None = None,
+        actor: str | None = None,
         before_id: int | None = None,
         limit: int = 50,
     ) -> list[Operation]:
-        """Newest first."""
+        """Newest first; ``actor_id`` / ``actor`` limit them to one person's."""
         query = select(Operation).where(Operation.account_id == account_id)
         if month:
             query = query.where(Operation.month == month)
@@ -303,6 +304,8 @@ class BillingStore:
             query = query.where(Operation.group_id == group_id)
         if actor_id:
             query = query.where(Operation.actor_id == actor_id)
+        if actor:
+            query = query.where(Operation.actor == actor)
         if before_id:
             query = query.where(Operation.id < before_id)
         with self.sessions() as session:

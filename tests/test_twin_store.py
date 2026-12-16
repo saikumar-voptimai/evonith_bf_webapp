@@ -50,6 +50,7 @@ TABLES = (
     "fm_task_run",
     "fm_skill",
     "fm_skill_version",
+    "fm_preference",
 )
 FM_TABLES = {"fm_conversation", "fm_message"}  # twin_0006 (SV-5.1)
 COMMENTARY = {"optimiser_commentary"}  # twin_0007 (SV-3.2)
@@ -57,6 +58,7 @@ FEEDBACK = {"fm_feedback"}  # twin_0008 (SV-5.2)
 WHATIF = {"whatif_case"}  # twin_0009 (SV-4.3)
 FM_TASKS = {"fm_task", "fm_task_run"}  # twin_0010 (scheduled FurnaceMind tasks)
 FM_SKILLS = {"fm_skill", "fm_skill_version"}  # twin_0011 (FurnaceMind skills with versions)
+FM_PREFERENCES = {"fm_preference"}  # twin_0012 (FurnaceMind preferences, the check of a feedback note)
 T0 = datetime(2026, 10, 27, 0, 30, tzinfo=UTC)  # 06:00 IST, start of shift A
 H = timedelta(hours=1)
 ALICE = Actor("alice", "admin", "10.0.0.5")
@@ -118,19 +120,25 @@ def test_migration_upgrades_downgrades_and_upgrades_again(pg_server) -> None:
         config = alembic_config(url)
         command.upgrade(config, "head")
         assert twin_tables(url) == {*TABLES, "alembic_version"}
-        assert TwinStore.from_url(url).revision() == "twin_0011"
+        assert TwinStore.from_url(url).revision() == "twin_0012"
         assert {"scheduled_for", "run_s"} <= job_columns(url)
         assert {"before", "after"} <= job_columns(url, "audit_log")
         assert {"skills", "revision"} <= job_columns(url, "fm_task") and "skill" not in job_columns(url, "fm_task")
+        assert "review" in job_columns(url, "fm_feedback")
+
+        command.downgrade(config, "-1")  # twin_0012: the preferences; the feedback without its check
+        assert TwinStore.from_url(url).revision() == "twin_0011"
+        assert twin_tables(url) == {*TABLES, "alembic_version"} - FM_PREFERENCES
+        assert "review" not in job_columns(url, "fm_feedback")
 
         command.downgrade(config, "-1")  # twin_0011: the skills with versions; a task's one skill again
         assert TwinStore.from_url(url).revision() == "twin_0010"
-        assert twin_tables(url) == {*TABLES, "alembic_version"} - FM_SKILLS
+        assert twin_tables(url) == {*TABLES, "alembic_version"} - FM_SKILLS - FM_PREFERENCES
         assert "skill" in job_columns(url, "fm_task") and not {"skills", "revision"} & job_columns(url, "fm_task")
 
         command.downgrade(config, "-1")  # twin_0010: the scheduled FurnaceMind tasks and their runs
         assert TwinStore.from_url(url).revision() == "twin_0009"
-        before_0010 = {*TABLES, "alembic_version"} - FM_TASKS - FM_SKILLS
+        before_0010 = {*TABLES, "alembic_version"} - FM_TASKS - FM_SKILLS - FM_PREFERENCES
         assert twin_tables(url) == before_0010
 
         command.downgrade(config, "-1")  # twin_0009: the saved what-if cases (SV-4.3)
@@ -838,7 +846,7 @@ def test_a_tasks_one_skill_becomes_its_skill_list_and_back(pg_server) -> None:
                 ("with", [{"slug": "shift_pulse", "version": None}], 1),
                 ("without", [], 1),
             ]
-        command.downgrade(config, "-1")
+        command.downgrade(config, "twin_0010")
         with engine.connect() as connection:
             rows = connection.execute(text("SELECT name, skill FROM twin.fm_task ORDER BY name")).all()
         engine.dispose()

@@ -39,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -46,13 +47,14 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from data.twin.repositories import Actor, NotFound, TwinStore
-from services import model_names
+from agents.llm import meter
+from data.twin.repositories import Actor, NotFound, TwinStore, stored_review
+from services import billing, fm_preferences, model_names
 from services.twin_views import utc
 from utils import demo
 
@@ -82,6 +84,15 @@ FRAMES_KEY = "fm_api_frames"
 FEEDBACK_COMMENT_CHARS = 2_000
 #: Chat entries before a skill click that the skill-context retrieval reads (page 7: 3).
 SKILL_RECENT_MESSAGES = 3
+#: The newest ratings of the conversation's answers the next turn reads, and the characters of each note and question.
+FEEDBACK_IN_PROMPT = 6
+FEEDBACK_NOTE_CHARS = 300
+QUESTION_CHARS = 100
+#: Failed tools of the previous answer the next turn reads, and the characters of each error.
+FAILED_TOOLS_IN_PROMPT = 5
+FAILED_TOOL_CHARS = 240
+#: A tool's own catch returns its error as text ("fetch_ml_data Error: ...", "Fetch Error: ...").
+TOOL_ERROR_TEXT = re.compile(r"^(?:[\w-]+ ){0,2}Error\b")
 
 
 # ---------------------------------------------------------------------------------------------------------- views
@@ -149,6 +160,10 @@ class FmFeedback(BaseModel):
     comment: str = Field("", description="What was right or wrong with the answer")
     author: str = Field(..., description="Username of the rater (the conversation's owner)")
     updated_at: datetime = Field(..., description="UTC, time of the last save")
+    review: fm_preferences.FeedbackReview | None = Field(
+        None, description="What the AI check decided about a thumbs-down note; null: not checked (yet)"
+    )
+    review_pending: bool = Field(False, description="A thumbs-down note waits for the AI check")
 
 
 class FmMessage(BaseModel):
@@ -165,6 +180,14 @@ class FmMessage(BaseModel):
         "(services.model_names)",
     )
     feedback: FmFeedback | None = Field(None, description="The owner's feedback on an answer; null when not given")
+    credits: float | None = Field(
+        None,
+        description="Credits the answer used (its AI model calls and embedding searches); null: not counted (the "
+        "credits are off, or an answer of before 16 Dec 2026)",
+    )
+    billing_key: str | None = Field(
+        None, description="The credits ledger's operation of the answer (GET /api/credits/operations/{key})"
+    )
 
 
 class FmConversationSummary(BaseModel):
@@ -259,8 +282,18 @@ def stream_frame(event: BaseModel) -> str:
     return f"event: {event.type}\ndata: {event.model_dump_json()}\n\n"  # type: ignore[attr-defined]
 
 
-def feedback_view(row: Any) -> FmFeedback:
-    return FmFeedback(rating=row.rating, comment=row.comment or "", author=row.author, updated_at=utc(row.updated_at))
+def feedback_view(row: Any, *, now: datetime | None = None) -> FmFeedback:
+    review = fm_preferences.review_view(stored_review(row))
+    updated = utc(row.updated_at)
+    recent = (now or datetime.now(UTC)) - updated < timedelta(seconds=fm_preferences.REVIEW_WAIT_S)
+    return FmFeedback(
+        rating=row.rating,
+        comment=row.comment or "",
+        author=row.author,
+        updated_at=updated,
+        review=review,
+        review_pending=review is None and recent and fm_preferences.needs_review(row.rating, row.comment or ""),
+    )
 
 
 def message_view(row: Any, feedback: Any | None = None) -> FmMessage:
@@ -273,7 +306,14 @@ def message_view(row: Any, feedback: Any | None = None) -> FmMessage:
         created_at=utc(row.created_at),
         meta=model_names.visible_meta(row.meta),
         feedback=None if feedback is None else feedback_view(feedback),
+        credits=_credits(row.meta),
+        billing_key=(row.meta or {}).get("billing_key"),
     )
+
+
+def _credits(meta: Mapping[str, Any] | None) -> float | None:
+    value = (meta or {}).get("credits")
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def conversation_summary(row: Any) -> FmConversationSummary:
@@ -881,6 +921,10 @@ class TurnRequest:
     system_note: str = ""
     #: A turn that ends without a final text asks the model once more with no tools (scheduled jobs).
     answer_without_tools: bool = False
+    #: Who asks (the conversation's owner), for the credits ledger.
+    actor: str | None = None
+    #: What the turn is about in the credits ledger: the question, or the skill's display text.
+    title: str = ""
 
 
 def _tool_name(tool: Mapping[str, Any]) -> str:
@@ -936,11 +980,19 @@ def begin_turn(
     shift). The reservation ends with the turn (``run_turn_sync``), or here when the turn cannot begin.
     """
     key = str(conversation.id)
+    level = reasoning_level or conversation.reasoning_level
+    # The month's credits used up: nothing is reserved or stored (inside a job's run the turn is part of started work).
+    billing.check(
+        "chat.skill" if skill else "chat.question",
+        actor=conversation.owner,
+        actor_id=user_id,
+        level=level,
+        detail={"conversation": key},
+    )
     with _RUNNING_LOCK:
         if key in _RUNNING:
             raise Busy(key)
         _RUNNING.add(key)
-    level = reasoning_level or conversation.reasoning_level
     try:
         skill_turn = _skill_turn(skill, shift, store) if skill else None
         ready = prepared(level)
@@ -963,7 +1015,14 @@ def begin_turn(
         history_window=ready.history_window,
         resources=ready.resources,
         skill=skill_turn,
+        actor=conversation.owner,
+        title=_title(content),
     )
+
+
+def _title(text: str | None, limit: int = 120) -> str:
+    clean = " ".join((text or "").split())
+    return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
 
 
 def _skill_turn(
@@ -1005,6 +1064,71 @@ def _skill_turn(
 def _release(conversation_id: str) -> None:
     with _RUNNING_LOCK:
         _RUNNING.discard(conversation_id)
+
+
+def _shorten(text: str | None, limit: int) -> str:
+    clean = " ".join((text or "").split())
+    return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
+
+
+def _question_of(message: Any) -> str:
+    shown = (message.meta or {}).get("display")
+    return _shorten(shown if isinstance(shown, str) and shown.strip() else message.content, QUESTION_CHARS)
+
+
+def feedback_block(messages: Sequence[Any], feedback: Sequence[Any]) -> str:
+    """The ratings of the conversation's answers for the next turn's system prompt: the newest
+    ``FEEDBACK_IN_PROMPT``, each with the question it answered and its note (user decision 16 Dec 2026: feedback
+    goes into the next answer). Empty without feedback."""
+    by_seq = {m.seq: m for m in messages}
+    lines = []
+    for row in sorted(feedback, key=lambda f: f.seq)[-FEEDBACK_IN_PROMPT:]:
+        question = by_seq.get(row.seq - 1)
+        about = f'Your answer to "{_question_of(question)}"' if question is not None else "An earlier answer"
+        note = _shorten(row.comment, FEEDBACK_NOTE_CHARS)
+        if row.rating == "down":
+            said = f': "{note}" Do not repeat this.' if note else ". Answer differently this time."
+            lines.append(f"- {about} was rated needs work{said}")
+        else:
+            lines.append(f"- {about} was rated useful" + (f': "{note}"' if note else ". Keep what worked."))
+    if not lines:
+        return ""
+    head = "FEEDBACK IN THIS CONVERSATION (from the person asking; take it into account in this answer)"
+    return "\n".join([head, *lines])
+
+
+def failed_tools_block(messages: Sequence[Any]) -> str:
+    """The tools that failed in the conversation's previous answer (raised, or returned their error), for the next
+    turn: after "try again" the model knows what went wrong. Empty when none failed."""
+    previous = next((m for m in reversed(messages) if m.role == "assistant"), None)
+    if previous is None:
+        return ""
+    lines = []
+    for part in previous.parts or []:
+        if not isinstance(part, Mapping) or part.get("type") != "tool_result":
+            continue
+        content = str(part.get("content") or "")
+        if part.get("ok") is False or TOOL_ERROR_TEXT.match(content):
+            lines.append(f"- {part.get('name') or 'a tool'}: {_shorten(content, FAILED_TOOL_CHARS)}")
+    if not lines:
+        return ""
+    head = (
+        "TOOLS THAT FAILED IN YOUR PREVIOUS ANSWER (do not call them the same way again; if the data cannot be "
+        "fetched, say so)"
+    )
+    return "\n".join([head, *lines[-FAILED_TOOLS_IN_PROMPT:]])
+
+
+def conversation_notes(store: TwinStore, conversation_id: str, *, window: int) -> str:
+    """What the next turn reads about its conversation besides the replayed text: the feedback on its answers and
+    the tools that failed in the previous answer."""
+    try:
+        messages = store.fm.messages(conversation_id, last=max(window, 2) * 2)
+        feedback = store.fm.feedback(conversation_id)
+    except Exception:  # noqa: BLE001 - the turn goes on without them
+        log.warning("conversation notes of %s not read", conversation_id, exc_info=True)
+        return ""
+    return "\n\n".join(b for b in (feedback_block(messages, feedback), failed_tools_block(messages)) if b)
 
 
 def turn_messages(store: TwinStore, conversation_id: str, *, system: str, window: int) -> list[dict[str, Any]]:
@@ -1078,6 +1202,7 @@ def start_skill(
             skill_context_source="furnacemind_skills",
         )
     row = store.fm.append(request.conversation_id, role="user", content=execution.prompt, meta=meta)
+    request.title = _title(execution.display or execution.prompt)
     emit(FmUserMessageEvent(conversation_id=request.conversation_id, message=message_view(row)))
     if resolved is not None and resolved.analysis is None:  # a question skill: no numbers computed for it
         if resolved.guarded:
@@ -1128,81 +1253,128 @@ def skill_turn_tools(skill: SkillTurn, tools: Sequence[Mapping[str, Any]]) -> li
 def run_turn_sync(store: TwinStore, request: TurnRequest, emit: Callable[[BaseModel], None]) -> FmMessage | None:
     """Run the turn and store the answer; every event goes to ``emit`` (called from this thread). Releases the
     conversation. Returns the stored answer, or None after an ``error`` event (the user message stays stored).
-    A skill turn first runs the skill and stores its question (``start_skill``)."""
+    A skill turn first runs the skill and stores its question (``start_skill``).
+
+    The turn is one operation of the credits ledger (``chat:<conversation>:<turn>``, feature ``chat.question`` or
+    ``chat.skill``); inside a scheduled job's run it is part of the run's operation. The answer's ``meta`` holds the
+    operation's key and the turn's credits."""
     started = time.monotonic()
-    try:
-        from agents.furnacemind.turn import run_turn
+    turn_id = uuid.uuid4().hex
+    key = f"chat:{request.conversation_id}:{turn_id}"
+    with meter.operation(
+        key,
+        "chat.skill" if request.skill is not None else "chat.question",
+        ref_id=request.conversation_id,
+        group_id=request.conversation_id,
+        actor=request.actor,
+        actor_id=request.user_id,
+        level=request.reasoning_level,
+        detail={"href": f"/furnacemind?c={request.conversation_id}"},
+        check=False,  # refused before the question was stored (``begin_turn``)
+    ) as operation:
+        first_call = len(operation.calls)
+        try:
+            return _run_turn(store, request, emit, operation, first_call, turn_id, started, own=operation.key == key)
+        except Exception as exc:  # noqa: BLE001 - reported on the stream; the stored user message stays
+            log.exception("FurnaceMind turn of %s failed", request.conversation_id)
+            from sqlalchemy.exc import OperationalError
 
-        state = tool_state(request.conversation_id, user_id=request.user_id, resources=request.resources)
-        system = request.system_prompt
-        tools = request.tools
-        if request.skill is not None:
-            system = start_skill(store, request, state, emit)
-            # A quick skill works on plant data only: no live-twin or optimiser tool (user decision 13 Nov 2026).
-            tools = skill_turn_tools(request.skill, request.tools)
-        if request.allowed_tools is not None:  # a scheduled job offers its own tools only
-            tools = [dict(t) for t in tools if _tool_name(t) in request.allowed_tools]
-        # A filtered list holds the only tools that may run, even when it is empty (the graph reads an empty list
-        # as "every tool" otherwise).
-        filtered = request.skill is not None or request.allowed_tools is not None
-        if request.system_note:
-            system = f"{system}\n\n{request.system_note}"
-        messages = turn_messages(store, request.conversation_id, system=system, window=request.history_window)
-        observer = _StreamObserver(emit, state)
-        result = run_turn(
-            llm=request.llm,
-            messages=messages,
-            tools=tools,
-            state=state,
-            observer=observer,
-            turn_id=uuid.uuid4().hex,
-            answer_without_tools=request.answer_without_tools,
-            allowed_tools=frozenset(_tool_name(t) for t in tools) if filtered else None,
-        )
-        usage_fn = getattr(request.llm, "usage_metadata", None)
-        usage = _jsonable(usage_fn()) if callable(usage_fn) else {}
-        meta = {
-            "reasoning_level": request.reasoning_level,
-            **usage,
-            "tool_calls": len(result.tool_calls),
-            "duration_s": round(time.monotonic() - started, 3),
-        }
-        if result.model_error:
-            meta["model_error"] = meta.get("model_error") or result.model_error
-        parts = [p.model_dump(mode="json") for p in observer.parts]
-        parts.append(TextPart(text=result.final_text).model_dump(mode="json"))
-        row = store.fm.append(
-            request.conversation_id,
-            role="assistant",
-            content=result.final_text,
-            parts=parts,
-            status="failed" if result.model_error else "complete",
-            model=usage.get("actual_model") or getattr(request.llm, "model", None),
-            turn_id=result.turn_id,
-            meta=meta,
-        )
-        message = message_view(row)
-        emit(FmAssistantMessageEvent(conversation_id=request.conversation_id, message=message))
-        return message
-    except Exception as exc:  # noqa: BLE001 - reported on the stream; the stored user message stays
-        log.exception("FurnaceMind turn of %s failed", request.conversation_id)
-        from sqlalchemy.exc import OperationalError
+            # As for a 500 problem response, the exception text stays in the log.
+            if isinstance(exc, _SkillFailed):
+                event = FmErrorEvent(
+                    status=500, title="The skill could not start", detail="Nothing was stored; see the API log."
+                )
+            elif isinstance(exc, OperationalError):
+                event = FmErrorEvent(
+                    status=503, title="The twin store is not reachable", detail="The answer was not stored."
+                )
+            else:
+                event = FmErrorEvent(
+                    status=500, title="The turn failed", detail="See the API log for this conversation."
+                )
+            emit(event)
+            return None
+        finally:
+            _release(request.conversation_id)
 
-        # As for a 500 problem response, the exception text stays in the log.
-        if isinstance(exc, _SkillFailed):
-            event = FmErrorEvent(
-                status=500, title="The skill could not start", detail="Nothing was stored; see the API log."
-            )
-        elif isinstance(exc, OperationalError):
-            event = FmErrorEvent(
-                status=503, title="The twin store is not reachable", detail="The answer was not stored."
-            )
-        else:
-            event = FmErrorEvent(status=500, title="The turn failed", detail="See the API log for this conversation.")
-        emit(event)
-        return None
-    finally:
-        _release(request.conversation_id)
+
+def _run_turn(
+    store: TwinStore,
+    request: TurnRequest,
+    emit: Callable[[BaseModel], None],
+    operation: meter.Operation,
+    first_call: int,
+    turn_id: str,
+    started: float,
+    *,
+    own: bool,
+) -> FmMessage:
+    from agents.furnacemind.turn import run_turn
+
+    state = tool_state(request.conversation_id, user_id=request.user_id, resources=request.resources)
+    system = request.system_prompt
+    tools = request.tools
+    if request.skill is not None:
+        system = start_skill(store, request, state, emit)
+        # A quick skill works on plant data only: no live-twin or optimiser tool (user decision 13 Nov 2026).
+        tools = skill_turn_tools(request.skill, request.tools)
+    if own and request.title:
+        operation.detail["title"] = request.title
+    if request.allowed_tools is not None:  # a scheduled job offers its own tools only
+        tools = [dict(t) for t in tools if _tool_name(t) in request.allowed_tools]
+    # A filtered list holds the only tools that may run, even when it is empty (the graph reads an empty list
+    # as "every tool" otherwise).
+    filtered = request.skill is not None or request.allowed_tools is not None
+    # The preferences in force (the plant's and the asker's), then what the conversation's feedback and the previous
+    # answer's failed tools say: every chat, skill and job turn.
+    preferences = fm_preferences.prompt_block(store, person=request.actor)
+    notes = conversation_notes(store, request.conversation_id, window=request.history_window)
+    for block in (preferences, notes):
+        if block:
+            system = f"{system}\n\n{block}"
+    if request.system_note:
+        system = f"{system}\n\n{request.system_note}"
+    messages = turn_messages(store, request.conversation_id, system=system, window=request.history_window)
+    observer = _StreamObserver(emit, state)
+    result = run_turn(
+        llm=request.llm,
+        messages=messages,
+        tools=tools,
+        state=state,
+        observer=observer,
+        turn_id=turn_id,
+        answer_without_tools=request.answer_without_tools,
+        allowed_tools=frozenset(_tool_name(t) for t in tools) if filtered else None,
+    )
+    usage_fn = getattr(request.llm, "usage_metadata", None)
+    usage = _jsonable(usage_fn()) if callable(usage_fn) else {}
+    meta = {
+        "reasoning_level": request.reasoning_level,
+        **usage,
+        "tool_calls": len(result.tool_calls),
+        "duration_s": round(time.monotonic() - started, 3),
+        "billing_key": operation.key,
+    }
+    credits = billing.credits_of(operation.calls[first_call:])
+    if credits is not None:
+        meta["credits"] = credits
+    if result.model_error:
+        meta["model_error"] = meta.get("model_error") or result.model_error
+    parts = [p.model_dump(mode="json") for p in observer.parts]
+    parts.append(TextPart(text=result.final_text).model_dump(mode="json"))
+    row = store.fm.append(
+        request.conversation_id,
+        role="assistant",
+        content=result.final_text,
+        parts=parts,
+        status="failed" if result.model_error else "complete",
+        model=usage.get("actual_model") or getattr(request.llm, "model", None),
+        turn_id=result.turn_id,
+        meta=meta,
+    )
+    message = message_view(row)
+    emit(FmAssistantMessageEvent(conversation_id=request.conversation_id, message=message))
+    return message
 
 
 def start_turn(store: TwinStore, request: TurnRequest) -> AsyncIterator[str]:

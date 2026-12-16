@@ -19,7 +19,8 @@ copied: the demo starts with none of them (the yard falls back to the operator-i
     python scripts/demo_seed.py --upgrade        # add the tables of a later release, keep the records
 
 A store seeded before a release that added tables (twin_0010: the scheduled FurnaceMind tasks; twin_0011: the
-skills) or changed one (twin_0011: a job's skills, a run's partial state) is brought up to date by ``upgrade``
+skills; twin_0012: the preferences) or changed one (twin_0011: a job's skills, a run's partial state; twin_0012: the
+feedback's AI check) is brought up to date by ``upgrade``
 (``scripts/dev.py --demo`` runs it at every start): the missing tables are created empty, a table whose definition
 changed is rebuilt with its rows (``CARRY`` fills a new column from the old ones), and the store is stamped at the
 head; what the demo holds stays.

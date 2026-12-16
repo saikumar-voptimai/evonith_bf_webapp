@@ -465,9 +465,18 @@ def reset() -> None:
 
 
 def flush() -> int:
-    """Write the charges waiting in memory (the worker's heartbeat calls it)."""
+    """Write the charges waiting in memory (at API and worker shutdown; the sink also retries on its own thread)."""
     current = _SINK
     return current.flush() if current is not None else 0
+
+
+def credits_of(calls: Iterable[meter.MeteredCall]) -> float | None:
+    """Credits of some calls at the rates in force (a turn's share of its operation, shown under the answer); None
+    when the credits are off. The sum of the calls' rounded credits, as the ledger records them."""
+    current = _SINK
+    if current is None or current.cfg.mode == "off":
+        return None
+    return float(sum((call_credits(c, current.card) for c in calls), ZERO))
 
 
 def check(
@@ -484,7 +493,7 @@ def check(
         meter.CreditsUsedUp: the work may not start (the refusal is recorded).
     """
     current = _SINK
-    if current is None:
+    if current is None or meter.current() is not None:  # inside started work (a job's turn): it finishes
         return
     op = meter.Operation(
         key=f"{feature}:{uuid.uuid4().hex}",
@@ -761,6 +770,7 @@ def _operation_view(op: Any) -> OperationView:
 def operations(
     *,
     actor_id: str | None,
+    actor: str | None = None,
     month: str | None = None,
     feature: str | None = None,
     group_id: str | None = None,
@@ -768,7 +778,8 @@ def operations(
     limit: int = 50,
     store: BillingStore | None = None,
 ) -> OperationPage:
-    """Newest first; ``actor_id`` limits them to one person's (None: everyone's, for administrators)."""
+    """Newest first; ``actor_id`` or ``actor`` (the username) limits them to one person's (both None: everyone's,
+    for administrators)."""
     store = store or ledger()
     if store is None:
         return OperationPage(operations=[])
@@ -778,6 +789,7 @@ def operations(
         feature=feature,
         group_id=group_id,
         actor_id=actor_id,
+        actor=actor,
         before_id=before,
         limit=limit + 1,
     )
@@ -821,6 +833,15 @@ def operation_detail(key: str, *, store: BillingStore | None = None) -> Operatio
         ],
         steps=[StepCredits(step=s, credits=_f(v)) for s, v in steps.items() if s],
     )
+
+
+def operation_actor(key: str, *, store: BillingStore | None = None) -> str | None:
+    """The username of the person whose work the operation was (None: the scheduler's, or not found)."""
+    store = store or ledger()
+    if store is None:
+        return None
+    found = store.operation(account_id(), key)
+    return found[0].actor if found is not None else None
 
 
 def set_month_credits(actor: Any, total: float, note: str, *, store: BillingStore | None = None) -> CreditsSummary:

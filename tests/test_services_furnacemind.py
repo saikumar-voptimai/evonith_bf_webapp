@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any
 
 import pandas as pd
@@ -324,6 +325,29 @@ def run_api(llm: fakes.ScriptedLLM, calls: list[tuple[str, dict[str, Any]]], tmp
     return out, stored
 
 
+#: What the API adds to a turn's system prompt and page 7 never did (16 Dec 2026): the preferences in force, the
+#: conversation's feedback and the tools that failed in the previous answer (``services.furnacemind._run_turn``).
+API_NOTES = re.compile(
+    r"\n\n(?:OPERATOR PREFERENCES|FEEDBACK IN THIS CONVERSATION|TOOLS THAT FAILED IN YOUR PREVIOUS ANSWER) .*",
+    re.DOTALL,
+)
+
+
+def without_api_notes(calls: list[list[dict[str, Any]]]) -> tuple[list[list[dict[str, Any]]], list[str]]:
+    """The calls with the API's notes taken out of the system prompt, and the notes taken out."""
+    out, notes = [], []
+    for messages in calls:
+        copy = [dict(m) for m in messages]
+        for m in copy:
+            if m.get("role") == "system" and isinstance(m.get("content"), str):
+                found = API_NOTES.search(m["content"])
+                if found:
+                    notes.append(found.group(0).strip())
+                    m["content"] = m["content"][: found.start()]
+        out.append(copy)
+    return out, notes
+
+
 def test_reference_questions_make_the_same_tool_calls_through_page_7_and_the_api(monkeypatch, tmp_path) -> None:
     fakes.install_plant_data(monkeypatch, tmp_path)
     calls = fakes.record_dispatch(monkeypatch)
@@ -343,7 +367,10 @@ def test_reference_questions_make_the_same_tool_calls_through_page_7_and_the_api
     # The model saw the same conversation at every call: system prompt, page 7's history window over the stored
     # messages, the tool turns.
     assert len(page_llm.calls) == len(api_llm.calls) == 53
-    assert fakes.normalise(api_llm.calls) == fakes.normalise(page_llm.calls)
+    api_calls, notes = without_api_notes(api_llm.calls)
+    assert fakes.normalise(api_calls) == fakes.normalise(page_llm.calls)
+    # The answer after one whose tool failed hears of it (page 7 replayed only the text).
+    assert notes and all(n.startswith("TOOLS THAT FAILED IN YOUR PREVIOUS ANSWER") for n in notes)
     assert page_llm.streamed == 0 and api_llm.streamed == len(api_llm.calls)
 
     total = sum(len(p["tools"]) for p in page)

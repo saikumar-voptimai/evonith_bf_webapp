@@ -23,7 +23,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
-from services import optimiser, optimiser_commentary
+from services import fm_preferences, optimiser, optimiser_commentary
 from services.jobs import NoParams, OptimiserCommentaryParams, OptimiserRunParams
 from services.store import twin_store
 from utils.burden_engine import BandError, Infeasible
@@ -185,8 +185,18 @@ async def commentary(job: JobContext, params: OptimiserCommentaryParams) -> dict
     def progress(fraction: float, message: str) -> None:  # called from the generating thread
         asyncio.run_coroutine_threadsafe(job.progress(fraction, message, force=True), loop)
 
-    values = await asyncio.to_thread(optimiser_commentary.generate, run_row, progress=progress)
     record = await job.store.get(job.job_id) if job.store is not None else None
+    requested_by = record.submitted_by if record is not None else None
+    # The plant's preferences and the requester's (services.fm_preferences; none on a store before twin_0012).
+    preferences = await asyncio.to_thread(fm_preferences.prompt_block, store, person=requested_by)
+    values = await asyncio.to_thread(
+        optimiser_commentary.generate,
+        run_row,
+        progress=progress,
+        billing_key=optimiser_commentary.billing_key(job.job_id),
+        requested_by=requested_by,
+        preferences=preferences,
+    )
     values |= {
         "job_id": job.job_id if record is not None else None,
         "requested_by": record.submitted_by if record is not None else "unknown",

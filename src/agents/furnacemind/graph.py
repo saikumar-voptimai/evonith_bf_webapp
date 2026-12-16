@@ -261,9 +261,7 @@ def _strip_thinking(text: str) -> str:
     Returns:
         Assistant content with any ``<think>...</think>`` block removed.
     """
-    return re.sub(
-        r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE
-    ).strip()
+    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
 
 
 def _tool_call_attr(tool_call: Any, name: str, default: Any = None) -> Any:
@@ -353,6 +351,19 @@ def _tool_error_result(tool_name: str, exc: Exception) -> str:
     """
     clean_name = tool_name or "unknown_tool"
     return f"Tool `{clean_name}` failed: {type(exc).__name__}: {exc}"
+
+
+def _log_tool_error(tool_name: str, arguments: dict[str, Any], exc: Exception) -> None:
+    """A tool failure the agent caught, into the recent tool errors the system prompt reads (``tool_errors.md``;
+    the tools' own catches write theirs). A tool the turn did not offer is the model's choice, not a failure."""
+    if isinstance(exc, PermissionError):
+        return
+    try:
+        from agents.furnace_tools import append_tool_error
+
+        append_tool_error(tool_name=tool_name or "unknown_tool", params=arguments, error=f"{type(exc).__name__}: {exc}")
+    except Exception:  # noqa: BLE001 - logging a failure never fails the turn
+        return
 
 
 def _call_model(state: FurnaceMindGraphState) -> FurnaceMindGraphState:
@@ -479,6 +490,7 @@ def _execute_tools(state: FurnaceMindGraphState) -> FurnaceMindGraphState:
         except Exception as exc:
             ok = False
             result = _tool_error_result(tool_name, exc)
+            _log_tool_error(tool_name, arguments, exc)
         observer.on_tool_result(tool_call.get("id"), tool_name, result, ok)
         state["last_tool_result"] = result
         state["messages"].append(
@@ -545,9 +557,7 @@ def _finalize(state: FurnaceMindGraphState) -> FurnaceMindGraphState:
     if not state.get("final_response") and state.get("answer_without_tools"):
         state["final_response"] = _answer_without_tools(state)
     if not state.get("final_response"):
-        state["final_response"] = (
-            state.get("last_tool_result") or "No response generated."
-        )
+        state["final_response"] = state.get("last_tool_result") or "No response generated."
     return state
 
 

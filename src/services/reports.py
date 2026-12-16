@@ -11,9 +11,9 @@ the second try fails as well the report is kept without narrative (``narrative_s
 tab instead shows the report without analysis after one failed call.
 
 Kinds of report: ``closed``, the shift that ended before the schedule slot (``report.shift`` at 06:05, 14:05 and 22:05
-IST: shifts C, A and B; issue #335), or a shift named by the request; ``live``, the running shift on demand (``report.live``). The
-window of a live report is the whole shift, so its data run to the time of the request and its theoretical production
-is the mean rate × 8 h, as the tab shows a running shift.
+IST: shifts C, A and B; issue #335), or a shift named by the request; ``live``, the running shift on demand
+(``report.live``). The window of a live report is the whole shift, so its data run to the time of the request and its
+theoretical production is the mean rate × 8 h, as the tab shows a running shift.
 
 Building blocks (``generate``, ``write_narrative``, ``report_data``, ``document_data``, ``store_values``) and views of
 stored rows (``summary_data``, ``detail_data``) for the worker and the API. No Streamlit or ``ui`` import.
@@ -30,16 +30,17 @@ import math
 import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
+from agents.llm import meter
 from reports.furnace_report.analyser import ShiftAnalyser
 from reports.furnace_report.data import ReportTimeframe, ShiftReportData
 from reports.furnace_report.status import ATTENTION_FROM, UNSTABLE_FROM, Thresholds, evaluate, load_thresholds
 from reports.furnace_report.timeframe import get_report_timeframe
 from reports.rendering import ReportDocument
-from services import model_names
+from services import billing, model_names
 from utils.shift_windows import last_completed_shift, previous_shift
 
 if TYPE_CHECKING:  # the service imports the data sources (InfluxDB, Neon): loaded by ``generate`` only
@@ -111,6 +112,8 @@ class Narrative:
     tries: int = 0
     error: str | None = None
     model: str | None = None
+    #: Credits the narrative used (None: not counted).
+    credits: float | None = None
 
 
 @dataclass(frozen=True)
@@ -140,6 +143,19 @@ def narrative_client() -> Any:
     return client
 
 
+class _WithPreferences:
+    """A model client whose system prompt ends with the preferences block; everything else is the client's."""
+
+    def __init__(self, client: Any, block: str) -> None:
+        self._client, self._block = client, block
+
+    def generate(self, system_prompt: str, user_prompt: str, *args: Any, **kwargs: Any) -> Any:
+        return self._client.generate(f"{system_prompt}\n\n{self._block}", user_prompt, *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+
 def write_narrative(
     current: ShiftReportData,
     previous: ShiftReportData | None,
@@ -149,10 +165,12 @@ def write_narrative(
     retry_delay_s: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
     progress: Progress | None = None,
+    preferences: str = "",
 ) -> Narrative:
     """The tab's analysis (``ShiftAnalyser``) of ``current`` against ``previous``, tried ``tries`` times (default
     ``LLM_TRIES``, ``LLM_RETRY_DELAY_S`` apart) with the client of ``client_factory`` (default ``narrative_client``); a
-    failed narrative carries the error of every try."""
+    failed narrative carries the error of every try. ``preferences``: the plant-wide preferences block
+    (``services.fm_preferences.prompt_block``), after the analyser's system prompt."""
     tries = LLM_TRIES if tries is None else tries
     retry_delay_s = LLM_RETRY_DELAY_S if retry_delay_s is None else retry_delay_s
     try:
@@ -160,6 +178,8 @@ def write_narrative(
     except Exception as exc:
         log.warning("shift report narrative: no LLM client (%s)", _short(exc))
         return Narrative("failed", error=f"no LLM client: {_short(exc)}")
+    if preferences:
+        client = _WithPreferences(client, preferences)
     analyser = ShiftAnalyser(client)
     errors: list[str] = []
     for attempt in range(1, tries + 1):
@@ -188,9 +208,17 @@ def generate(
     retry_delay_s: float | None = None,
     service: ShiftReportService | None = None,
     progress: Progress | None = None,
+    billing_key: str | None = None,
+    requested_by: str | None = None,
+    preferences: str = "",
 ) -> GeneratedReport:
     """The report of ``shift`` as the Reports tab composes it, with the narrative tried ``LLM_TRIES`` times.
-    Raises ``ReportDataError`` when the shift's data cannot be fetched or built."""
+    Raises ``ReportDataError`` when the shift's data cannot be fetched or built.
+
+    The narrative is one operation of the credits ledger (``billing_key``, the worker's ``report:<job id>``; feature
+    ``report.narrative``). When the month's credits are used up the report is made without it (status skipped, the
+    reason as its error). ``preferences``: the plant-wide preferences block (a report is written for everyone).
+    """
     if service is None:
         from reports.furnace_report.service import ShiftReportService
 
@@ -205,13 +233,30 @@ def generate(
     if narrative:
         if progress is not None:
             progress(0.4, "Building the previous shift for the comparison")
-        note = write_narrative(
-            current,
-            service.build_previous(timeframe),
-            client_factory=client_factory,
-            retry_delay_s=retry_delay_s,
-            progress=progress,
-        )
+        previous = service.build_previous(timeframe)
+        try:
+            with meter.operation(
+                billing_key or f"report:{shift.key}:{datetime.now(UTC):%Y%m%dT%H%M%S%f}",
+                "report.narrative",
+                ref_id=shift.key,
+                actor=requested_by,
+                detail={
+                    "title": f"Shift report narrative, shift {shift.letter} of {shift.date:%d %b %Y}",
+                    "href": f"/reports?date={shift.date.isoformat()}&shift={shift.letter}",
+                },
+            ) as operation:
+                note = write_narrative(
+                    current,
+                    previous,
+                    client_factory=client_factory,
+                    retry_delay_s=retry_delay_s,
+                    progress=progress,
+                    preferences=preferences,
+                )
+                credits = billing.credits_of(list(operation.calls))
+            note = replace(note, credits=credits)
+        except meter.CreditsUsedUp as exc:
+            note = Narrative("skipped", error=str(exc))
     else:
         note = Narrative("skipped")
     document = service.document(current, note.text or "", timeframe)
@@ -408,14 +453,23 @@ def kpi_checks(data: Mapping[str, Any], thresholds: Thresholds | None = None) ->
     return [asdict(c) for c in checks]
 
 
-def detail_data(row: Any, thresholds: Thresholds | None = None) -> dict[str, Any]:
+def narrative_key(job_id: str | None) -> str | None:
+    """The credits ledger's operation of a report job's narrative."""
+    return f"report:{job_id}" if job_id else None
+
+
+def detail_data(
+    row: Any, thresholds: Thresholds | None = None, *, credits: Mapping[str, float] | None = None
+) -> dict[str, Any]:
     """A stored report with its data, tables and narrative, and its KPIs against the thresholds (default: read from
-    the configuration now)."""
+    the configuration now). ``credits``: the ledger's credits by operation key (``billing.credits_for``)."""
     data = _get(row, "data") or {}
+    key = narrative_key(_get(row, "job_id"))
     return summary_data(row) | {
         "narrative": _get(row, "narrative"),
         "narrative_error": model_names.hide(_get(row, "narrative_error")),
         "narrative_tries": _get(row, "narrative_tries") or 0,
+        "narrative_credits": (credits or {}).get(key) if key else None,
         "data": data,
         "document": _get(row, "document") or {},
         "kpis": kpi_checks(data, thresholds),
@@ -435,6 +489,7 @@ def job_result(report: GeneratedReport, report_id: str | None) -> dict[str, Any]
         "narrative_status": report.narrative.status,
         "narrative_tries": report.narrative.tries,
         "narrative_error": model_names.hide(report.narrative.error),
+        "narrative_credits": report.narrative.credits,
     }
     out.update({k: values[k] for k in SUMMARY_FIELDS if k.endswith(("_t_h", "_kg_thm", "_pct"))})
     if report_id is None:
@@ -458,6 +513,7 @@ __all__ = [
     "kpi_checks",
     "load_thresholds",
     "narrative_client",
+    "narrative_key",
     "report_data",
     "report_status",
     "running_shift",

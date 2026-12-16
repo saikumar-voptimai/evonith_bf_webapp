@@ -10,6 +10,7 @@ or a host without Caddy).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -32,7 +33,9 @@ from api.routers import (
     bmo,
     burnt_vs_charged,
     calibration,
+    credits,
     facts,
+    fm_preferences,
     fm_skills,
     fm_tasks,
     forge,
@@ -55,6 +58,7 @@ from api.routers import (
 )
 from api.security.origin import OriginGuardMiddleware
 from api.settings import ApiSettings, get_settings
+from services import billing
 from services import furnacemind as furnacemind_service
 
 LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s [%(request_id)s] %(message)s"
@@ -100,12 +104,16 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         live = LiveState(settings)
         await live.start()
         app.state.live = live
+        # The credits ledger behind the API's AI model calls (FurnaceMind turns; services.billing; None when off).
+        app.state.billing = await asyncio.to_thread(billing.install, "twin-api")
         if settings.fm_warm_up:
             furnacemind_service.warm_up()
         try:
             yield
         finally:
             await live.stop()
+            if app.state.billing is not None:
+                await asyncio.to_thread(billing.flush)
 
     app = FastAPI(
         lifespan=lifespan,
@@ -149,6 +157,8 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(inputs.router)
     app.include_router(fm_skills.router)
     app.include_router(fm_tasks.router)
+    app.include_router(fm_preferences.router)
+    app.include_router(credits.router)
     app.include_router(furnacemind.router)
     app.include_router(strata.router)
     app.include_router(bmo.router)

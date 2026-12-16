@@ -2696,6 +2696,75 @@
         "title": "BmoSnapshotSummary",
         "type": "object"
       },
+      "BudgetChange": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "default": "",
+            "description": "Why (shown in the month's budget entries)",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          },
+          "total": {
+            "description": "This month's credits in all",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "number"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "BudgetChange",
+        "type": "object"
+      },
+      "BudgetEntry": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "credits": {
+            "title": "Credits",
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "grant",
+              "adjust"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "credits",
+          "actor",
+          "note"
+        ],
+        "title": "BudgetEntry",
+        "type": "object"
+      },
       "BurdenAdminView": {
         "properties": {
           "at": {
@@ -4071,6 +4140,76 @@
         "title": "CalibrationShift",
         "type": "object"
       },
+      "CallView": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "credits": {
+            "title": "Credits",
+            "type": "number"
+          },
+          "estimated": {
+            "description": "Tokens estimated from the characters: the provider gave no count",
+            "title": "Estimated",
+            "type": "boolean"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "AI model call, Document search or Shift-history search",
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "required": [
+          "seq",
+          "kind",
+          "step",
+          "level",
+          "input_tokens",
+          "output_tokens",
+          "estimated",
+          "credits",
+          "at"
+        ],
+        "title": "CallView",
+        "type": "object"
+      },
       "ChargeBalanceView": {
         "description": "``GET /api/status/charge-balance``.",
         "properties": {
@@ -5172,6 +5311,18 @@
             "title": "Context Sha1",
             "type": "string"
           },
+          "credits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Used by the commentary (null: not counted), credits",
+            "title": "Credits"
+          },
           "error": {
             "anyOf": [
               {
@@ -5655,6 +5806,146 @@
           "total_lakh_rs_d"
         ],
         "title": "CostSplit",
+        "type": "object"
+      },
+      "CreditsSummary": {
+        "description": "The month's credits of the account in use (the SPA's badge).",
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "string"
+          },
+          "configured": {
+            "description": "False: the credits ledger is off or not configured; nothing is counted",
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "left": {
+            "description": "Credits left; 0 when used up (the balance may be slightly below 0)",
+            "title": "Left",
+            "type": "number"
+          },
+          "mode": {
+            "description": "enforce (refuse at 0), shadow (count only) or off",
+            "title": "Mode",
+            "type": "string"
+          },
+          "month": {
+            "description": "IST calendar month YYYY-MM",
+            "title": "Month",
+            "type": "string"
+          },
+          "pct_used": {
+            "title": "Pct Used",
+            "type": "number"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the next month's credits are granted (00:00 IST)",
+            "title": "Resets At"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "notice",
+              "warning",
+              "used_up"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "description": "Credits of the month: the grant and any administrator change",
+            "title": "Total",
+            "type": "number"
+          },
+          "used": {
+            "title": "Used",
+            "type": "number"
+          },
+          "waiting": {
+            "default": 0,
+            "description": "Charges kept in memory while the ledger cannot be reached",
+            "title": "Waiting",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "configured",
+          "mode",
+          "account",
+          "month",
+          "total",
+          "used",
+          "left",
+          "pct_used",
+          "status"
+        ],
+        "title": "CreditsSummary",
+        "type": "object"
+      },
+      "CreditsView": {
+        "properties": {
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/DayUse"
+            },
+            "title": "By Day",
+            "type": "array"
+          },
+          "by_feature": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureUse"
+            },
+            "title": "By Feature",
+            "type": "array"
+          },
+          "by_person": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PersonUse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Administrators only",
+            "title": "By Person"
+          },
+          "entries": {
+            "description": "The month's grant and administrator changes",
+            "items": {
+              "$ref": "#/components/schemas/BudgetEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "rates": {
+            "$ref": "#/components/schemas/RatesView"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CreditsSummary"
+          }
+        },
+        "required": [
+          "summary",
+          "by_feature",
+          "by_day",
+          "rates",
+          "entries"
+        ],
+        "title": "CreditsView",
         "type": "object"
       },
       "CriticalAssumption": {
@@ -6401,6 +6692,25 @@
           "shifts"
         ],
         "title": "DayCalibration",
+        "type": "object"
+      },
+      "DayUse": {
+        "properties": {
+          "credits": {
+            "title": "Credits",
+            "type": "number"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "credits"
+        ],
+        "title": "DayUse",
         "type": "object"
       },
       "DecisionRequest": {
@@ -7970,6 +8280,176 @@
         "title": "FamilyRow",
         "type": "object"
       },
+      "FeatureUse": {
+        "properties": {
+          "credits": {
+            "title": "Credits",
+            "type": "number"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "times": {
+            "title": "Times",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "feature",
+          "label",
+          "times",
+          "refused",
+          "credits"
+        ],
+        "title": "FeatureUse",
+        "type": "object"
+      },
+      "FeedbackItem": {
+        "description": "A rated answer for the AI control page's Feedback tab.",
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "comment": {
+            "title": "Comment",
+            "type": "string"
+          },
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "question": {
+            "default": "",
+            "description": "The question the answer was to (shortened)",
+            "title": "Question",
+            "type": "string"
+          },
+          "rating": {
+            "enum": [
+              "up",
+              "down"
+            ],
+            "title": "Rating",
+            "type": "string"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "seq",
+          "rating",
+          "comment",
+          "author",
+          "updated_at",
+          "href"
+        ],
+        "title": "FeedbackItem",
+        "type": "object"
+      },
+      "FeedbackReview": {
+        "description": "What the check decided about a thumbs-down note.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "credits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credits the check used",
+            "title": "Credits"
+          },
+          "decision": {
+            "description": "conversation: about that answer only (used in its conversation); preference: general, saved as a preference; skipped: not checked (no credits, or no model); failed: the check did not answer",
+            "enum": [
+              "conversation",
+              "preference",
+              "skipped",
+              "failed"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "preference_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preference Id"
+          },
+          "preference_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preference Text"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "FeedbackReview",
+        "type": "object"
+      },
       "FeedbackSave": {
         "additionalProperties": false,
         "properties": {
@@ -8425,6 +8905,23 @@
             "title": "Rating",
             "type": "string"
           },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackReview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the AI check decided about a thumbs-down note; null: not checked (yet)"
+          },
+          "review_pending": {
+            "default": false,
+            "description": "A thumbs-down note waits for the AI check",
+            "title": "Review Pending",
+            "type": "boolean"
+          },
           "updated_at": {
             "description": "UTC, time of the last save",
             "format": "date-time",
@@ -8442,6 +8939,18 @@
       },
       "FmMessage": {
         "properties": {
+          "billing_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The credits ledger's operation of the answer (GET /api/credits/operations/{key})",
+            "title": "Billing Key"
+          },
           "content": {
             "description": "Text replayed to the model (user question or final answer)",
             "title": "Content",
@@ -8452,6 +8961,18 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "credits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credits the answer used (its AI model calls and embedding searches); null: not counted (the credits are off, or an answer of before 16 Dec 2026)",
+            "title": "Credits"
           },
           "feedback": {
             "anyOf": [
@@ -15334,6 +15855,53 @@
         "title": "LearnTrajectory",
         "type": "object"
       },
+      "LevelRate": {
+        "properties": {
+          "label": {
+            "description": "Fast, Medium, High reasoning",
+            "title": "Label",
+            "type": "string"
+          },
+          "level": {
+            "description": "Stored key: Low, Medium, High",
+            "title": "Level",
+            "type": "string"
+          },
+          "minimum": {
+            "title": "Minimum",
+            "type": "number"
+          },
+          "per_1k_input": {
+            "title": "Per 1K Input",
+            "type": "number"
+          },
+          "per_1k_output": {
+            "title": "Per 1K Output",
+            "type": "number"
+          },
+          "typical_question": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median credits of this month's questions at this level",
+            "title": "Typical Question"
+          }
+        },
+        "required": [
+          "level",
+          "label",
+          "per_1k_input",
+          "per_1k_output",
+          "minimum"
+        ],
+        "title": "LevelRate",
+        "type": "object"
+      },
       "LibrarySkillOption": {
         "properties": {
           "analysis": {
@@ -17417,6 +17985,264 @@
           "window_end"
         ],
         "title": "OmegaRow",
+        "type": "object"
+      },
+      "OperationDetail": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "calls": {
+            "description": "AI model calls",
+            "title": "Calls",
+            "type": "integer"
+          },
+          "credits": {
+            "title": "Credits",
+            "type": "number"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the work is shown in the app",
+            "title": "Href"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CallView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fast, Medium or High reasoning",
+            "title": "Level"
+          },
+          "searches": {
+            "description": "Embedding searches",
+            "title": "Searches",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "settled",
+              "refused"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepCredits"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "who": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Who"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "feature",
+          "label",
+          "status",
+          "at",
+          "who",
+          "calls",
+          "searches",
+          "credits",
+          "items",
+          "steps"
+        ],
+        "title": "OperationDetail",
+        "type": "object"
+      },
+      "OperationPage": {
+        "properties": {
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as before= for the next page; null at the end",
+            "title": "Next Before"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/OperationView"
+            },
+            "title": "Operations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "operations"
+        ],
+        "title": "OperationPage",
+        "type": "object"
+      },
+      "OperationView": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "calls": {
+            "description": "AI model calls",
+            "title": "Calls",
+            "type": "integer"
+          },
+          "credits": {
+            "title": "Credits",
+            "type": "number"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the work is shown in the app",
+            "title": "Href"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fast, Medium or High reasoning",
+            "title": "Level"
+          },
+          "searches": {
+            "description": "Embedding searches",
+            "title": "Searches",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "settled",
+              "refused"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "who": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Who"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "feature",
+          "label",
+          "status",
+          "at",
+          "who",
+          "calls",
+          "searches",
+          "credits"
+        ],
+        "title": "OperationView",
         "type": "object"
       },
       "OperatorInputsDocument": {
@@ -19752,6 +20578,29 @@
         "title": "PerCharge",
         "type": "object"
       },
+      "PersonUse": {
+        "properties": {
+          "credits": {
+            "title": "Credits",
+            "type": "number"
+          },
+          "person": {
+            "title": "Person",
+            "type": "string"
+          },
+          "times": {
+            "title": "Times",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "person",
+          "times",
+          "credits"
+        ],
+        "title": "PersonUse",
+        "type": "object"
+      },
       "PlanDecisionView": {
         "properties": {
           "comment": {
@@ -20364,6 +21213,196 @@
           "bytes"
         ],
         "title": "PlotlyPart",
+        "type": "object"
+      },
+      "PreferenceChange": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "PreferenceChange",
+        "type": "object"
+      },
+      "PreferenceList": {
+        "properties": {
+          "can_edit_plant": {
+            "default": false,
+            "description": "Supervisors and administrators",
+            "title": "Can Edit Plant",
+            "type": "boolean"
+          },
+          "max_personal": {
+            "default": 20,
+            "title": "Max Personal",
+            "type": "integer"
+          },
+          "max_plant": {
+            "default": 30,
+            "title": "Max Plant",
+            "type": "integer"
+          },
+          "personal": {
+            "description": "The signed-in user's own",
+            "items": {
+              "$ref": "#/components/schemas/PreferenceView"
+            },
+            "title": "Personal",
+            "type": "array"
+          },
+          "plant": {
+            "description": "Everyone's (and the shift reports')",
+            "items": {
+              "$ref": "#/components/schemas/PreferenceView"
+            },
+            "title": "Plant",
+            "type": "array"
+          },
+          "text_chars": {
+            "default": 300,
+            "title": "Text Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "personal",
+          "plant"
+        ],
+        "title": "PreferenceList",
+        "type": "object"
+      },
+      "PreferenceSave": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "default": "personal",
+            "enum": [
+              "personal",
+              "plant"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "PreferenceSave",
+        "type": "object"
+      },
+      "PreferenceView": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "editable": {
+            "default": false,
+            "description": "The signed-in user may change it",
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Username of a personal preference's owner; null for the plant's",
+            "title": "Owner"
+          },
+          "scope": {
+            "enum": [
+              "personal",
+              "plant"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "feedback",
+              "manual"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "source_note": {
+            "default": "",
+            "description": "Where it came from, in words",
+            "title": "Source Note",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "updated_by": {
+            "title": "Updated By",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "text",
+          "active",
+          "source",
+          "created_by",
+          "created_at",
+          "updated_by",
+          "updated_at"
+        ],
+        "title": "PreferenceView",
         "type": "object"
       },
       "ProblemDetail": {
@@ -21008,6 +22047,40 @@
           "decidable"
         ],
         "title": "ProposalItem",
+        "type": "object"
+      },
+      "RatesView": {
+        "properties": {
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/LevelRate"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "search_per_unit": {
+            "description": "Credits of one embedding search (documents or shift history)",
+            "title": "Search Per Unit",
+            "type": "number"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "version",
+          "levels",
+          "search_per_unit"
+        ],
+        "title": "RatesView",
         "type": "object"
       },
       "RecentControl": {
@@ -22653,6 +23726,18 @@
       "RunStep": {
         "description": "One turn of a run: a skill's note or the composed answer.",
         "properties": {
+          "credits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credits the step used; null: not counted",
+            "title": "Credits"
+          },
           "duration_s": {
             "anyOf": [
               {
@@ -24464,6 +25549,18 @@
             ],
             "description": "The LLM's handover analysis (null without narrative)",
             "title": "Narrative"
+          },
+          "narrative_credits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credits the narrative used; null: not counted (credits off, or a report of before)",
+            "title": "Narrative Credits"
           },
           "narrative_error": {
             "anyOf": [
@@ -27731,6 +28828,24 @@
         "title": "StatusZone",
         "type": "object"
       },
+      "StepCredits": {
+        "properties": {
+          "credits": {
+            "title": "Credits",
+            "type": "number"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "credits"
+        ],
+        "title": "StepCredits",
+        "type": "object"
+      },
       "StockGroup": {
         "properties": {
           "age_min": {
@@ -29177,6 +30292,30 @@
       },
       "TaskRunView": {
         "properties": {
+          "answer_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The answer's message in the run's conversation, rated through PUT /api/fm/conversations/{conversation_id}/messages/{seq}/feedback; null: nothing to rate",
+            "title": "Answer Seq"
+          },
+          "billing_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The credits ledger's operation of the run (GET /api/credits/operations/{key})",
+            "title": "Billing Key"
+          },
           "conversation_id": {
             "anyOf": [
               {
@@ -29193,6 +30332,18 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "credits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credits the run used (every step); null: not counted",
+            "title": "Credits"
           },
           "datasets": {
             "anyOf": [
@@ -29579,6 +30730,18 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "credits_month": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credits the job's runs used this month (IST calendar month); null: not counted",
+            "title": "Credits Month"
           },
           "enabled": {
             "title": "Enabled",
@@ -36086,6 +37249,405 @@
         ]
       }
     },
+    "/api/credits": {
+      "get": {
+        "description": "The AI control page's Credits tab: the summary, the use by feature (with the refusals) and by day, the rates\nwith the month's typical question per level, and the month's grant and changes. ``by_person``: administrators\nonly.",
+        "operationId": "credits_credits",
+        "parameters": [
+          {
+            "description": "IST calendar month YYYY-MM; default now",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "IST calendar month YYYY-MM; default now",
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "The month's credits by feature, day and person",
+        "tags": [
+          "credits"
+        ]
+      }
+    },
+    "/api/credits/budget": {
+      "put": {
+        "description": "Set this month's credits in all (administrators): written as an adjustment of the difference, with its audit\nrow ``credits.budget``. Next month starts again from the configured monthly credits.",
+        "operationId": "credits_set_budget",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BudgetChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditsSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Set this month's credits",
+        "tags": [
+          "credits"
+        ]
+      }
+    },
+    "/api/credits/operations": {
+      "get": {
+        "description": "Newest first. A user sees their own operations; an administrator everyone's (``mine`` for their own).",
+        "operationId": "credits_operations",
+        "parameters": [
+          {
+            "description": "IST calendar month YYYY-MM; default now",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "IST calendar month YYYY-MM; default now",
+              "title": "Month"
+            }
+          },
+          {
+            "description": "chat.question, job.run, ...",
+            "in": "query",
+            "name": "feature",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "chat.question, job.run, ...",
+              "title": "Feature"
+            }
+          },
+          {
+            "description": "A scheduled job's id: its runs; a conversation's id",
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A scheduled job's id: its runs; a conversation's id",
+              "title": "Group Id"
+            }
+          },
+          {
+            "description": "Administrators: only their own",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Administrators: only their own",
+              "title": "Mine",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "next_before of the previous page",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_before of the previous page",
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "What each piece of AI work used",
+        "tags": [
+          "credits"
+        ]
+      }
+    },
+    "/api/credits/operations/{key}": {
+      "get": {
+        "description": "Each AI model call (its step, level and tokens) and each embedding search of the work, with its credits, and\nthe credits by step of a scheduled job's run. A user reads their own work and the work everyone sees (job runs,\nreport narratives, commentaries); an administrator any.",
+        "operationId": "credits_operation",
+        "parameters": [
+          {
+            "description": "e.g. chat:<conversation>:<turn>",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "e.g. chat:<conversation>:<turn>",
+              "maxLength": 160,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "One piece of AI work, call by call",
+        "tags": [
+          "credits"
+        ]
+      }
+    },
+    "/api/credits/rates": {
+      "get": {
+        "description": "Credits per 1,000 input and output tokens of each reasoning level (Fast, Medium, High reasoning), the least a\ncall costs, the fixed credits of one embedding search, and this month's median question per level.",
+        "operationId": "credits_rates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatesView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "What AI work costs in credits",
+        "tags": [
+          "credits"
+        ]
+      }
+    },
+    "/api/credits/summary": {
+      "get": {
+        "description": "Credits of the month, used and left, the share used and its status (``notice`` from 50 %, ``warning`` from\n80 %, ``used_up`` at 100 %), and when the next month's credits are granted.",
+        "operationId": "credits_summary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreditsSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "This month's credits (the top bar's badge)",
+        "tags": [
+          "credits"
+        ]
+      }
+    },
     "/api/fm/conversations": {
       "get": {
         "description": "The signed-in user's conversations, most recently updated first.",
@@ -36425,7 +37987,7 @@
     },
     "/api/fm/conversations/{conversation_id}/messages/{seq}/feedback": {
       "put": {
-        "description": "The owner's rating (up / down, page 7's thumbs) and comment on one answer; a later save replaces it. Each save\nwrites its audit row (``fm.feedback``, the values before and after) in the same transaction.",
+        "description": "The owner's rating (up / down) and comment on one answer; a later save replaces it. Each save writes its audit\nrow (``fm.feedback``, the values before and after) in the same transaction. The feedback goes into the\nconversation's next answers; a thumbs-down with a note is also checked by the AI (job ``fm.feedback_review``,\n``review_pending`` until it answers): a general wish becomes the author's preference (``/api/fm/preferences``).",
         "operationId": "furnacemind_save_feedback",
         "parameters": [
           {
@@ -36496,6 +38058,362 @@
           }
         },
         "summary": "Rate an answer",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/feedback": {
+      "get": {
+        "description": "Your ratings, newest first, each with its question and what the AI check decided about a thumbs-down note.",
+        "operationId": "furnacemind_list_feedback",
+        "parameters": [
+          {
+            "description": "Everyone's (supervisors and administrators)",
+            "in": "query",
+            "name": "everyone",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Everyone's (supervisors and administrators)",
+              "title": "Everyone",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FeedbackItem"
+                  },
+                  "title": "Response Furnacemind List Feedback",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Ratings of FurnaceMind answers",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/preferences": {
+      "get": {
+        "description": "Your own preferences and the plant-wide ones, in the order they were written (turned-off ones included).",
+        "operationId": "furnacemind_list_preferences",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Your preferences and the plant's",
+        "tags": [
+          "furnacemind"
+        ]
+      },
+      "post": {
+        "description": "A personal preference (yours), or a plant-wide one (supervisors and administrators).",
+        "operationId": "furnacemind_create_preference",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "A plant-wide one, by a user"
+          },
+          "422": {
+            "description": "Empty, or the limit"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Add a preference",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/preferences/{pref_id}": {
+      "delete": {
+        "operationId": "furnacemind_delete_preference",
+        "parameters": [
+          {
+            "description": "Preference id",
+            "in": "path",
+            "name": "pref_id",
+            "required": true,
+            "schema": {
+              "description": "Preference id",
+              "minimum": 1,
+              "title": "Pref Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not yours"
+          },
+          "404": {
+            "description": "No such preference"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Delete a preference",
+        "tags": [
+          "furnacemind"
+        ]
+      },
+      "patch": {
+        "description": "Change the text, or turn it off or on: your own; a plant-wide one, supervisors and administrators.",
+        "operationId": "furnacemind_change_preference",
+        "parameters": [
+          {
+            "description": "Preference id",
+            "in": "path",
+            "name": "pref_id",
+            "required": true,
+            "schema": {
+              "description": "Preference id",
+              "minimum": 1,
+              "title": "Pref Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not yours"
+          },
+          "404": {
+            "description": "No such preference"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Change or turn off a preference",
+        "tags": [
+          "furnacemind"
+        ]
+      }
+    },
+    "/api/fm/preferences/{pref_id}/plant": {
+      "post": {
+        "description": "A personal preference becomes everyone's (and the shift reports'); its owner's copy is the plant's now.",
+        "operationId": "furnacemind_make_plant",
+        "parameters": [
+          {
+            "description": "Preference id",
+            "in": "path",
+            "name": "pref_id",
+            "required": true,
+            "schema": {
+              "description": "Preference id",
+              "minimum": 1,
+              "title": "Pref Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No such preference"
+          },
+          "422": {
+            "description": "Plant-wide already, or the limit"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Client error (problem+json)"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Server error (problem+json)"
+          }
+        },
+        "summary": "Make a preference plant-wide",
         "tags": [
           "furnacemind"
         ]

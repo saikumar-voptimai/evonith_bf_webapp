@@ -751,6 +751,133 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The month's credits by feature, day and person
+         * @description The AI control page's Credits tab: the summary, the use by feature (with the refusals) and by day, the rates
+         *     with the month's typical question per level, and the month's grant and changes. ``by_person``: administrators
+         *     only.
+         */
+        get: operations["credits_credits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credits/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set this month's credits
+         * @description Set this month's credits in all (administrators): written as an adjustment of the difference, with its audit
+         *     row ``credits.budget``. Next month starts again from the configured monthly credits.
+         */
+        put: operations["credits_set_budget"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credits/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What each piece of AI work used
+         * @description Newest first. A user sees their own operations; an administrator everyone's (``mine`` for their own).
+         */
+        get: operations["credits_operations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credits/operations/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One piece of AI work, call by call
+         * @description Each AI model call (its step, level and tokens) and each embedding search of the work, with its credits, and
+         *     the credits by step of a scheduled job's run. A user reads their own work and the work everyone sees (job runs,
+         *     report narratives, commentaries); an administrator any.
+         */
+        get: operations["credits_operation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credits/rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What AI work costs in credits
+         * @description Credits per 1,000 input and output tokens of each reasoning level (Fast, Medium, High reasoning), the least a
+         *     call costs, the fixed credits of one embedding search, and this month's median question per level.
+         */
+        get: operations["credits_rates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/credits/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This month's credits (the top bar's badge)
+         * @description Credits of the month, used and left, the share used and its status (``notice`` from 50 %, ``warning`` from
+         *     80 %, ``used_up`` at 100 %), and when the next month's credits are granted.
+         */
+        get: operations["credits_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/fm/conversations": {
         parameters: {
             query?: never;
@@ -848,11 +975,98 @@ export interface paths {
         get?: never;
         /**
          * Rate an answer
-         * @description The owner's rating (up / down, page 7's thumbs) and comment on one answer; a later save replaces it. Each save
-         *     writes its audit row (``fm.feedback``, the values before and after) in the same transaction.
+         * @description The owner's rating (up / down) and comment on one answer; a later save replaces it. Each save writes its audit
+         *     row (``fm.feedback``, the values before and after) in the same transaction. The feedback goes into the
+         *     conversation's next answers; a thumbs-down with a note is also checked by the AI (job ``fm.feedback_review``,
+         *     ``review_pending`` until it answers): a general wish becomes the author's preference (``/api/fm/preferences``).
          */
         put: operations["furnacemind_save_feedback"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ratings of FurnaceMind answers
+         * @description Your ratings, newest first, each with its question and what the AI check decided about a thumbs-down note.
+         */
+        get: operations["furnacemind_list_feedback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your preferences and the plant's
+         * @description Your own preferences and the plant-wide ones, in the order they were written (turned-off ones included).
+         */
+        get: operations["furnacemind_list_preferences"];
+        put?: never;
+        /**
+         * Add a preference
+         * @description A personal preference (yours), or a plant-wide one (supervisors and administrators).
+         */
+        post: operations["furnacemind_create_preference"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/fm/preferences/{pref_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a preference */
+        delete: operations["furnacemind_delete_preference"];
+        options?: never;
+        head?: never;
+        /**
+         * Change or turn off a preference
+         * @description Change the text, or turn it off or on: your own; a plant-wide one, supervisors and administrators.
+         */
+        patch: operations["furnacemind_change_preference"];
+        trace?: never;
+    };
+    "/api/fm/preferences/{pref_id}/plant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a preference plant-wide
+         * @description A personal preference becomes everyone's (and the shift reports'); its owner's copy is the plant's now.
+         */
+        post: operations["furnacemind_make_plant"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3642,6 +3856,39 @@ export interface components {
              */
             violations?: number | null;
         };
+        /** BudgetChange */
+        BudgetChange: {
+            /**
+             * Note
+             * @description Why (shown in the month's budget entries)
+             * @default
+             */
+            note: string;
+            /**
+             * Total
+             * @description This month's credits in all
+             */
+            total: number;
+        };
+        /** BudgetEntry */
+        BudgetEntry: {
+            /** Actor */
+            actor: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Credits */
+            credits: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "grant" | "adjust";
+            /** Note */
+            note: string;
+        };
         /** BurdenAdminView */
         BurdenAdminView: {
             /**
@@ -4319,6 +4566,36 @@ export interface components {
              */
             weight?: number | null;
         };
+        /** CallView */
+        CallView: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Credits */
+            credits: number;
+            /**
+             * Estimated
+             * @description Tokens estimated from the characters: the provider gave no count
+             */
+            estimated: boolean;
+            /** Input Tokens */
+            input_tokens: number;
+            /**
+             * Kind
+             * @description AI model call, Document search or Shift-history search
+             */
+            kind: string;
+            /** Level */
+            level: string | null;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Seq */
+            seq: number;
+            /** Step */
+            step: string | null;
+        };
         /**
          * ChargeBalanceView
          * @description ``GET /api/status/charge-balance``.
@@ -4870,6 +5147,11 @@ export interface components {
              */
             context_sha1: string;
             /**
+             * Credits
+             * @description Used by the commentary (null: not counted), credits
+             */
+            credits?: number | null;
+            /**
              * Error
              * @description Error of each try (failed)
              */
@@ -5135,6 +5417,78 @@ export interface components {
              * @description 1 sigma of the total (STRATA-ω coke), Rs/tHM
              */
             total_sigma_rs_thm?: number | null;
+        };
+        /**
+         * CreditsSummary
+         * @description The month's credits of the account in use (the SPA's badge).
+         */
+        CreditsSummary: {
+            /** Account */
+            account: string;
+            /**
+             * Configured
+             * @description False: the credits ledger is off or not configured; nothing is counted
+             */
+            configured: boolean;
+            /**
+             * Left
+             * @description Credits left; 0 when used up (the balance may be slightly below 0)
+             */
+            left: number;
+            /**
+             * Mode
+             * @description enforce (refuse at 0), shadow (count only) or off
+             */
+            mode: string;
+            /**
+             * Month
+             * @description IST calendar month YYYY-MM
+             */
+            month: string;
+            /** Pct Used */
+            pct_used: number;
+            /**
+             * Resets At
+             * @description When the next month's credits are granted (00:00 IST)
+             */
+            resets_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "notice" | "warning" | "used_up";
+            /**
+             * Total
+             * @description Credits of the month: the grant and any administrator change
+             */
+            total: number;
+            /** Used */
+            used: number;
+            /**
+             * Waiting
+             * @description Charges kept in memory while the ledger cannot be reached
+             * @default 0
+             */
+            waiting: number;
+        };
+        /** CreditsView */
+        CreditsView: {
+            /** By Day */
+            by_day: components["schemas"]["DayUse"][];
+            /** By Feature */
+            by_feature: components["schemas"]["FeatureUse"][];
+            /**
+             * By Person
+             * @description Administrators only
+             */
+            by_person?: components["schemas"]["PersonUse"][] | null;
+            /**
+             * Entries
+             * @description The month's grant and administrator changes
+             */
+            entries: components["schemas"]["BudgetEntry"][];
+            rates: components["schemas"]["RatesView"];
+            summary: components["schemas"]["CreditsSummary"];
         };
         /** CriticalAssumption */
         CriticalAssumption: {
@@ -5516,6 +5870,16 @@ export interface components {
              * @description First IST day of the window
              */
             window_start?: string | null;
+        };
+        /** DayUse */
+        DayUse: {
+            /** Credits */
+            credits: number;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
         };
         /** DecisionRequest */
         DecisionRequest: {
@@ -6338,6 +6702,80 @@ export interface components {
              */
             verdict: string;
         };
+        /** FeatureUse */
+        FeatureUse: {
+            /** Credits */
+            credits: number;
+            /** Feature */
+            feature: string;
+            /** Label */
+            label: string;
+            /** Refused */
+            refused: number;
+            /** Times */
+            times: number;
+        };
+        /**
+         * FeedbackItem
+         * @description A rated answer for the AI control page's Feedback tab.
+         */
+        FeedbackItem: {
+            /** Author */
+            author: string;
+            /** Comment */
+            comment: string;
+            /** Conversation Id */
+            conversation_id: string;
+            /** Href */
+            href: string;
+            /**
+             * Question
+             * @description The question the answer was to (shortened)
+             * @default
+             */
+            question: string;
+            /**
+             * Rating
+             * @enum {string}
+             */
+            rating: "up" | "down";
+            review?: components["schemas"]["FeedbackReview"] | null;
+            /** Seq */
+            seq: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * FeedbackReview
+         * @description What the check decided about a thumbs-down note.
+         */
+        FeedbackReview: {
+            /** At */
+            at?: string | null;
+            /**
+             * Credits
+             * @description Credits the check used
+             */
+            credits?: number | null;
+            /**
+             * Decision
+             * @description conversation: about that answer only (used in its conversation); preference: general, saved as a preference; skipped: not checked (no credits, or no model); failed: the check did not answer
+             * @enum {string}
+             */
+            decision: "conversation" | "preference" | "skipped" | "failed";
+            /** Preference Id */
+            preference_id?: number | null;
+            /** Preference Text */
+            preference_text?: string | null;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+        };
         /** FeedbackSave */
         FeedbackSave: {
             /**
@@ -6582,6 +7020,14 @@ export interface components {
              * @enum {string}
              */
             rating: "up" | "down";
+            /** @description What the AI check decided about a thumbs-down note; null: not checked (yet) */
+            review?: components["schemas"]["FeedbackReview"] | null;
+            /**
+             * Review Pending
+             * @description A thumbs-down note waits for the AI check
+             * @default false
+             */
+            review_pending: boolean;
             /**
              * Updated At
              * Format: date-time
@@ -6591,6 +7037,11 @@ export interface components {
         };
         /** FmMessage */
         FmMessage: {
+            /**
+             * Billing Key
+             * @description The credits ledger's operation of the answer (GET /api/credits/operations/{key})
+             */
+            billing_key?: string | null;
             /**
              * Content
              * @description Text replayed to the model (user question or final answer)
@@ -6602,6 +7053,11 @@ export interface components {
              * @description UTC
              */
             created_at: string;
+            /**
+             * Credits
+             * @description Credits the answer used (its AI model calls and embedding searches); null: not counted (the credits are off, or an answer of before 16 Dec 2026)
+             */
+            credits?: number | null;
             /** @description The owner's feedback on an answer; null when not given */
             feedback?: components["schemas"]["FmFeedback"] | null;
             /**
@@ -10066,6 +10522,30 @@ export interface components {
             /** Params */
             params: components["schemas"]["ScaleTrajectory"][];
         };
+        /** LevelRate */
+        LevelRate: {
+            /**
+             * Label
+             * @description Fast, Medium, High reasoning
+             */
+            label: string;
+            /**
+             * Level
+             * @description Stored key: Low, Medium, High
+             */
+            level: string;
+            /** Minimum */
+            minimum: number;
+            /** Per 1K Input */
+            per_1k_input: number;
+            /** Per 1K Output */
+            per_1k_output: number;
+            /**
+             * Typical Question
+             * @description Median credits of this month's questions at this level
+             */
+            typical_question?: number | null;
+        };
         /** LibrarySkillOption */
         LibrarySkillOption: {
             /** Analysis */
@@ -11027,6 +11507,114 @@ export interface components {
              * @description Standardised AR(1) innovation of r, sigma_e units (dimensionless)
              */
             z?: number | null;
+        };
+        /** OperationDetail */
+        OperationDetail: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Calls
+             * @description AI model calls
+             */
+            calls: number;
+            /** Credits */
+            credits: number;
+            /** Feature */
+            feature: string;
+            /**
+             * Href
+             * @description Where the work is shown in the app
+             */
+            href?: string | null;
+            /** Id */
+            id: number;
+            /** Items */
+            items: components["schemas"]["CallView"][];
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Level
+             * @description Fast, Medium or High reasoning
+             */
+            level?: string | null;
+            /**
+             * Searches
+             * @description Embedding searches
+             */
+            searches: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "settled" | "refused";
+            /** Steps */
+            steps: components["schemas"]["StepCredits"][];
+            /** Title */
+            title?: string | null;
+            /** Who */
+            who: string | null;
+        };
+        /** OperationPage */
+        OperationPage: {
+            /**
+             * Next Before
+             * @description Pass as before= for the next page; null at the end
+             */
+            next_before?: number | null;
+            /** Operations */
+            operations: components["schemas"]["OperationView"][];
+        };
+        /** OperationView */
+        OperationView: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Calls
+             * @description AI model calls
+             */
+            calls: number;
+            /** Credits */
+            credits: number;
+            /** Feature */
+            feature: string;
+            /**
+             * Href
+             * @description Where the work is shown in the app
+             */
+            href?: string | null;
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Level
+             * @description Fast, Medium or High reasoning
+             */
+            level?: string | null;
+            /**
+             * Searches
+             * @description Embedding searches
+             */
+            searches: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "settled" | "refused";
+            /** Title */
+            title?: string | null;
+            /** Who */
+            who: string | null;
         };
         /**
          * OperatorInputsDocument
@@ -12036,6 +12624,15 @@ export interface components {
              */
             slag_t: number;
         };
+        /** PersonUse */
+        PersonUse: {
+            /** Credits */
+            credits: number;
+            /** Person */
+            person: string;
+            /** Times */
+            times: number;
+        };
         /** PlanDecisionView */
         PlanDecisionView: {
             /** Comment */
@@ -12334,6 +12931,108 @@ export interface components {
              * @enum {string}
              */
             type: "plotly";
+        };
+        /** PreferenceChange */
+        PreferenceChange: {
+            /** Active */
+            active?: boolean | null;
+            /** Text */
+            text?: string | null;
+        };
+        /** PreferenceList */
+        PreferenceList: {
+            /**
+             * Can Edit Plant
+             * @description Supervisors and administrators
+             * @default false
+             */
+            can_edit_plant: boolean;
+            /**
+             * Max Personal
+             * @default 20
+             */
+            max_personal: number;
+            /**
+             * Max Plant
+             * @default 30
+             */
+            max_plant: number;
+            /**
+             * Personal
+             * @description The signed-in user's own
+             */
+            personal: components["schemas"]["PreferenceView"][];
+            /**
+             * Plant
+             * @description Everyone's (and the shift reports')
+             */
+            plant: components["schemas"]["PreferenceView"][];
+            /**
+             * Text Chars
+             * @default 300
+             */
+            text_chars: number;
+        };
+        /** PreferenceSave */
+        PreferenceSave: {
+            /**
+             * Scope
+             * @default personal
+             * @enum {string}
+             */
+            scope: "personal" | "plant";
+            /** Text */
+            text: string;
+        };
+        /** PreferenceView */
+        PreferenceView: {
+            /** Active */
+            active: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /**
+             * Editable
+             * @description The signed-in user may change it
+             * @default false
+             */
+            editable: boolean;
+            /** Id */
+            id: number;
+            /**
+             * Owner
+             * @description Username of a personal preference's owner; null for the plant's
+             */
+            owner?: string | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "personal" | "plant";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "feedback" | "manual";
+            /**
+             * Source Note
+             * @description Where it came from, in words
+             * @default
+             */
+            source_note: string;
+            /** Text */
+            text: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By */
+            updated_by: string;
         };
         /**
          * ProblemDetail
@@ -12656,6 +13355,18 @@ export interface components {
              * @description Why the item cannot be approved through the register
              */
             why?: string | null;
+        };
+        /** RatesView */
+        RatesView: {
+            /** Levels */
+            levels: components["schemas"]["LevelRate"][];
+            /**
+             * Search Per Unit
+             * @description Credits of one embedding search (documents or shift history)
+             */
+            search_per_unit: number;
+            /** Version */
+            version: number | null;
         };
         /** RecentControl */
         RecentControl: {
@@ -13593,6 +14304,11 @@ export interface components {
          */
         RunStep: {
             /**
+             * Credits
+             * @description Credits the step used; null: not counted
+             */
+            credits?: number | null;
+            /**
              * Duration S
              * @description Time the turn took, s
              */
@@ -14473,6 +15189,11 @@ export interface components {
              * @description The LLM's handover analysis (null without narrative)
              */
             narrative?: string | null;
+            /**
+             * Narrative Credits
+             * @description Credits the narrative used; null: not counted (credits off, or a report of before)
+             */
+            narrative_credits?: number | null;
             /**
              * Narrative Error
              * @description Why there is no narrative: the error of each try
@@ -16213,6 +16934,13 @@ export interface components {
              */
             upper_m: number;
         };
+        /** StepCredits */
+        StepCredits: {
+            /** Credits */
+            credits: number;
+            /** Step */
+            step: string;
+        };
         /** StockGroup */
         StockGroup: {
             /**
@@ -16896,6 +17624,16 @@ export interface components {
         /** TaskRunView */
         TaskRunView: {
             /**
+             * Answer Seq
+             * @description The answer's message in the run's conversation, rated through PUT /api/fm/conversations/{conversation_id}/messages/{seq}/feedback; null: nothing to rate
+             */
+            answer_seq?: number | null;
+            /**
+             * Billing Key
+             * @description The credits ledger's operation of the run (GET /api/credits/operations/{key})
+             */
+            billing_key?: string | null;
+            /**
              * Conversation Id
              * @description FurnaceMind conversation with the answer
              */
@@ -16905,6 +17643,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Credits
+             * @description Credits the run used (every step); null: not counted
+             */
+            credits?: number | null;
             /**
              * Datasets
              * @description Dataset previews in the answer, count
@@ -17105,6 +17848,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Credits Month
+             * @description Credits the job's runs used this month (IST calendar month); null: not counted
+             */
+            credits_month?: number | null;
             /** Enabled */
             enabled: boolean;
             /** Id */
@@ -20830,6 +21578,256 @@ export interface operations {
             };
         };
     };
+    credits_credits: {
+        parameters: {
+            query?: {
+                /** @description IST calendar month YYYY-MM; default now */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditsView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    credits_set_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditsSummary"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    credits_operations: {
+        parameters: {
+            query?: {
+                /** @description IST calendar month YYYY-MM; default now */
+                month?: string | null;
+                /** @description chat.question, job.run, ... */
+                feature?: string | null;
+                /** @description A scheduled job's id: its runs; a conversation's id */
+                group_id?: string | null;
+                /** @description Administrators: only their own */
+                mine?: boolean;
+                /** @description next_before of the previous page */
+                before?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationPage"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    credits_operation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description e.g. chat:<conversation>:<turn> */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationDetail"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    credits_rates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatesView"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    credits_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditsSummary"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     furnacemind_list_conversations: {
         parameters: {
             query?: {
@@ -21095,6 +22093,309 @@ export interface operations {
             };
             /** @description No such conversation of the user, or message seq is not an answer */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_list_feedback: {
+        parameters: {
+            query?: {
+                /** @description Everyone's (supervisors and administrators) */
+                everyone?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackItem"][];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_list_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferenceList"];
+                };
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_create_preference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceSave"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferenceView"];
+                };
+            };
+            /** @description A plant-wide one, by a user */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Empty, or the limit */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_delete_preference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Preference id */
+                pref_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not yours */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such preference */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_change_preference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Preference id */
+                pref_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferenceView"];
+                };
+            };
+            /** @description Not yours */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such preference */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Client error (problem+json) */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Server error (problem+json) */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    furnacemind_make_plant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Preference id */
+                pref_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferenceView"];
+                };
+            };
+            /** @description No such preference */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Plant-wide already, or the limit */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

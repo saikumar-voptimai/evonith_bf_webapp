@@ -3,7 +3,8 @@
 ``twin_store`` answers 503 when no database is configured (``BF_TWIN_DB_URL`` / ``DATABASE_URL``); routes that also
 work without one take ``optional_twin_store``. A database that cannot be reached answers 503 through the error handler
 of ``api.errors``. ``fm_skill_store`` also answers 503 while the store lacks the FurnaceMind skill and job tables
-(``twin_0011``, ``services.fm_skills.ready``).
+(``twin_0011``, ``services.fm_skills.ready``); ``fm_preference_store`` while it lacks the preference table and the
+feedback check (``twin_0012``).
 """
 
 from __future__ import annotations
@@ -36,5 +37,15 @@ def fm_skill_store(store: Annotated[TwinStore, Depends(twin_store)]) -> TwinStor
         raise ApiError(
             503,
             "FurnaceMind skills and scheduled jobs need the twin store at twin_0011: run alembic -n twin upgrade head.",
+        )
+    return store
+
+
+def fm_preference_store(store: Annotated[TwinStore, Depends(twin_store)]) -> TwinStore:
+    """The twin store with the preference table and the feedback check of ``twin_0012`` (``/api/fm/preferences``,
+    ``/api/fm/feedback``)."""
+    if not store.fm.has_review():
+        raise ApiError(
+            503, "FurnaceMind preferences need the twin store at twin_0012: run alembic -n twin upgrade head."
         )
     return store

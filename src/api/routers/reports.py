@@ -30,7 +30,7 @@ from api.live import job_store
 from api.routers.shift_records import ShiftRecordLink
 from api.store import twin_store
 from data.twin.repositories import TwinStore
-from services import reports, shift_records
+from services import billing, reports, shift_records
 from services.auth import Principal
 from services.jobs import JobRecord, JobStore, LiveReportParams
 
@@ -178,6 +178,9 @@ class ShiftReportDetail(ShiftReportSummary):
     narrative: str | None = Field(None, description="The LLM's handover analysis (null without narrative)")
     narrative_error: str | None = Field(None, description="Why there is no narrative: the error of each try")
     narrative_tries: int = Field(..., description="LLM calls made, count (2 = first call and the retry)")
+    narrative_credits: float | None = Field(
+        None, description="Credits the narrative used; null: not counted (credits off, or a report of before)"
+    )
     data: ShiftReportDataView
     document: ReportDocumentView
     kpis: list[KpiStatusView] = Field(
@@ -316,8 +319,10 @@ async def get_report(
                 raise ApiError(404, f"The report job ended {job.status} without a stored report.")
     if row is None:
         raise ApiError(404, "No shift report with this id.")
+    key = reports.narrative_key(row.job_id)
+    credits = await asyncio.to_thread(billing.credits_for, [key]) if key else {}
     try:
-        detail = await asyncio.to_thread(reports.detail_data, row)  # reads the thresholds file
+        detail = await asyncio.to_thread(reports.detail_data, row, credits=credits)  # reads the thresholds file
     except ValueError as exc:  # thresholds missing from the configuration
         raise ApiError(500, f"config/shift_report.yml: {exc}") from exc
     record = await asyncio.to_thread(store.shifts.get, row.shift_key)

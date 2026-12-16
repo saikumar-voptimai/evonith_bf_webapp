@@ -15,7 +15,7 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
-from services import reports
+from services import fm_preferences, reports
 from services.jobs import JobRecord, LiveReportParams, ShiftReportParams
 from services.store import twin_store
 from worker.runtime import JobContext, TransientJobError, handles
@@ -39,8 +39,21 @@ async def _report(
         asyncio.run_coroutine_threadsafe(job.progress(fraction, message, force=True), loop)
 
     await job.progress(0.02, f"{'Live report' if kind == 'live' else 'Report'} of shift {shift.key}", force=True)
+    # The plant-wide preferences (a report is read by everyone; none without a store or before twin_0012).
+    preferences = await asyncio.to_thread(
+        lambda: fm_preferences.prompt_block(twin_store("twin-worker"), person=None) if narrative else ""
+    )
     try:
-        report = await asyncio.to_thread(reports.generate, shift, kind=kind, narrative=narrative, progress=progress)
+        report = await asyncio.to_thread(
+            reports.generate,
+            shift,
+            kind=kind,
+            narrative=narrative,
+            progress=progress,
+            billing_key=reports.narrative_key(job.job_id),
+            requested_by=record.submitted_by if record is not None else None,
+            preferences=preferences,
+        )
     except reports.ReportDataError as exc:
         if job.attempt < job.kind.max_tries:
             raise TransientJobError(str(exc)) from exc

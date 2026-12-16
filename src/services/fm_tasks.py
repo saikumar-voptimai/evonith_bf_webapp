@@ -49,9 +49,10 @@ from zoneinfo import ZoneInfo
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from agents.llm import meter
 from data.twin.models import FmTask, FmTaskRun
 from data.twin.repositories import Actor, NotFound, TwinStore
-from services import model_names
+from services import billing, model_names
 from services.fm_tools import _TOOL_LABELS, DEFAULT_TOOLS, TOOL_NAMES, TOOLS, ToolOption
 
 log = logging.getLogger(__name__)
@@ -474,6 +475,7 @@ class RunStep(BaseModel):
     retries: int = Field(0, description="Model calls tried again, count")
     fallback_used: str | None = Field(None, description="Reasoning profile that answered after the job's model failed")
     error: str | None = None
+    credits: float | None = Field(None, description="Credits the step used; null: not counted")
 
 
 class TaskRunView(BaseModel):
@@ -497,6 +499,15 @@ class TaskRunView(BaseModel):
     steps: list[RunStep] = Field(default_factory=list, description="The run's turns in order")
     retries: int | None = Field(None, description="Model calls tried again, count")
     fallback_used: str | None = Field(None, description="Reasoning profile that answered after the job's model failed")
+    credits: float | None = Field(None, description="Credits the run used (every step); null: not counted")
+    billing_key: str | None = Field(
+        None, description="The credits ledger's operation of the run (GET /api/credits/operations/{key})"
+    )
+    answer_seq: int | None = Field(
+        None,
+        description="The answer's message in the run's conversation, rated through "
+        "PUT /api/fm/conversations/{conversation_id}/messages/{seq}/feedback; null: nothing to rate",
+    )
 
 
 class JobSkillView(JobSkill):
@@ -526,6 +537,9 @@ class TaskView(BaseModel):
     next_run_at: datetime | None = Field(None, description="Next slot the schedule runs (UTC); null: none")
     last_run_at: datetime | None = None
     last_run: TaskRunView | None = Field(None, description="The newest run")
+    credits_month: float | None = Field(
+        None, description="Credits the job's runs used this month (IST calendar month); null: not counted"
+    )
 
 
 class ModelOption(BaseModel):
@@ -647,6 +661,9 @@ def run_view(row: FmTaskRun) -> TaskRunView:
         steps=[_step_view(s) for s in meta.get("steps") or []],
         retries=meta.get("retries"),
         fallback_used=meta.get("fallback_used"),
+        credits=meta.get("credits"),
+        billing_key=meta.get("billing_key"),
+        answer_seq=meta.get("answer_seq"),
     )
 
 
@@ -682,7 +699,10 @@ def _skill_views(row: FmTask, library: Mapping[str, LibrarySkillOption]) -> list
 
 
 def task_view(
-    row: FmTask, last: FmTaskRun | None = None, library: Mapping[str, LibrarySkillOption] | None = None
+    row: FmTask,
+    last: FmTaskRun | None = None,
+    library: Mapping[str, LibrarySkillOption] | None = None,
+    credits_month: float | None = None,
 ) -> TaskView:
     schedule = TaskSchedule.model_validate(row.schedule or {"kind": "manual"})
     return TaskView(
@@ -703,6 +723,7 @@ def task_view(
         next_run_at=_aware(row.next_run_at),
         last_run_at=_aware(row.last_run_at),
         last_run=run_view(last) if last is not None else None,
+        credits_month=credits_month,
     )
 
 
@@ -716,7 +737,15 @@ def list_tasks(store: TwinStore) -> list[TaskView]:
     rows = store.fm_tasks.list(limit=MAX_TASKS)
     latest = store.fm_tasks.latest_runs(r.id for r in rows)
     library = _library_map(store) if rows else {}
-    return [task_view(r, latest.get(r.id), library) for r in rows]
+    used = billing.group_credits(str(r.id) for r in rows) if rows else {}
+    return [task_view(r, latest.get(r.id), library, _month_credits(used, r.id)) for r in rows]
+
+
+def _month_credits(used: Mapping[str, float], task_id: Any) -> float | None:
+    """This month's credits of a job: 0 when the ledger is on and it ran on none, None when the credits are off."""
+    if billing.sink() is None:
+        return None
+    return used.get(str(task_id), 0.0)
 
 
 def get_task(store: TwinStore, task_id: str) -> TaskView:
@@ -724,7 +753,8 @@ def get_task(store: TwinStore, task_id: str) -> TaskView:
     if row is None:
         raise NotFound(f"no FurnaceMind job {task_id}")
     latest = store.fm_tasks.latest_runs([row.id])
-    return task_view(row, latest.get(row.id), _library_map(store))
+    used = billing.group_credits([str(row.id)])
+    return task_view(row, latest.get(row.id), _library_map(store), _month_credits(used, row.id))
 
 
 # ------------------------------------------------------------------------------------------------------- writes
@@ -957,17 +987,51 @@ def closed_shift(at: datetime) -> tuple[date, str]:
     return previous_shift(*last_completed_shift(at.astimezone(IST)))
 
 
-def system_note(task: FmTask, *, slot: datetime | None, tools: Iterable[str], at: datetime) -> str:
-    """The rules of a job's turn, appended to the system prompt."""
+def system_note(task: FmTask, *, slot: datetime | None, tools: Iterable[str], at: datetime, feedback: str = "") -> str:
+    """The rules of a job's turn, appended to the system prompt; ``feedback``: the owner's rating of the job's
+    previous run (``previous_feedback``)."""
     when = f"scheduled for {_ist(slot)}" if slot is not None else f"started on request at {_ist(at)}"
     names = [_TOOL_LABELS.get(t, t) + f" ({t})" for t in tools]
     offered = ", ".join(names) if names else "none: answer from the question and the conversation only"
-    return (
+    note = (
         f"SCHEDULED JOB '{task.name}', {when}.\n"
         "- Nobody is reading while you work: answer completely in one message and never ask a question back.\n"
         "- Say which period your figures cover, with IST times, and give every number its unit.\n"
         f"- Tools of this turn: {offered}. No other tool is available in this turn."
     )
+    return f"{note}\n\n{feedback}" if feedback else note
+
+
+#: The runs looked at for the latest rated one.
+FEEDBACK_RUNS = 10
+
+
+def previous_feedback(store: TwinStore, task: FmTask, *, before: int) -> str:
+    """The owner's rating of the job's latest rated run before run ``before`` (each run is a conversation of its
+    own, so the next run reads it here), or empty."""
+    try:
+        for run in store.fm_tasks.runs(task.id, limit=FEEDBACK_RUNS):
+            seq = (run.meta or {}).get("answer_seq")
+            if run.id >= before or run.conversation_id is None or seq is None:
+                continue
+            row = store.fm.feedback_on(run.conversation_id, int(seq))
+            if row is None:
+                continue
+            when = _ist(_aware(run.scheduled_for) or _aware(run.created_at))
+            note = " ".join((row.comment or "").split())[:300]
+            if row.rating == "down":
+                said = f': "{note}" Do not repeat this.' if note else ". Answer differently this time."
+                verdict = "needs work"
+            else:
+                said = f': "{note}"' if note else ". Keep what worked."
+                verdict = "useful"
+            return (
+                "FEEDBACK ON THIS JOB'S PREVIOUS RUN (from its owner; take it into account in this run)\n"
+                f"- The run of {when} was rated {verdict}{said}"
+            )
+    except Exception:  # noqa: BLE001 - the run goes on without it
+        log.warning("feedback of the job %s's previous run not read", task.id, exc_info=True)
+    return ""
 
 
 def summary_of(text: str, limit: int = SUMMARY_CHARS) -> str:
@@ -1010,6 +1074,7 @@ class _JobRun:
         self.conversation_id: str | None = None
         self.total = 1
         self.done = 0
+        self.feedback = previous_feedback(store, task, before=run.id)
 
     def elapsed(self) -> float:
         return time.monotonic() - self.t0
@@ -1107,11 +1172,15 @@ class _JobRun:
         client = self._client(request.llm, fraction)
         request.llm = client
         errors: list[str] = []
-        message = fm.run_turn_sync(self.store, request, _Collected(errors))
+        operation = meter.current()
+        first_call = len(operation.calls) if operation is not None else 0
+        with meter.step(label):
+            message = fm.run_turn_sync(self.store, request, _Collected(errors))
         common = {
             "duration_s": round(time.monotonic() - started, 1),
             "retries": client.retries,
             "fallback_used": client.fallback_used,
+            "credits": billing.credits_of(operation.calls[first_call:]) if operation is not None else None,
         }
         if message is None:
             return StepOutcome(status="failed", error="; ".join(errors) or "The turn stored no answer.", **common)
@@ -1120,6 +1189,7 @@ class _JobRun:
             tool_calls=int((message.meta or {}).get("tool_calls") or 0),
             figures=figures,
             datasets=datasets,
+            seq=message.seq,
         )
         if message.status == "failed":
             tried = f"{self.settings.tries} tries" + (
@@ -1137,7 +1207,11 @@ class _JobRun:
         from services import furnacemind as fm
 
         note = system_note(
-            self.task, slot=self.slot, tools=sorted({*self.allowed, "show_skill_chart"}), at=self.started
+            self.task,
+            slot=self.slot,
+            tools=sorted({*self.allowed, "show_skill_chart"}),
+            at=self.started,
+            feedback=self.feedback,
         )
         then = (
             "This note is the job's answer."
@@ -1150,7 +1224,7 @@ class _JobRun:
 
     def run_compose(self, notes: Sequence[tuple[str, str]]) -> Any:
         instruction = (self.task.instruction or "").strip() or COMBINE
-        note = system_note(self.task, slot=self.slot, tools=self.allowed, at=self.started)
+        note = system_note(self.task, slot=self.slot, tools=self.allowed, at=self.started, feedback=self.feedback)
         if notes:
             body = "\n\n".join(f"### {name}\n{text}" for name, text in notes)
             note += (
@@ -1172,9 +1246,11 @@ def execute_run(
     sleep: Callable[[float], None] = time.sleep,
 ) -> TaskRunView:
     """Run a queued run (in the worker's thread) through ``job_graph.run_job``: each skill's turn, then the composing
-    turn, with the job's tools only, retries and the fallback model; then the run's state, steps and summary."""
-    from agents.furnacemind.job_graph import run_job
+    turn, with the job's tools only, retries and the fallback model; then the run's state, steps and summary.
 
+    The run is one operation of the credits ledger (``fmrun:<run>``, feature ``job.run``, grouped by the job); its
+    turns are its steps. When the month's credits are used up the run does not start: a scheduled slot is recorded
+    as skipped, a run on request as failed, with the message."""
     report = progress or (lambda fraction, message: None)
     run = store.fm_tasks.run(run_id)
     if run is None:
@@ -1185,7 +1261,49 @@ def execute_run(
     if run.status not in ("queued", "running"):
         return run_view(run)
     config = settings or job_settings()
+    key = f"fmrun:{run.id}"
+    try:
+        with meter.operation(
+            key,
+            "job.run",
+            ref_id=str(run.id),
+            group_id=str(task.id),
+            actor=task.owner,
+            actor_id=task.owner_id,
+            level=task.reasoning_level,
+            detail={"title": f"Job: {task.name}", "href": f"/furnacemind/tasks?task={task.id}&run={run.id}"},
+        ) as operation:
+            return _execute(store, run, task, config, report, now, sleep, operation)
+    except meter.CreditsUsedUp as exc:
+        when = now()
+        if run.trigger == "schedule":
+            slot = _aware(run.scheduled_for) or when
+            error = f"Not run at {_ist(slot)}: {exc}"
+        else:
+            error = str(exc)
+        final = store.fm_tasks.update_run(
+            run.id, status="skipped" if run.trigger == "schedule" else "failed", finished_at=when, error=error
+        )
+        log.info("FurnaceMind job %s, run %s: %s", task.name, run.id, error)
+        report(1.0, "Credits used up")
+        assert final is not None
+        return run_view(final)
+
+
+def _execute(
+    store: TwinStore,
+    run: FmTaskRun,
+    task: FmTask,
+    config: JobSettings,
+    report: Callable[[float, str], None],
+    now: Callable[[], datetime],
+    sleep: Callable[[float], None],
+    operation: meter.Operation,
+) -> TaskRunView:
+    from agents.furnacemind.job_graph import run_job
+
     hooks = _JobRun(store, run, task, settings=config, report=report, now=now, sleep=sleep)
+    billed = {"billing_key": operation.key}
     try:
         result = run_job(hooks, budget_s=config.run_budget_s, note_chars=config.note_chars)
     except Exception as exc:  # noqa: BLE001 - the run records the failure; the worker log has the trace
@@ -1195,7 +1313,7 @@ def execute_run(
             status="failed",
             finished_at=now(),
             error=f"{type(exc).__name__}: {exc}"[:2000],
-            meta={"duration_s": round(hooks.elapsed(), 1)},
+            meta={"duration_s": round(hooks.elapsed(), 1), **billed, **_credits(operation)},
         )
         report(1.0, "Failed")
         assert final is not None
@@ -1213,6 +1331,7 @@ def execute_run(
             retries=outcome.retries,
             fallback_used=outcome.fallback_used,
             error=outcome.error,
+            credits=outcome.credits,
         )
         for plan, outcome in result.steps
     ]
@@ -1229,6 +1348,7 @@ def execute_run(
                 retries=c.retries,
                 fallback_used=c.fallback_used,
                 error=c.error,
+                credits=c.credits,
             )
         )
     outcomes = [o for _p, o in result.steps] + ([result.compose] if result.compose is not None else [])
@@ -1241,6 +1361,9 @@ def execute_run(
         "steps": [s.model_dump(mode="json") for s in steps],
         "retries": sum(o.retries for o in outcomes),
         "fallback_used": fallbacks[-1] if fallbacks else None,
+        "answer_seq": answer_seq(result),
+        **billed,
+        **_credits(operation),
     }
     final = store.fm_tasks.update_run(
         run.id,
@@ -1253,6 +1376,21 @@ def execute_run(
     report(1.0, "Done" if result.status == "complete" else result.status.capitalize())
     assert final is not None
     return run_view(final)
+
+
+def answer_seq(result: Any) -> int | None:
+    """The message the owner rates as the run's answer: the composing turn's, else the one skill's note, else the
+    last step that answered (the notes joined have no message of their own)."""
+    if result.compose is not None and result.compose.status == "complete":
+        return result.compose.seq
+    answered = [o for _p, o in result.steps if o.status == "complete" and o.seq is not None]
+    return answered[-1].seq if answered and result.status != "failed" else None
+
+
+def _credits(operation: meter.Operation) -> dict[str, float]:
+    """``{"credits": ...}`` of the run's calls so far, or nothing when the credits are off."""
+    credits = billing.credits_of(list(operation.calls))
+    return {} if credits is None else {"credits": credits}
 
 
 __all__ = [

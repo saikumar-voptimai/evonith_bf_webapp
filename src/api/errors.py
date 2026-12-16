@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from agents.llm.meter import CreditsUsedUp
 from api.request_context import get_request_id
 
 log = logging.getLogger("api")
@@ -110,6 +111,10 @@ def install_error_handlers(app: FastAPI) -> None:
             for e in exc.errors()
         ]
         return problem(422, request, detail="The request does not match the schema.", errors=errors)
+
+    @app.exception_handler(CreditsUsedUp)
+    async def _credits_used_up(request: Request, exc: CreditsUsedUp) -> JSONResponse:
+        return problem(402, request, title="Credits used up", detail=str(exc))
 
     @app.exception_handler(OperationalError)
     async def _store_unreachable(request: Request, exc: OperationalError) -> JSONResponse:

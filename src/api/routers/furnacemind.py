@@ -12,6 +12,7 @@ an answer (rating and comment, ``twin.fm_feedback``, audited as ``fm.feedback``)
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from typing import Annotated, Any, Literal
 
@@ -19,12 +20,18 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
+from agents.llm.meter import CreditsUsedUp
 from api.auth import auth_state, client_address, require_role
 from api.errors import ApiError
+from api.routers.jobs import optional_job_store
 from api.store import optional_twin_store, twin_store
 from data.twin.repositories import Actor, NotFound, TwinStore
+from services import fm_preferences
 from services import furnacemind as fm
 from services.auth import Principal
+from services.jobs import JobStore
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/fm", tags=["furnacemind"], dependencies=[Depends(require_role("user"))])
 
@@ -159,29 +166,49 @@ def list_skills(store: Annotated[TwinStore | None, Depends(optional_twin_store)]
     summary="Rate an answer",
     responses={404: {"description": "No such conversation of the user, or message seq is not an answer"}},
 )
-def save_feedback(
+async def save_feedback(
     conversation_id: str,
     body: FeedbackSave,
     request: Request,
     store: Annotated[TwinStore, Depends(twin_store)],
+    jobs: Annotated[JobStore | None, Depends(optional_job_store)],
     seq: Annotated[int, Path(ge=1, description="Position of the answer in the conversation, 1-based")],
 ) -> fm.FmFeedback:
-    """The owner's rating (up / down, page 7's thumbs) and comment on one answer; a later save replaces it. Each save
-    writes its audit row (``fm.feedback``, the values before and after) in the same transaction."""
+    """The owner's rating (up / down) and comment on one answer; a later save replaces it. Each save writes its audit
+    row (``fm.feedback``, the values before and after) in the same transaction. The feedback goes into the
+    conversation's next answers; a thumbs-down with a note is also checked by the AI (job ``fm.feedback_review``,
+    ``review_pending`` until it answers): a general wish becomes the author's preference (``/api/fm/preferences``)."""
     principal = _principal(request)
     key = _conversation_id(conversation_id)
-    _visible(store.fm.get(key), principal, write=True)
+    _visible(await asyncio.to_thread(store.fm.get, key), principal, write=True)
     actor = Actor(
         name=principal.username,
         role=principal.role,
         client_ip=client_address(request, auth_state(request).settings.trusted_proxy_set),
     )
     try:
-        return fm.save_feedback(
-            store, str(key), seq, actor, rating=body.rating, comment=body.comment, author_id=principal.user_id
+        saved = await asyncio.to_thread(
+            fm.save_feedback,
+            store,
+            str(key),
+            seq,
+            actor,
+            rating=body.rating,
+            comment=body.comment,
+            author_id=principal.user_id,
         )
     except NotFound as exc:
         raise ApiError(404, f"Message {seq} of this conversation is not an answer.") from exc
+    if saved.review_pending:
+        if jobs is None or not await asyncio.to_thread(store.fm.has_review):
+            return saved.model_copy(update={"review_pending": False})
+        params = {"conversation_id": str(key), "seq": seq, "checked": saved.updated_at.isoformat()}
+        try:
+            await jobs.submit(fm_preferences.REVIEW_KIND, params, principal.username)
+        except Exception:  # noqa: BLE001 - the feedback is saved; it still goes into the next answer
+            log.warning("feedback check of %s/%s not queued", key, seq, exc_info=True)
+            return saved.model_copy(update={"review_pending": False})
+    return saved
 
 
 @router.get(
@@ -266,4 +293,6 @@ async def post_message(
         raise ApiError(409, "A turn of this conversation is running; wait for its answer.") from exc
     except fm.NotConfigured as exc:
         raise ApiError(503, f"FurnaceMind is not available: {exc}") from exc
+    except CreditsUsedUp as exc:
+        raise ApiError(402, str(exc), title="Credits used up") from exc
     return EventStreamResponse(fm.start_turn(store, turn), headers=SSE_HEADERS)

@@ -892,6 +892,33 @@ register(
 )
 
 
+class FmFeedbackReviewParams(BaseModel):
+    """The AI check of a thumbs-down note (``fm.feedback_review``, ``services.fm_preferences.review_feedback``)."""
+
+    model_config = {"extra": "forbid"}
+
+    conversation_id: str = Field(..., description="FurnaceMind conversation (UUID)")
+    seq: int = Field(..., ge=1, description="The rated answer's position in the conversation")
+    checked: datetime = Field(..., description="Time of the save the check is for (UTC); a later save has its own")
+
+
+register(
+    JobKind(
+        name="fm.feedback_review",
+        title="Feedback check",
+        role="user",
+        timeout_s=180,  # one Fast model call
+        max_tries=1,
+        params=FmFeedbackReviewParams,
+        description=(
+            "Checks a thumbs-down note on a FurnaceMind answer (services.fm_preferences): a general wish becomes a "
+            "personal preference of its author, a note on that answer only stays in its conversation. Submitted when "
+            "the note is saved; uses credits (feedback.review)."
+        ),
+    )
+)
+
+
 class JobRecord(BaseModel):
     id: str
     kind: str

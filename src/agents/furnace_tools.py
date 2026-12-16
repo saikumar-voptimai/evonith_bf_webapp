@@ -63,6 +63,8 @@ _OFFLINE_REPORT_TYPE_ALIASES = {
 
 
 _TOOL_ERRORS_PATH = Path(__file__).resolve().parent / "tool_errors.md"
+#: Characters of the file's end that the system prompt reads (``context._load_errors``).
+_TOOL_ERRORS_TAIL = 2_500
 _KNOWLEDGE_IMAGE_RESULT_LIMIT = 3
 _KNOWLEDGE_IMAGE_MAX_BYTES = 4_000_000
 _KNOWLEDGE_RERANK_CANDIDATES = 16
@@ -644,7 +646,7 @@ def fetch_ml_data(
         return summary
 
     except Exception as e:
-        _append_tool_error(tool_name="fetch_ml_data", params=params, error=str(e))
+        append_tool_error(tool_name="fetch_ml_data", params=params, error=str(e))
         return f"fetch_ml_data Error: {e}"
 
 
@@ -717,7 +719,7 @@ def concat_datasets(*, dataset_ids: list[str]) -> str:
         )
 
     except Exception as e:
-        _append_tool_error(tool_name="concat_datasets", params=params, error=str(e))
+        append_tool_error(tool_name="concat_datasets", params=params, error=str(e))
         return f"concat_datasets Error: {e}"
 
 
@@ -771,7 +773,7 @@ def load_static_shift_data(*, shift_date: str, shift_label: str) -> str:
         )
 
     except Exception as e:
-        _append_tool_error(
+        append_tool_error(
             tool_name="load_static_shift_data", params=params, error=str(e)
         )
         return f"Error loading static shift data: {e}"
@@ -892,7 +894,7 @@ def fetch_online_data(
         return _summarize_df(df, dataset_id=dataset_id, title="ONLINE DATA")
 
     except (ValidationError, Exception) as e:
-        _append_tool_error(tool_name="fetch_online_data", params=params, error=str(e))
+        append_tool_error(tool_name="fetch_online_data", params=params, error=str(e))
         return f"Fetch Error: {str(e)}"
 
 
@@ -1019,7 +1021,7 @@ def fetch_offline_data(
         return _summarize_df(df, dataset_id=dataset_id, title="OFFLINE DATA")
 
     except (ValidationError, Exception) as e:
-        _append_tool_error(tool_name="fetch_offline_data", params=params, error=str(e))
+        append_tool_error(tool_name="fetch_offline_data", params=params, error=str(e))
         return f"Fetch Error: {str(e)}"
 
 
@@ -1086,7 +1088,7 @@ def merge_furnace_data(
         return _summarize_df(merged, dataset_id=dataset_id, title="MERGED DATA")
 
     except (ValidationError, Exception) as e:
-        _append_tool_error(tool_name="merge_furnace_data", params=params, error=str(e))
+        append_tool_error(tool_name="merge_furnace_data", params=params, error=str(e))
         return f"Merge Error: {str(e)}"
 
 
@@ -2049,8 +2051,9 @@ def consume_pending_mrag_image_message() -> dict[str, Any] | None:
     return {"role": "user", "content": content}
 
 
-def _append_tool_error(*, tool_name: str, params: Dict[str, Any], error: str) -> None:
-    """Append tool failure details to ``tool_errors.md`` without raising.
+def append_tool_error(*, tool_name: str, params: Dict[str, Any], error: str) -> None:
+    """Append tool failure details to ``tool_errors.md`` without raising (a failure already in the file's recent
+    tail is not written again).
 
     Tool execution errors should be visible to developers for later diagnosis,
     but they must not crash the Streamlit chat session. This helper records the
@@ -2060,16 +2063,19 @@ def _append_tool_error(*, tool_name: str, params: Dict[str, Any], error: str) ->
     try:
         _TOOL_ERRORS_PATH.parent.mkdir(parents=True, exist_ok=True)
         ts = datetime.now(timezone.utc).isoformat()
-        entry = (
-            f"\n\n## {ts}\n"
+        body = (
             f"**Tool:** {tool_name}\n\n"
-            f"**Params:** `{json.dumps(params, ensure_ascii=False)}`\n\n"
+            f"**Params:** `{json.dumps(params, ensure_ascii=False, default=str)}`\n\n"
             f"**Error:**\n\n```\n{error}\n```\n"
         )
+        entry = f"\n\n## {ts}\n{body}"
         if _TOOL_ERRORS_PATH.exists():
-            _TOOL_ERRORS_PATH.write_text(
-                _TOOL_ERRORS_PATH.read_text(encoding="utf-8") + entry, encoding="utf-8"
-            )
+            text = _TOOL_ERRORS_PATH.read_text(encoding="utf-8")
+            # The same failure again (tool, parameters and error) is not written twice in the recent tail
+            # that the system prompt reads.
+            if body in text[-_TOOL_ERRORS_TAIL:]:
+                return
+            _TOOL_ERRORS_PATH.write_text(text + entry, encoding="utf-8")
         else:
             _TOOL_ERRORS_PATH.write_text(
                 "# FurnaceMind Tool Errors & Learnings\n\n"
@@ -2079,6 +2085,9 @@ def _append_tool_error(*, tool_name: str, params: Dict[str, Any], error: str) ->
             )
     except Exception:
         return
+
+
+_append_tool_error = append_tool_error
 
 
 def _normalize_time_range(user_time_range: str) -> str:
@@ -2513,7 +2522,7 @@ def execute_python_plot(code: str) -> str:
             return "Code executed but no variable named 'fig' was found."
 
     except Exception as e:
-        _append_tool_error(
+        append_tool_error(
             tool_name="execute_python_plot",
             params={
                 "code": (

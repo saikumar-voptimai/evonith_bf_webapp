@@ -21,6 +21,7 @@ from typing import Any
 
 import pandas as pd
 
+from agents.llm import meter
 from services import model_names
 from services.optimiser_results import flux_ids_of
 from utils.burden_engine.commentary import SYSTEM_PROMPT, CommentaryContext, build_context, load_notes
@@ -139,9 +140,12 @@ def write(
     retry_delay_s: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
     progress: Progress | None = None,
+    preferences: str = "",
 ) -> dict[str, Any]:
     """The commentary on ``context``: status ok with the text (reasoning blocks removed), the try and the model, or
-    failed with the error of each try."""
+    failed with the error of each try. ``preferences``: the block of the preferences in force
+    (``services.fm_preferences.prompt_block``), after the system prompt."""
+    system = f"{SYSTEM_PROMPT}\n\n{preferences}" if preferences else SYSTEM_PROMPT
     tries = LLM_TRIES if tries is None else tries
     retry_delay_s = LLM_RETRY_DELAY_S if retry_delay_s is None else retry_delay_s
     try:
@@ -154,7 +158,7 @@ def write(
         if progress is not None:
             progress(0.2 + 0.7 * (attempt - 1) / tries, f"Writing the commentary (try {attempt} of {tries})")
         try:
-            text = THINK.sub("", str(client.generate(SYSTEM_PROMPT, context.text) or "")).strip()
+            text = THINK.sub("", str(client.generate(system, context.text) or "")).strip()
             if not text:
                 raise ValueError("the LLM returned an empty commentary")
             model = getattr(client, "last_actual_model", None) or getattr(client, "model", None)
@@ -177,10 +181,16 @@ def generate(
     sleep: Callable[[float], None] = time.sleep,
     progress: Progress | None = None,
     now: datetime | None = None,
+    billing_key: str | None = None,
+    requested_by: str | None = None,
+    preferences: str = "",
 ) -> dict[str, Any]:
     """The commentary on a stored run (a ``twin.optimiser_run`` row or a mapping of its columns) as the values of a
     ``twin.optimiser_commentary`` row (without ``job_id`` and ``requested_by``). Raises ``ValueError`` for a run
-    without a plan."""
+    without a plan. ``preferences``: the plant's and the requester's preferences block.
+
+    The commentary is one operation of the credits ledger (``billing_key``, the worker's ``commentary:<job id>``;
+    feature ``optimiser.commentary``); when the month's credits are used up it is stored as failed with the reason."""
     status = _get(run, "status")
     if status != "ok":
         raise ValueError(f"the run has no plan to comment on (status {status})")
@@ -188,7 +198,25 @@ def generate(
     context = run_context(dict(_get(run, "inputs") or {}), dict(_get(run, "result") or {}), notes=notes, reg=reg)
     if not context.is_usable:
         raise ValueError("the run has no plan to comment on")
-    note = write(context, client_factory=client_factory, retry_delay_s=retry_delay_s, sleep=sleep, progress=progress)
+    run_id = _get(run, "id")
+    try:
+        with meter.operation(
+            billing_key or f"commentary:{run_id}:{datetime.now(UTC):%Y%m%dT%H%M%S%f}",
+            "optimiser.commentary",
+            ref_id=str(run_id),
+            actor=requested_by,
+            detail={"title": "Optimiser commentary", "href": f"/optimiser?run={run_id}"},
+        ):
+            note = write(
+                context,
+                client_factory=client_factory,
+                retry_delay_s=retry_delay_s,
+                sleep=sleep,
+                progress=progress,
+                preferences=preferences,
+            )
+    except meter.CreditsUsedUp as exc:
+        note = dict(status="failed", text=None, tries=0, error=str(exc), model=None)
     note["body"] = note.pop("text")
     return dict(
         run_id=_get(run, "id"),
@@ -202,9 +230,16 @@ def generate(
     )
 
 
-def view(row: Any) -> dict[str, Any]:
-    """A stored commentary for the API."""
+def billing_key(job_id: str | None) -> str | None:
+    """The credits ledger's operation of a commentary job."""
+    return f"commentary:{job_id}" if job_id else None
+
+
+def view(row: Any, credits: Mapping[str, float] | None = None) -> dict[str, Any]:
+    """A stored commentary for the API; ``credits``: the ledger's credits by operation key."""
+    key = billing_key(_get(row, "job_id"))
     return {
+        "credits": (credits or {}).get(key) if key else None,
         "id": str(_get(row, "id")),
         "run_id": str(_get(row, "run_id")),
         "job_id": _get(row, "job_id"),

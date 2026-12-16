@@ -438,7 +438,7 @@ def test_a_failed_run_and_the_critical_assumptions_validate() -> None:
 
 UNITS = ("kg/tHM", "t/d", "t/h", "Rs/tHM", "Rs/t", "lakh Rs/d", "°C", "%", "count", "dimensionless", "charges/h",
          "t", "kg", "s", "bar g", "bar", "Nm³/h", "g/Nm³", "Nm³ O₂ per Nm³ air", "in the limit's unit",
-         "in the band's unit", "in the fact's unit", "in the control's unit")  # fmt: skip
+         "in the band's unit", "in the fact's unit", "in the control's unit", "credits")  # fmt: skip
 
 
 @pytest.mark.parametrize(

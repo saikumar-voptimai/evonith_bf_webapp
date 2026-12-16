@@ -15,6 +15,7 @@ import copy
 import hashlib
 import json
 import re
+import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -24,7 +25,7 @@ from typing import Any, TypeVar
 from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, sessionmaker, undefer
 
 from data.twin.engine import build_engine, resolve_twin_url, session_factory
 from data.twin.models import (
@@ -223,6 +224,12 @@ def document_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> lis
 class _Repository:
     def __init__(self, sessions: sessionmaker[Session]) -> None:
         self._sessions = sessions
+
+
+def stored_review(row: Any) -> dict[str, Any] | None:
+    """The AI check's decision of a feedback row as loaded (None when the store has none: ``has_review``)."""
+    value = getattr(row, "__dict__", {}).get("review")
+    return dict(value) if isinstance(value, Mapping) else None
 
 
 class JobRepository(_Repository):
@@ -1055,6 +1062,28 @@ class FurnaceMindRepository(_Repository):
     """
 
     TITLE_CHARS = 200
+    #: Seconds before a store without ``fm_feedback.review`` (not yet at twin_0012) is asked again.
+    REVIEW_RECHECK_S = 60.0
+
+    def has_review(self) -> bool:
+        """Whether the store has ``fm_feedback.review`` (twin_0012). A store a release has not migrated yet reads and
+        writes the feedback without the AI check's decision."""
+        held: tuple[bool, float] | None = getattr(self, "_review_held", None)
+        now = time.monotonic()
+        if held is not None and (held[0] or now - held[1] < self.REVIEW_RECHECK_S):
+            return held[0]
+        try:
+            with self._sessions() as session:
+                session.execute(select(FmFeedback.review).limit(1)).first()
+            ok = True
+        except (ProgrammingError, OperationalError):
+            ok = False
+        self._review_held = (ok, now)
+        return ok
+
+    def _feedback_query(self) -> Any:
+        query = select(FmFeedback)
+        return query.options(undefer(FmFeedback.review)) if self.has_review() else query
 
     def create(
         self,
@@ -1155,9 +1184,41 @@ class FurnaceMindRepository(_Repository):
     def feedback(self, conversation_id: uuid.UUID | str) -> list[FmFeedback]:
         """The feedback on the conversation's answers, by ``seq``."""
         key = uuid.UUID(str(conversation_id))
-        query = select(FmFeedback).where(FmFeedback.conversation_id == key).order_by(FmFeedback.seq)
+        query = self._feedback_query().where(FmFeedback.conversation_id == key).order_by(FmFeedback.seq)
         with self._sessions() as session:
             return list(session.scalars(query))
+
+    def feedback_on(self, conversation_id: uuid.UUID | str, seq: int) -> FmFeedback | None:
+        key = uuid.UUID(str(conversation_id))
+        query = self._feedback_query().where(FmFeedback.conversation_id == key, FmFeedback.seq == seq)
+        with self._sessions() as session:
+            return session.scalars(query).one_or_none()
+
+    def recent_feedback(self, *, author: str | None = None, limit: int = 50) -> list[FmFeedback]:
+        """The newest feedback (an author's, or everyone's), newest first."""
+        query = self._feedback_query()
+        if author is not None:
+            query = query.where(FmFeedback.author == author)
+        query = query.order_by(FmFeedback.updated_at.desc(), FmFeedback.id.desc()).limit(max(1, min(limit, 200)))
+        with self._sessions() as session:
+            return list(session.scalars(query))
+
+    def set_review(
+        self, conversation_id: uuid.UUID | str, seq: int, review: dict[str, Any], *, checked: datetime
+    ) -> bool:
+        """Store the AI check of a feedback note, unless the feedback was saved again since ``checked`` (its
+        ``updated_at`` when the check read it). Whether it was stored (never on a store before twin_0012)."""
+        key = uuid.UUID(str(conversation_id))
+        if not self.has_review():
+            return False
+        with self._sessions.begin() as session:
+            row = session.scalars(
+                select(FmFeedback).where(FmFeedback.conversation_id == key, FmFeedback.seq == seq).with_for_update()
+            ).one_or_none()
+            if row is None or _stored_utc(row.updated_at) != _stored_utc(checked):
+                return False
+            row.review = dict(review)
+            return True
 
     def rate(
         self,
@@ -1175,6 +1236,7 @@ class FurnaceMindRepository(_Repository):
         assistant message ``seq``."""
         key = uuid.UUID(str(conversation_id))
         now = _utc(at) or utcnow()
+        checked = self.has_review()
         with self._sessions.begin() as session:
             # Two saves at once: the conversation's row lock (PostgreSQL) makes the second wait, then change the row.
             session.scalars(select(FmConversation.id).where(FmConversation.id == key).with_for_update()).one_or_none()
@@ -1183,15 +1245,16 @@ class FurnaceMindRepository(_Repository):
             ).one_or_none()
             if role != "assistant":
                 raise NotFound(f"no answer {seq} in FurnaceMind conversation {key}")
-            row = session.scalars(
-                select(FmFeedback).where(FmFeedback.conversation_id == key, FmFeedback.seq == seq)
-            ).one_or_none()
+            query = select(FmFeedback).options(undefer(FmFeedback.review)) if checked else select(FmFeedback)
+            row = session.scalars(query.where(FmFeedback.conversation_id == key, FmFeedback.seq == seq)).one_or_none()
             before = None if row is None else {"rating": row.rating, "comment": row.comment}
             if row is None:
                 row = FmFeedback(conversation_id=key, seq=seq, author=actor.name, created_at=now)
                 session.add(row)
             row.author = actor.name
             row.author_id = author_id
+            if checked and before != {"rating": rating, "comment": comment}:
+                row.review = None  # the AI check was of the earlier note: checked again (services.fm_preferences)
             row.rating = rating
             row.comment = comment
             row.updated_at = now

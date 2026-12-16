@@ -54,6 +54,10 @@ class StepOutcome:
     error: str | None = None
     retries: int = 0
     fallback_used: str | None = None
+    #: Credits the turn used (None: not counted).
+    credits: float | None = None
+    #: The answer's message in the run's conversation (None: the turn stored none).
+    seq: int | None = None
 
 
 @dataclass

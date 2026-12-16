@@ -25,14 +25,14 @@ from api.errors import ApiError
 from api.live import job_store, live_state
 from api.store import twin_store
 from data.twin.repositories import Actor, NotFound, TwinStore
-from services import live_model, live_status, optimiser_commentary, plant_today, twin_reads, twin_views
+from services import billing, live_model, live_status, optimiser_commentary, plant_today, twin_reads, twin_views
 from services import status as status_service
-from services.plant_today import PlantToday
 from services.auth import Principal
 from services.jobs import JobRecord, JobStore, OptimiserRunParams
 from services.live_model import LiveModelView
 from services.optimiser_reference import OptimiserReference, reference_view
 from services.optimiser_results import OptimiserResult, result_view
+from services.plant_today import PlantToday
 from services.recent_controls import RecentControlsNow
 
 router = APIRouter(prefix="/api/optimiser", tags=["optimiser"], dependencies=[Depends(require_role("user"))])
@@ -109,6 +109,7 @@ class CommentaryView(BaseModel):
     facts_version: str | None = Field(None, description="Fact register version in the context")
     context_sha1: str = Field(..., description="SHA-1 of the context")
     context: str | None = Field(None, description="The full context the model was given (with context=true)")
+    credits: float | None = Field(None, description="Used by the commentary (null: not counted), credits")
 
 
 class DecisionRequest(BaseModel):
@@ -215,6 +216,8 @@ async def start_commentary(
     if row.status != "ok":
         raise ApiError(409, f"The run has no plan to comment on (status {row.status}).")
     principal: Principal = request.state.principal
+    # The month's credits used up: refused here (402) rather than stored as a failed commentary.
+    await asyncio.to_thread(billing.check, "optimiser.commentary", actor=principal.username, actor_id=principal.user_id)
     record, duplicate = await jobs.submit("optimiser.commentary", {"run_id": str(row.id)}, principal.username)
     return RunSubmitted(job=record, duplicate=duplicate)
 
@@ -229,7 +232,8 @@ def get_commentary(
     found = store.optimiser.commentary(row.id)
     if found is None:
         raise ApiError(404, "No commentary on this run yet.")
-    data = optimiser_commentary.view(found)
+    key = optimiser_commentary.billing_key(found.job_id)
+    data = optimiser_commentary.view(found, billing.credits_for([key]) if key else None)
     if not context:
         data["context"] = None
     return CommentaryView.model_validate(data)
