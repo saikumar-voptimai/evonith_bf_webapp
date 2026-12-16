@@ -163,6 +163,19 @@ def test_twin_database_as_the_twin_store_resolves_it(env: str, configured: bool)
     assert (_helper("twin_db_configured", stdin=env).returncode == 0) is configured
 
 
+@pytest.mark.parametrize(
+    ("env", "configured"),
+    [
+        ("BF_BILLING_DB_URL=postgresql://h/db\n", True),
+        ("DATABASE_URL=postgresql://h/db\n", False),  # data/billing/engine.py: no fallback to another database
+        ("BF_BILLING_DB_URL=OFF\n", False),
+        ("BF_BILLING_DB_URL=\n", False),
+    ],
+)
+def test_billing_database_only_from_its_own_variable(env: str, configured: bool) -> None:
+    assert (_helper("billing_db_configured", stdin=env).returncode == 0) is configured
+
+
 def test_alembic_revision_and_prune_list() -> None:
     out = "INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.\ntwin_0009 (head)\n"
     assert _helper("alembic_revision", stdin=out).stdout.strip() == "twin_0009"
@@ -566,12 +579,17 @@ def test_failed_restart_and_failed_rollback_exit_1(host: Host) -> None:
 
 
 def test_offline_artefacts_without_twin_database_and_pruning(host: Host) -> None:
-    (host.root / "etc" / "env").write_text("BF_SITE=bf02.test\nBF_TWIN_DB_URL=off\nDATABASE_URL=x\n", encoding="utf-8")
+    (host.root / "etc" / "env").write_text(
+        "BF_SITE=bf02.test\nBF_TWIN_DB_URL=off\nDATABASE_URL=x\nBF_BILLING_DB_URL=postgresql://h/db\n", encoding="utf-8"
+    )
     for tag in ("v1.0.0", "v1.1.0", "v1.2.0"):
         host.publish(tag)
         done = host.run(tag, "--artefacts", (host.root / "gh" / tag).as_posix(), "--keep", "2", "--smoke-timeout", "5")
         assert done.returncode == 0, _out(done)
-        assert not any(c.startswith(("gh ", "python ")) for c in host.calls())  # no GitHub, no migration
+        assert not any(c.startswith("gh ") for c in host.calls())  # no GitHub
+        # no twin migration; the credits ledger's own database is migrated
+        migrations = [c.split(" | ")[0] for c in host.calls() if c.startswith("python ")]
+        assert migrations and set(migrations) == {"python -m alembic -n billing upgrade head"}
         assert "no twin database" in done.stdout
         assert any(c.startswith("curl bf02.test:443:127.0.0.1 ") for c in host.calls())  # default port
     assert host.releases() == ["v1.1.0", "v1.2.0"]

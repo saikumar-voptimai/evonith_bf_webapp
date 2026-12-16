@@ -1469,6 +1469,41 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   mode or not): each configured model id (the profiles', `OPENROUTER_MODEL`, `OPENAI_MODEL`, the memory model; with
   or without provider, tag or date) becomes its profile's label, another configured model `AI model`. Streamlit
   (`/legacy`) is unchanged. Tests `tests/test_services_model_names.py`.
+- **AI credits** (user decisions 16 Dec 2026; plan and examples `docs/ai_credits_and_feedback.md`): every AI model
+  call and every document or shift-history search is charged in **credits only** (no money anywhere), against a
+  monthly budget of **10,000 credits** per account (IST calendar month; `plant` for UAT / production, `demo` whenever
+  `BF_DEMO` is on). Ledger **only in Neon**, schema `billing` with its own chain (`alembic -n billing`, URL
+  `BF_BILLING_DB_URL`; no fallback to another database, no SQLite): account, rate_card / meter_rate (versioned),
+  operation, call, entry (append-only journal of grant / spend / adjust). Rates `config/billing.yml` (per 1,000 tokens
+  read / written: Fast 0.01 / 0.06, Medium 0.025 / 0.15, High 0.10 / 0.60, at least 0.02 a call; a search 0.10; a
+  Medium question ≈ 1 credit). Metering `agents/llm/meter.py`: `meter.operation(key, feature, ...)` (a context variable;
+  a nested one joins the outer, so a job's turns are steps of the run), `record_llm` from `OpenRouterClient` (the
+  streamed call asks for usage), `record_search` in the two search tools; a failed call is free. Operations: a
+  question or quick skill `chat:<conversation>:<turn>` (`services.furnacemind`), a job run `fmrun:<run>`, a report
+  narrative `report:<job>`, a commentary `commentary:<job>`, a feedback check `feedback:<id>:<ts>`. `services/billing.py`:
+  modes enforce (default) / shadow (count, never refuse) / off (`BF_BILLING_MODE`); `check` before work starts (work
+  that started finishes, so the balance can go slightly below 0); charges wait in memory while Neon does not answer.
+  Used up: a question answers 402 (`CreditsUsedUp`, `api.errors`), a job slot is skipped, Run now fails, a report is
+  made without its narrative, a commentary is refused. Credits are stored on the message (`credits`, `billing_key`),
+  run, step, job (`credits_month`), report (`narrative_credits`) and commentary. Routes `api/routers/credits.py`
+  (`/api/credits`, `/summary`, `/operations[/{key}]`, `/rates`; `PUT /budget` admin). Tests `tests/test_billing.py`
+  (PostgreSQL), `tests/test_billing_wiring.py`.
+- **Feedback and preferences** (16 Dec 2026, twin_0012): under an answer, Useful saves at once and Needs work opens a
+  note ("What was wrong or missing?"); the conversation's ratings and notes, and the tools that failed in the previous
+  answer, go into its next turn (`services.furnacemind.conversation_notes`). A note is checked by the AI (job
+  `fm.feedback_review`, Fast, `worker/kinds/fm_feedback.py`, `fm_preferences.review_feedback`): a general wish becomes
+  the author's personal preference (`twin.fm_preference`, audited `fm.preference.*`), anything else stays in the
+  conversation (`fm_feedback.review`, a deferred column read only when the store has it; `review_pending` for at most
+  `REVIEW_WAIT_S` 5 min). Preferences: personal (at most 20 in force) or plant-wide (30; supervisors and administrators
+  write them and make a personal one plant-wide), 300 characters, one block of at most 2,500 characters
+  (`fm_preferences.prompt_block`) in every AI output: chat and skills (plant + the person's), job runs (plant + the
+  owner's, plus the feedback on the job's previous run, `fm_tasks.previous_feedback`), commentaries (plant + the
+  requester's), report narratives (plant only). A job's owner rates the run's answer (`answer_seq`). Routes
+  `api/routers/fm_preferences.py` (`/api/fm/preferences`, `/api/fm/feedback`; 503 before twin_0012). SPA: page
+  `/ai-control` (Furnace group, every role; tabs Credits / Preferences / Feedback, `lib/aicontrol/`), the credits badge
+  in the page header (`shell/CreditsBadge`, read every 2 min), `FeedbackControls` (Edit / Undo of a preference made from
+  a note), credits under answers, runs, steps, the narrative and the commentary. Tests `tests/test_fm_preferences.py`,
+  `tests/test_furnacemind_context_notes.py`, `lib/aicontrol/aicontrol.test.ts`.
 - Retirement of Streamlit pages (SV-6.7): `docs/retirement.md` lists per page the Svelte replacement, parity tests,
   gate, shadow use and sign-off (none retired yet; G2 / G3 pending). Retire with `retirement=Retirement(date,
   routes)` on the `AppPageDescriptor`: the page leaves the navigation, the Welcome tiles, the feedback list and
@@ -1575,4 +1610,7 @@ Twin store: BF_TWIN_DB_URL (default DATABASE_URL; `off` disables), BF_TEST_DATAB
 Plant admin: BF_PLANT_DB_URL (admin users / hoppers / burden; default DATABASE_URL; `twin` = the twin store's database;
             tests: twin, since data.db loads .env)
 Demo:       BF_DEMO (1: names replaced, demo notice; set by `scripts/dev.py --demo`, section 13)
+Credits:    BF_BILLING_DB_URL (the Neon ledger, schema billing; unset or `off`: credits not counted),
+            BF_BILLING_ACCOUNT (default the config's `plant`; demo mode always `demo`),
+            BF_BILLING_MODE (enforce / shadow / off; default config/billing.yml)
 ```

@@ -16,6 +16,22 @@ coming Streamlit removal must watch for.
 
 Approved 16 Dec 2026. The `billing` schema was created on Neon the same day (`billing_0001`).
 
+**Built and checked, 16 Dec 2026.** Live on the demo (account `demo`):
+
+- **A Medium question with a document search** used 3 model calls and 1 search, **0.79 credits** in all
+  (0.19 + 0.21 + 0.10 + 0.29). No model id appeared in the operation.
+- **A general thumbs-down note** ("Always end every answer with the line 'End of note.'") was saved as a preference.
+  The check used 0.02 credits, and the next answer ended with that line.
+- **A specific note** ("I wanted the coke rate per shift") stayed in the conversation only.
+- **The month set to what was used:** the next question was refused with the plain message. The month was then set
+  back to 10,000. The journal shows the grant and the two changes.
+
+Two changes from the plan:
+
+- A note is shown as *being checked* for at most 5 minutes after it is saved. After that (for example, the worker
+  was not running) it simply reads *noted*.
+- The job's owner rates only the run's final answer.
+
 ---
 
 ## Part A. What the Svelte app sends to the AI model today

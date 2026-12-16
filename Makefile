@@ -49,7 +49,8 @@ help:
 	@echo "make test     vitest + pytest (BURDEN_ENGINE_FAST=1)"
 	@echo "make client   export the OpenAPI schema and regenerate the typed TS client"
 	@echo "make fixtures write the chart-kit parity fixtures (Rist diagram, schematic) and the /legacy page map"
-	@echo "make db-upgrade / db-downgrade / db-current   twin schema migrations (BF_TWIN_DB_URL or DATABASE_URL)"
+	@echo "make db-upgrade / db-downgrade / db-current   twin schema migrations (BF_TWIN_DB_URL or DATABASE_URL);"
+	@echo "             db-upgrade also the billing schema (BF_BILLING_DB_URL)"
 	@echo "make audit-ui build the SPA, then axe-core, layout and keyboard checks with screenshots (Playwright)"
 	@echo "make lock-check  uv.lock matches pyproject.toml and installs on the Jetson (linux-aarch64)"
 	@echo "make wheel-audit the lock-check recipe and the file uv installs per package on the Jetson (docs/jetson_wheel_audit.md)"
@@ -110,6 +111,7 @@ fixtures:
 
 db-upgrade:
 	uv run alembic -n twin upgrade head
+	uv run alembic -n billing upgrade head
 
 db-downgrade:
 	uv run alembic -n twin downgrade -1

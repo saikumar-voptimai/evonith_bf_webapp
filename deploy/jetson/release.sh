@@ -15,7 +15,8 @@
 #             src/storage -> /var/lib/bf-webapp/storage (seeded with the release's files it does not hold yet);
 #             owner bfapp (uv sync runs as bfapp)
 #   sync      the release's install_python.sh --release: uv sync --frozen as bfapp, then the import check
-#   migrate   alembic -n twin upgrade head as bfapp with /etc/bf-webapp/env (skipped without a twin database)
+#   migrate   alembic -n twin upgrade head as bfapp with /etc/bf-webapp/env (skipped without a twin database), then
+#             alembic -n billing upgrade head (the AI credits ledger; skipped without BF_BILLING_DB_URL)
 #   record    releases/<tag>/RELEASE.json: tag, commit (from the source archive), SPA build version, installation time,
 #             twin schema revision before and after; the twin-api serves it at /api/version (footer of the SPA)
 #   switch    current -> releases/<tag> (a new symlink renamed over the old one), previous -> the replaced release
@@ -149,6 +150,14 @@ twin_db_configured() {
 	twin=$(env_value BF_TWIN_DB_URL <<<"$vars")
 	case ${twin,,} in off | none | 0 | false) return 1 ;; esac
 	[[ -n $twin || -n $(env_value DATABASE_URL <<<"$vars") ]]
+}
+
+# stdin: assignments; exit 0 when the credits ledger has a database (data/billing/engine.py: BF_BILLING_DB_URL only;
+# unset, off / none / 0 / false disable it)
+billing_db_configured() {
+	local url
+	url=$(env_value BF_BILLING_DB_URL)
+	case ${url,,} in '' | off | none | 0 | false) return 1 ;; esac
 }
 
 # stdin: output of `alembic current` (log lines and "<revision> (head)"); stdout: the revision; exit 1 at base
@@ -500,22 +509,29 @@ step_sync() {
 step_migrate() {
 	local dir vars out
 	dir=$(release_dir "$TAG")
-	step "migrate: alembic -n twin upgrade head"
+	step "migrate: alembic -n twin upgrade head, alembic -n billing upgrade head"
 	mapfile -t vars < <(app_env)
 	REV_BEFORE=none
 	REV_AFTER=none
 	if ! printf '%s\n' "${vars[@]}" | twin_db_configured; then
 		note "no twin database (BF_TWIN_DB_URL off, or neither it nor DATABASE_URL in $ETC_DIR/env): skipped"
+	else
+		out=$(as_app "$dir" "${vars[@]}" -- ./.venv/bin/python -m alembic -n twin current 2>&1) ||
+			die "alembic -n twin current failed (database reachable?): $(tail -n 3 <<<"$out")"
+		REV_BEFORE=$(alembic_revision <<<"$out" || printf 'base')
+		as_app "$dir" "${vars[@]}" -- ./.venv/bin/python -m alembic -n twin upgrade head ||
+			die "alembic -n twin upgrade head failed: the schema stays at $REV_BEFORE (one transaction)"
+		out=$(as_app "$dir" "${vars[@]}" -- ./.venv/bin/python -m alembic -n twin current 2>&1) || true
+		REV_AFTER=$(alembic_revision <<<"$out" || printf 'unknown')
+		note "twin schema $REV_BEFORE -> $REV_AFTER"
+	fi
+	if ! printf '%s\n' "${vars[@]}" | billing_db_configured; then
+		note "no credits ledger (BF_BILLING_DB_URL unset or off in $ETC_DIR/env): billing schema skipped"
 		return
 	fi
-	out=$(as_app "$dir" "${vars[@]}" -- ./.venv/bin/python -m alembic -n twin current 2>&1) ||
-		die "alembic -n twin current failed (database reachable?): $(tail -n 3 <<<"$out")"
-	REV_BEFORE=$(alembic_revision <<<"$out" || printf 'base')
-	as_app "$dir" "${vars[@]}" -- ./.venv/bin/python -m alembic -n twin upgrade head ||
-		die "alembic -n twin upgrade head failed: the schema stays at $REV_BEFORE (one transaction)"
-	out=$(as_app "$dir" "${vars[@]}" -- ./.venv/bin/python -m alembic -n twin current 2>&1) || true
-	REV_AFTER=$(alembic_revision <<<"$out" || printf 'unknown')
-	note "twin schema $REV_BEFORE -> $REV_AFTER"
+	as_app "$dir" "${vars[@]}" -- ./.venv/bin/python -m alembic -n billing upgrade head ||
+		die "alembic -n billing upgrade head failed (one transaction: the billing schema is unchanged)"
+	note "billing schema at head"
 }
 
 step_record() {
