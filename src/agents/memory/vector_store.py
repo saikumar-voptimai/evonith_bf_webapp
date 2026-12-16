@@ -151,7 +151,7 @@ class QdrantVectorStore:
             ValueError: If the generated embedding dimension does not match the
                 expected dimension configured for this store.
         """
-        embedding = self.embedding.embed([embedding_text])[0]
+        embedding = self.embedding.embed_text(embedding_text)
 
         if len(embedding) != self.embedding_dim:
             raise ValueError(
@@ -186,7 +186,7 @@ class QdrantVectorStore:
             List of ``{"score": float, "payload": dict}`` dicts sorted by
             descending similarity score.
         """
-        query_embedding = self.embedding.embed([query_text])[0]
+        query_embedding = self.embedding.embed_text(query_text)
 
         results = self.client.query_points(
             collection_name=self.collection_name,

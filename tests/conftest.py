@@ -11,6 +11,8 @@ import pytest
 os.environ.setdefault("COKE_ENERGY_WEATHER_LIVE", "0")      # no Open-Meteo request from the test suite
 os.environ.setdefault("COKE_ENERGY_TODAY", "2026-10-15")   # fixed plan day: its Open-Meteo moisture is in the shipped file
 os.environ.setdefault("BF_TWIN_DB_URL", "off")             # no job archive into a DATABASE_URL of the developer's shell
+os.environ["BF_BILLING_MODE"] = "off"                    # no credits ledger: a test installs its own (services.billing.use)
+os.environ["BF_BILLING_DB_URL"] = "off"                  # never the Neon ledger of the developer's .env
 # The admin's plant tables on the test's twin store, never on DATABASE_URL (data.db loads the developer's .env).
 os.environ.setdefault("BF_PLANT_DB_URL", "twin")
 # A test worker schedules no job that reads plant data (forecasts, twin, optimiser, calibration, STRATA-Learn, shift

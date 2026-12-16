@@ -50,6 +50,7 @@ from furnace_data.offline import (
 )
 from agents import twin_tools
 from agents.furnacemind import tool_state
+from agents.llm import meter
 from utils.memo import memo
 from utils.shift_windows import shift_window_naive
 
@@ -2538,6 +2539,7 @@ def search_shift_history(query: str) -> str:
         return "Shift store not initialized."
 
     results = shift_store.search_similar_windows(query_text=query, top_k=5)
+    meter.record_search("shift_history")
 
     if not results:
         return "No shift summaries found for this query."
@@ -2586,6 +2588,10 @@ def search_knowledge_docs(query: str) -> str:
         top_k=_KNOWLEDGE_RERANK_CANDIDATES,
         user_id=None,
         active_document_ids=active_document_ids,
+    )
+    meter.record_search(
+        "knowledge_docs",
+        tokens=getattr(getattr(knowledge_store, "embedding", None), "last_total_tokens", None),
     )
     results = _rerank_knowledge_results(
         query, candidate_results, limit=_KNOWLEDGE_RETURN_LIMIT

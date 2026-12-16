@@ -24,6 +24,7 @@ from typing import Any, List, Literal, Optional
 
 from openai import OpenAI
 
+from agents.llm import meter
 from utils import demo
 from utils.settings import normalize_openrouter_reasoning_level, settings
 
@@ -81,6 +82,19 @@ def _field(obj: Any, name: str) -> Any:
     return getattr(obj, name, None)
 
 
+def _output_chars(completion: Any) -> int:
+    """Characters the model wrote (text and tool-call arguments), for an estimate when no token count came."""
+    try:
+        message = completion.choices[0].message
+    except (AttributeError, IndexError, TypeError):
+        return 0
+    total = len(_field(message, "content") or "")
+    for call in _field(message, "tool_calls") or []:
+        function = _field(call, "function")
+        total += len(_field(function, "arguments") or "") + len(_field(function, "name") or "")
+    return total
+
+
 def assemble_stream(
     chunks: Iterable[Any],
     *,
@@ -108,8 +122,11 @@ def assemble_stream(
     calls: dict[int, dict[str, Any]] = {}
     model: str | None = None
     finish_reason: str | None = None
+    usage: Any = None
     for chunk in chunks:
         model = _field(chunk, "model") or model
+        # The last chunk of a stream asked with ``stream_options.include_usage`` has no choices and the token counts.
+        usage = _field(chunk, "usage") or usage
         choices = _field(chunk, "choices") or []
         if not choices:
             continue
@@ -142,6 +159,7 @@ def assemble_stream(
     return SimpleNamespace(
         model=model or default_model,
         choices=[SimpleNamespace(index=0, message=message, finish_reason=finish_reason)],
+        usage=usage,
     )
 
 
@@ -264,16 +282,24 @@ class OpenRouterClient:
         """
         return "max_completion_tokens" in f"{type(exc).__name__}: {exc}".lower()
 
-    def _record_completion(self, completion: Any) -> Any:
+    def _record_completion(self, completion: Any, messages: list[dict[str, Any]] | None = None) -> Any:
         """Record which model actually answered an OpenRouter request.
 
         This method stores the returned model id and emits a structured log entry
         for audit/debugging, including the selected reasoning level and primary
-        model configured for the turn.
+        model configured for the turn. The call is counted for the credits
+        ledger (``agents.llm.meter``) with the provider's token counts.
         """
         actual_model = str(getattr(completion, "model", None) or self.primary_model)
         self.last_actual_model = actual_model
         self.last_error = None
+        meter.record_llm(
+            level=self.reasoning_level,
+            model=actual_model,
+            usage=getattr(completion, "usage", None),
+            input_chars=meter.text_chars(messages),
+            output_chars=_output_chars(completion),
+        )
         self._logger.info(
             "openrouter_completion",
             extra={
@@ -361,7 +387,7 @@ class OpenRouterClient:
                 **kwargs,
                 max_tokens=self.max_tokens,
             )
-        self._record_completion(completion)
+        self._record_completion(completion, messages)
         return completion.choices[0].message.content or ""
 
     def chat_completions(
@@ -399,7 +425,7 @@ class OpenRouterClient:
                 **kwargs,
                 max_tokens=self.max_tokens,
             )
-        return self._record_completion(completion)
+        return self._record_completion(completion, messages)
 
     def chat_completions_stream(
         self,
@@ -419,6 +445,8 @@ class OpenRouterClient:
         """
         kwargs = self._base_kwargs(messages=messages, stop=stop)
         kwargs["stream"] = True
+        # The token counts come in a last chunk (credits ledger).
+        kwargs["stream_options"] = {"include_usage": True}
         if tools:
             kwargs["tools"] = tools_for_model(tools)
             if tool_choice is not None:
@@ -436,7 +464,7 @@ class OpenRouterClient:
                 max_tokens=self.max_tokens,
             )
         completion = assemble_stream(stream, on_token=on_token, default_model=self.primary_model)
-        return self._record_completion(completion)
+        return self._record_completion(completion, messages)
 
 
 # OPENAI CLIENT

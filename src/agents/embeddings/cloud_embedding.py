@@ -57,6 +57,8 @@ class CloudEmbeddingClient:
             kwargs["input_type"] = input_type
 
         result = self.client.multimodal_embed(inputs, **kwargs)
+        #: Tokens Voyage counted for the last call (credits ledger), None when it gave no count.
+        self.last_total_tokens = getattr(result, "total_tokens", None)
 
         return result.embeddings[0]
 

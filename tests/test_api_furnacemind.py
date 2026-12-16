@@ -151,7 +151,7 @@ def test_ask_streams_the_turn_and_stores_the_answer_with_its_parts(store, plant)
         answer = events[-1]["message"]
         tokens = "".join(e["text"] for e in events if e["type"] == "token")
         assert tokens == answer["content"] and "<think>" not in tokens and answer["content"].startswith("Answer to")
-        assert answer["seq"] == 2 and answer["status"] == "complete" and answer["model"] == "fake/scripted"
+        assert answer["seq"] == 2 and answer["status"] == "complete" and "model" not in answer  # no model names
         assert answer["meta"]["tool_calls"] == 2 and answer["meta"]["duration_s"] >= 0
         streamed_parts = [e["part"] for e in events if e["type"] in {"tool.call", "tool.result", "artifact"}]
         assert answer["parts"][:-1] == streamed_parts and answer["parts"][-1] == {"type": "text", "text": tokens}
