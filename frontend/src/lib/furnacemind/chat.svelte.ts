@@ -3,7 +3,9 @@
  * the turn that streams in this tab, page 7's quick skills, the feedback on answers and the artifacts shown in the
  * figure and dataset panels. `start()` loads the page; the function it returns aborts a running stream read and
  * stops the poll timer (the page calls it on destroy). The turn itself continues on the server and is stored: a
- * conversation opened while its turn runs elsewhere is polled until the answer is stored.
+ * conversation opened while its turn runs elsewhere is polled until the answer is stored. A thumbs-down note is
+ * checked by the AI on the server (job `fm.feedback_review`): the conversation is read again until the check answers
+ * (`REVIEW_POLL_MS`, at most `REVIEW_POLLS` times), and a note it saved as a preference can be undone here.
  */
 import { api, ApiError } from '../api/client.ts';
 import { describeError } from '../api/describe.ts';
@@ -41,6 +43,8 @@ export interface FmApi {
 	create(level: ReasoningLevel): Promise<Conversation>;
 	skills(): Promise<SkillList>;
 	rate(id: string, seq: number, rating: 'up' | 'down', comment: string): Promise<Feedback>;
+	/** Delete a preference (Undo of a note the AI check saved as one). */
+	deletePreference(id: number): Promise<void>;
 	/** The full dataset as CSV; an `ApiError` 404 when the API no longer holds it. */
 	csv(id: string, artifactId: string): Promise<string>;
 	ask(id: string, body: AskBody, onEvent: (event: StreamEvent) => void, signal: AbortSignal): Promise<void>;
@@ -67,6 +71,9 @@ export const fmApi: FmApi = {
 			body: { rating, comment }
 		});
 		return data!;
+	},
+	async deletePreference(id) {
+		await api.DELETE('/api/fm/preferences/{pref_id}', { params: { path: { pref_id: id } } });
 	},
 	async csv(id, artifactId) {
 		const { data } = await api.GET('/api/fm/conversations/{conversation_id}/datasets/{artifact_id}/csv', {
@@ -112,6 +119,8 @@ export interface LiveTurn {
 export interface FeedbackState {
 	saving: boolean;
 	error: string | null;
+	/** The preference the AI check saved from the note was removed (Undo). */
+	undone?: boolean;
 }
 
 export interface Clock {
@@ -128,6 +137,9 @@ const browserClock: Clock = {
 
 /** Poll period while a turn of the open conversation runs elsewhere. */
 export const POLL_MS = 2_000;
+/** Re-read period while the AI check of a thumbs-down note runs, and the most re-reads (about half a minute). */
+export const REVIEW_POLL_MS = 4_000;
+export const REVIEW_POLLS = 8;
 
 export class FurnaceMindChat {
 	conversations = $state<ConversationSummary[]>([]);
@@ -147,6 +159,9 @@ export class FurnaceMindChat {
 
 	private abort: AbortController | null = null;
 	private poll: unknown = null;
+	/** Re-reads waiting for the AI check of a note, by answer seq. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- timers, never shown
+	private reviews = new Map<number, unknown>();
 	private disposed = false;
 
 	constructor(
@@ -191,6 +206,7 @@ export class FurnaceMindChat {
 		this.abort?.abort();
 		this.abort = null;
 		this.stopPolling();
+		this.stopReviews();
 	}
 
 	async loadList(openNewest = false): Promise<void> {
@@ -218,6 +234,7 @@ export class FurnaceMindChat {
 	async open(id: string): Promise<void> {
 		if (this.live) return;
 		this.stopPolling();
+		this.stopReviews();
 		this.conversationState = { loading: true, error: null };
 		this.sendError = null;
 		try {
@@ -238,6 +255,7 @@ export class FurnaceMindChat {
 	newConversation(): void {
 		if (this.live) return;
 		this.stopPolling();
+		this.stopReviews();
 		this.conversation = null;
 		this.conversationState = idle();
 		this.sendError = null;
@@ -403,15 +421,74 @@ export class FurnaceMindChat {
 		this.feedback = { ...this.feedback, [seq]: { saving: true, error: null } };
 		try {
 			const saved = await this.client.rate(conversation.id, seq, rating, comment);
-			conversation.messages = (conversation.messages ?? []).map((m) =>
-				m.seq === seq ? { ...m, feedback: saved } : m
-			);
+			this.setFeedback(conversation, seq, saved);
 			this.feedback = { ...this.feedback, [seq]: { saving: false, error: null } };
+			this.stopReview(seq);
+			if (saved.review_pending) this.watchReview(conversation.id, seq, REVIEW_POLLS);
 			return true;
 		} catch (error) {
 			this.feedback = { ...this.feedback, [seq]: { saving: false, error: describeError(error).message } };
 			return false;
 		}
+	}
+
+	/** Undo: delete the preference the AI check saved from the note on answer `seq` (the note stays in the
+	 * conversation). */
+	async undoPreference(seq: number, preferenceId: number): Promise<boolean> {
+		this.feedback = { ...this.feedback, [seq]: { saving: true, error: null } };
+		try {
+			await this.client.deletePreference(preferenceId);
+			this.feedback = { ...this.feedback, [seq]: { saving: false, error: null, undone: true } };
+			return true;
+		} catch (error) {
+			this.feedback = { ...this.feedback, [seq]: { saving: false, error: describeError(error).message } };
+			return false;
+		}
+	}
+
+	private setFeedback(conversation: Conversation, seq: number, saved: Feedback): void {
+		conversation.messages = (conversation.messages ?? []).map((m) =>
+			m.seq === seq ? { ...m, feedback: saved } : m
+		);
+	}
+
+	/** Read the conversation again until the AI check of the note on answer `seq` has answered. */
+	private watchReview(id: string, seq: number, left: number): void {
+		if (this.disposed || left <= 0) return;
+		const timer = this.clock.setTimeout(async () => {
+			this.reviews.delete(seq);
+			let feedback: Feedback | null | undefined;
+			try {
+				const read = await this.client.get(id);
+				feedback = read.messages?.find((m) => m.seq === seq)?.feedback;
+			} catch {
+				feedback = undefined; // read again on the next tick
+			}
+			const open = this.conversation;
+			if (this.disposed || !open || open.id !== id) return;
+			if (feedback && (feedback.review || !feedback.review_pending)) {
+				this.setFeedback(open, seq, feedback);
+				return;
+			}
+			if (left > 1) this.watchReview(id, seq, left - 1);
+			else {
+				// The check did not answer in time: the note is still used in the conversation.
+				const current = open.messages?.find((m) => m.seq === seq)?.feedback;
+				if (current) this.setFeedback(open, seq, { ...current, review_pending: false });
+			}
+		}, REVIEW_POLL_MS);
+		this.reviews.set(seq, timer);
+	}
+
+	private stopReview(seq: number): void {
+		const timer = this.reviews.get(seq);
+		if (timer !== undefined) this.clock.clearTimeout(timer);
+		this.reviews.delete(seq);
+	}
+
+	private stopReviews(): void {
+		for (const timer of this.reviews.values()) this.clock.clearTimeout(timer);
+		this.reviews.clear();
 	}
 
 	/**

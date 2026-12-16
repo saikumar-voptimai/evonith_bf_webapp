@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/client.ts';
-import { FurnaceMindChat, POLL_MS, type AskBody, type Clock, type FmApi } from './chat.svelte.ts';
+import {
+	FurnaceMindChat,
+	POLL_MS,
+	REVIEW_POLLS,
+	type AskBody,
+	type Clock,
+	type FmApi
+} from './chat.svelte.ts';
 import type { Conversation, Message, Part, SkillList, StreamEvent } from './furnacemind.ts';
 
 const T = '2026-10-29T04:30:00Z';
@@ -62,6 +69,9 @@ class FakeApi implements FmApi {
 	script: (StreamEvent | number)[] = [];
 	refuse: ApiError | null = null;
 	ratings: unknown[] = [];
+	/** The next thumbs-down note is checked by the AI on the server. */
+	checks = false;
+	deleted: number[] = [];
 	csvText: string | null = 'i,x\n0,1\n';
 	clock: FakeClock;
 	created = 0;
@@ -104,7 +114,11 @@ class FakeApi implements FmApi {
 	}
 	async rate(_id: string, seq: number, rating: 'up' | 'down', comment: string) {
 		this.ratings.push({ seq, rating, comment });
-		return { rating, comment, author: 'op', updated_at: T };
+		const review_pending = this.checks && rating === 'down' && !!comment;
+		return { rating, comment, author: 'op', updated_at: T, review: null, review_pending };
+	}
+	async deletePreference(id: number) {
+		this.deleted.push(id);
 	}
 	async csv() {
 		if (this.csvText === null) throw new ApiError(404, { title: 'Not found', status: 404 } as never);
@@ -295,6 +309,65 @@ describe('FurnaceMindChat', () => {
 		};
 		expect(await chat.rate(2, 'up', '')).toBe(false);
 		expect(chat.feedback[2]).toEqual({ saving: false, error: 'Message 2 is not an answer.' });
+	});
+
+	it('reads the AI check of a thumbs-down note and undoes the preference it saved', async () => {
+		const { clock, fake, chat } = setup();
+		fake.stored.set('c1', conv('c1', [msg(1, 'user', 'q'), msg(2, 'assistant', 'a')]));
+		await chat.open('c1');
+		fake.checks = true;
+		expect(await chat.rate(2, 'down', 'Always kg/tHM.')).toBe(true);
+		expect(chat.conversation?.messages?.[1]?.feedback?.review_pending).toBe(true);
+		expect(clock.timers.size).toBe(1);
+		// Still checking: read again on the next tick.
+		clock.fire();
+		await flush();
+		expect(clock.timers.size).toBe(1);
+		const review = {
+			decision: 'preference' as const,
+			reason: 'General.',
+			preference_id: 7,
+			preference_text: 'Give rates in kg/tHM.',
+			credits: 0.02
+		};
+		const stored = fake.stored.get('c1')!;
+		stored.messages![1] = {
+			...stored.messages![1]!,
+			feedback: {
+				rating: 'down',
+				comment: 'Always kg/tHM.',
+				author: 'op',
+				updated_at: T,
+				review,
+				review_pending: false
+			}
+		};
+		clock.fire();
+		await flush();
+		expect(clock.timers.size).toBe(0);
+		expect(chat.conversation?.messages?.[1]?.feedback?.review?.preference_id).toBe(7);
+		expect(await chat.undoPreference(2, 7)).toBe(true);
+		expect(fake.deleted).toEqual([7]);
+		expect(chat.feedback[2]).toEqual({ saving: false, error: null, undone: true });
+	});
+
+	it('stops reading after the last re-read and on a closed page', async () => {
+		const { clock, fake, chat } = setup();
+		fake.stored.set('c1', conv('c1', [msg(1, 'user', 'q'), msg(2, 'assistant', 'a')]));
+		await chat.open('c1');
+		fake.checks = true;
+		await chat.rate(2, 'down', 'Too long.');
+		for (let i = 0; i < REVIEW_POLLS; i++) {
+			clock.fire();
+			await flush();
+		}
+		expect(clock.timers.size).toBe(0);
+		// The check did not answer in time: the note is simply used in the conversation.
+		expect(chat.conversation?.messages?.[1]?.feedback?.review_pending).toBe(false);
+		await chat.rate(2, 'down', 'Shorter.');
+		expect(clock.timers.size).toBe(1);
+		chat.stop();
+		expect(clock.timers.size).toBe(0);
 	});
 
 	it('downloads the full dataset while the API holds it, else signals the preview', async () => {

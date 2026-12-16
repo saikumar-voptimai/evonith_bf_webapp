@@ -40,7 +40,12 @@
 	import { hasRole, session } from '#lib/session/session.svelte.ts';
 
 	const board = new FmTasksPage();
-	$effect(() => untrack(() => board.start(page.url.searchParams.get('task'))));
+	$effect(() =>
+		untrack(() => {
+			const run = Number(page.url.searchParams.get('run'));
+			return board.start(page.url.searchParams.get('task'), Number.isInteger(run) && run > 0 ? run : null);
+		})
+	);
 
 	const canCreate = $derived(hasRole(session.user?.role, 'supervisor'));
 	const task = $derived(board.selected);
@@ -268,6 +273,9 @@
 							progress={board.progress[board.runId]}
 							{tools}
 							onretry={() => board.runId !== null && void board.openRun(board.runId)}
+							feedback={board.feedback}
+							onrate={(seq, rating, comment) => board.rate(seq, rating, comment)}
+							onundo={(seq, id) => board.undoPreference(seq, id)}
 						/>
 					</div>
 				</Panel>

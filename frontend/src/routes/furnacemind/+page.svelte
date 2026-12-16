@@ -208,6 +208,7 @@
 									firstTokenMs={chat.firstToken[message.seq]}
 									onpick={(ref) => chat.pick(ref)}
 									onrate={(seq, rating, comment) => chat.rate(seq, rating, comment)}
+									onundo={(seq, id) => chat.undoPreference(seq, id)}
 								/>
 							</li>
 						{/each}

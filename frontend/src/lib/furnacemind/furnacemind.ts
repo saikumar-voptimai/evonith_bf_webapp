@@ -2,8 +2,9 @@
  * FurnaceMind page (SV-5.2, #313): types of the agent service's API and pure helpers for the chat, the tool trace,
  * the artifacts (Plotly figures and dataset previews) and the CSV of a preview.
  */
+import { creditsText } from '../aicontrol/aicontrol.ts';
 import type { Schemas } from '../api/client.ts';
-import { formatQuantity } from '../format/number.ts';
+import { formatQuantity, isNumber } from '../format/number.ts';
 import type { StatusKind } from '../components/status.ts';
 
 export type Conversation = Schemas['FmConversation'];
@@ -282,5 +283,6 @@ export function answerFacts(message: Message): string[] {
 	if (typeof duration === 'number') facts.push(formatQuantity(duration, 1, 's'));
 	const calls = message.meta?.['tool_calls'];
 	if (typeof calls === 'number') facts.push(`${calls} tool ${calls === 1 ? 'call' : 'calls'}`);
+	if (isNumber(message.credits)) facts.push(creditsText(message.credits));
 	return facts;
 }

@@ -19,6 +19,7 @@ column on A4 (print theme; `print.ts` plans the pages).
 	import Lock from '@lucide/svelte/icons/lock';
 	import Printer from '@lucide/svelte/icons/printer';
 	import Thermometer from '@lucide/svelte/icons/thermometer';
+	import { creditsText } from '../aicontrol/aicontrol.ts';
 	import Button from '../components/Button.svelte';
 	import DataTable from '../components/DataTable.svelte';
 	import EmptyState from '../components/EmptyState.svelte';
@@ -539,6 +540,7 @@ column on A4 (print theme; `print.ts` plans the pages).
 			{#if detail.narrative_status === 'ok' && detail.narrative_tries}Narrative written in {detail.narrative_tries}
 				{detail.narrative_tries === 1 ? 'try' : 'tries'}.
 			{/if}
+			{#if typeof detail.narrative_credits === 'number'}Used {creditsText(detail.narrative_credits)}.{/if}
 			{#if detail.job_id}Job {detail.job_id.slice(0, 8)}.{/if}
 		</p>
 		<div class="regen" data-print="hide">

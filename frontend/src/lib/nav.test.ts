@@ -65,7 +65,10 @@ describe('client navigation (SV-7.2, #325)', () => {
 
 	it('shows a user the Furnace pages, the two optimisers and the digital twin as Models, in that order', () => {
 		expect(rail('user')).toEqual([
-			['Furnace', ['Furnace status', 'Shift reports', 'FurnaceMind', 'Skills', 'Scheduled jobs']],
+			[
+				'Furnace',
+				['Furnace status', 'Shift reports', 'FurnaceMind', 'Skills', 'Scheduled jobs', 'AI control']
+			],
 			['Optimisers', ['Blend & Fuel Optimiser']],
 			['Digital twin', ['Models']]
 		]);
@@ -166,6 +169,7 @@ describe('demo mode', () => {
 			'/furnacemind',
 			'/furnacemind/skills',
 			'/furnacemind/tasks',
+			'/ai-control',
 			'/optimiser',
 			'/admin'
 		]);
@@ -182,6 +186,7 @@ describe('demo mode', () => {
 			'/furnacemind',
 			'/furnacemind/skills',
 			'/furnacemind/tasks',
+			'/ai-control',
 			'/optimiser'
 		]);
 	});

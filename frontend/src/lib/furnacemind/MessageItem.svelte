@@ -37,9 +37,11 @@ time, duration and model, a status when the model was unavailable, and the feedb
 		readonly?: boolean;
 		onpick: (ref: ArtifactRef) => void;
 		onrate: (seq: number, rating: 'up' | 'down', comment: string) => Promise<boolean>;
+		/** Undo the preference the AI check saved from a note. */
+		onundo?: (seq: number, preferenceId: number) => Promise<boolean>;
 	}
 
-	let { message, shown, feedback, firstTokenMs, readonly = false, onpick, onrate }: Props = $props();
+	let { message, shown, feedback, firstTokenMs, readonly = false, onpick, onrate, onundo }: Props = $props();
 
 	const artifacts = $derived(messageArtifacts(message));
 	const facts = $derived(answerFacts(message));
@@ -100,6 +102,7 @@ time, duration and model, a status when the model was unavailable, and the feedb
 			status={feedback}
 			{readonly}
 			onsave={(rating, comment) => onrate(message.seq, rating, comment)}
+			onundo={onundo && ((id) => onundo(message.seq, id))}
 		/>
 	</article>
 {/if}

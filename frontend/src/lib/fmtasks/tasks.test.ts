@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { REVIEW_POLL_MS } from '../furnacemind/chat.svelte.ts';
+import type { Conversation, Feedback } from '../furnacemind/furnacemind.ts';
 import { FmTasksPage, POLL_MS, type TasksApi } from './tasks.svelte.ts';
 import {
 	canChange,
@@ -352,6 +354,10 @@ describe('runs', () => {
 			'3 tool calls',
 			'1 chart'
 		]);
+		expect(runFacts(run(1, 'complete', { duration_s: 42, credits: 1.84 }))).toEqual([
+			'42 s',
+			'1.84\u00a0credits'
+		]);
 	});
 
 	it('lists a run’s tries and the profile that answered, never a model name', () => {
@@ -379,6 +385,7 @@ describe('runs', () => {
 		expect(stepStatus(step)).toEqual({ kind: 'ok', label: 'Done' });
 		expect(stepStatus({ ...step, status: 'failed' }).kind).toBe('critical');
 		expect(stepFacts(step)).toEqual(['v2', '12 s', '1 tool call', '1 chart', '1 retry']);
+		expect(stepFacts({ ...step, credits: 0.81 }).at(-1)).toBe('0.81\u00a0credits');
 	});
 
 	it('says when a task runs next', () => {
@@ -402,6 +409,12 @@ class FakeApi implements TasksApi {
 	tasks: Task[] = [task('a'), task('b')];
 	runsOf: Record<string, TaskRun[]> = { a: [run(2, 'failed'), run(1, 'complete')], b: [] };
 	calls: string[] = [];
+	/** The run's conversation, and whether the reader owns the job. */
+	conversation: Conversation | null = null;
+	owner = false;
+	/** What the next rating returns. */
+	saved: Feedback | null = null;
+	deleted: number[] = [];
 	async options() {
 		return OPTIONS;
 	}
@@ -424,9 +437,17 @@ class FakeApi implements TasksApi {
 			instruction: '',
 			skills: [],
 			tools: [],
-			conversation: null,
-			can_continue: false
+			conversation: this.conversation ? structuredClone(this.conversation) : null,
+			can_continue: this.owner
 		};
+	}
+	async rate(_conversationId: string, _seq: number, rating: 'up' | 'down', comment: string) {
+		return (
+			this.saved ?? { rating, comment, author: 'sup', updated_at: T, review: null, review_pending: false }
+		);
+	}
+	async deletePreference(id: number) {
+		this.deleted.push(id);
 	}
 	async create(body: TaskSave) {
 		const t = task('c', { name: body.name });
@@ -503,6 +524,81 @@ describe('the page state', () => {
 		api.calls = [];
 		await vi.advanceTimersByTimeAsync(POLL_MS * 3);
 		expect(api.calls).toEqual([]); // nothing going: no more reads
+	});
+
+	it('opens the run a link names', async () => {
+		vi.stubGlobal(
+			'EventSource',
+			class {
+				readyState = 0;
+				onopen: (() => void) | null = null;
+				onerror: (() => void) | null = null;
+				addEventListener() {}
+				close() {}
+			}
+		);
+		const api = new FakeApi();
+		const page = new FmTasksPage(api);
+		const stop = page.start('a', 2);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(page.selectedId).toBe('a');
+		expect(page.runId).toBe(2);
+		stop();
+		vi.unstubAllGlobals();
+	});
+
+	it('lets the job’s owner rate the run’s answer and reads the AI check of the note', async () => {
+		const api = new FakeApi();
+		const answer = {
+			seq: 2,
+			role: 'assistant' as const,
+			content: 'Shift B was steady.',
+			parts: [],
+			status: 'complete' as const,
+			created_at: T,
+			meta: {}
+		};
+		api.conversation = {
+			id: 'c1',
+			title: 'Job: x',
+			reasoning_level: 'Medium',
+			owner: 'sup',
+			created_at: T,
+			updated_at: T,
+			message_count: 2,
+			messages: [{ ...answer, seq: 1, role: 'user', content: 'q' }, answer],
+			running: false
+		};
+		api.owner = true;
+		const note = 'Always kg/tHM.';
+		api.saved = {
+			rating: 'down',
+			comment: note,
+			author: 'sup',
+			updated_at: T,
+			review: null,
+			review_pending: true
+		};
+		const page = new FmTasksPage(api);
+		await page.loadTasks();
+		await page.select('a');
+		expect(await page.rate(2, 'down', note)).toBe(true);
+		expect(page.detail?.conversation?.messages?.[1]?.feedback?.review_pending).toBe(true);
+		const review = {
+			decision: 'preference' as const,
+			reason: '',
+			preference_id: 4,
+			preference_text: 'Give rates in kg/tHM.'
+		};
+		api.conversation.messages![1] = {
+			...answer,
+			feedback: { rating: 'down', comment: note, author: 'sup', updated_at: T, review, review_pending: false }
+		};
+		await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS);
+		expect(page.detail?.conversation?.messages?.[1]?.feedback?.review?.preference_id).toBe(4);
+		expect(await page.undoPreference(2, 4)).toBe(true);
+		expect(api.deleted).toEqual([4]);
+		expect(page.feedback[2]?.undone).toBe(true);
 	});
 
 	it('opens the next task after a delete', async () => {

@@ -8,7 +8,8 @@ data, and the rail shows the demo's sections.
 <script lang="ts">
 	import { afterNavigate } from '$app/navigation';
 	import Info from '@lucide/svelte/icons/info';
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import { creditsBadge } from '../../aicontrol/aicontrol.svelte.ts';
 	import { connection } from '../../live/connection.svelte.ts';
 	import { visibleGroups, type PageHeading } from '../../nav.ts';
 	import { plant } from '../../plant.svelte.ts';
@@ -55,9 +56,13 @@ data, and the rail shows the demo's sections.
 
 	$effect(() => clock.start());
 	$effect(() => connection.start());
+	$effect(() => {
+		if (user) return untrack(() => creditsBadge.start());
+	});
 
 	afterNavigate(() => {
 		navOpen = false;
+		if (user) void creditsBadge.refresh(); // a page may have used credits
 	});
 </script>
 

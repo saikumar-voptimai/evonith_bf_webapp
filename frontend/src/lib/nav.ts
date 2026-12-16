@@ -24,6 +24,7 @@ import Scale from '@lucide/svelte/icons/scale';
 import ScrollText from '@lucide/svelte/icons/scroll-text';
 import ServerCog from '@lucide/svelte/icons/server-cog';
 import Shield from '@lucide/svelte/icons/shield';
+import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 import Sparkles from '@lucide/svelte/icons/sparkles';
 import Thermometer from '@lucide/svelte/icons/thermometer';
 import Users from '@lucide/svelte/icons/users';
@@ -279,6 +280,16 @@ export const NAV: NavGroup[] = [
 				icon: CalendarClock,
 				summary:
 					'Jobs that run library skills and an instruction at set times, with the tools and model they use, and their answers.',
+				issue: 313
+			},
+			{
+				href: '/ai-control',
+				label: 'AI control',
+				title: 'AI control',
+				subtitle: 'The month’s AI credits, the preferences every AI answer follows, and your feedback.',
+				icon: SlidersHorizontal,
+				summary:
+					'Credits left this month and what used them, the preferences (yours and the plant’s) every AI answer follows, and the ratings of FurnaceMind’s answers.',
 				issue: 313
 			}
 		]

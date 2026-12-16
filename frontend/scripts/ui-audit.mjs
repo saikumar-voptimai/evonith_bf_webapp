@@ -84,6 +84,9 @@ const ROUTES = [
 	{ name: 'admin-hoppers', path: '/admin/users?tab=hoppers' },
 	{ name: 'admin-burden', path: '/admin/users?tab=burden' },
 	{ name: 'admin-validation', path: '/admin/validation' },
+	{ name: 'ai-control', path: '/ai-control' },
+	{ name: 'ai-control-preferences', path: '/ai-control?tab=preferences' },
+	{ name: 'ai-control-feedback', path: '/ai-control?tab=feedback' },
 	{ name: 'not-found', path: '/no-such-page' },
 	// Reads not mocked: the page's error state (shell, headings, error panels) is audited.
 	{ name: 'forge', path: '/admin/forge', mocked: false },
@@ -437,6 +440,23 @@ try {
 				: trace.summary;
 		return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 	});
+	// AI credits (16 Dec 2026): the top bar's badge reads the month on every page; the AI control page its tabs.
+	const ai = aiControlFixture();
+	await context.route(/\/api\/credits\/summary(\?.*)?$/, (route) =>
+		route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ai.summary) })
+	);
+	await context.route(/\/api\/credits(\?.*)?$/, (route) =>
+		route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ai.credits) })
+	);
+	await context.route(/\/api\/credits\/operations(\?.*)?$/, (route) =>
+		route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ai.operations) })
+	);
+	await context.route(/\/api\/fm\/preferences(\?.*)?$/, (route) =>
+		route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ai.preferences) })
+	);
+	await context.route(/\/api\/fm\/feedback(\?.*)?$/, (route) =>
+		route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ai.feedback) })
+	);
 	const page = await context.newPage();
 	const consoleErrors = [];
 	page.on('console', (m) => {
@@ -536,7 +556,7 @@ try {
 		await header.getByRole('button').click();
 		expect((await header.getAttribute('aria-sort')) === 'descending', 'Fe is not sorted descending');
 		const first = await page.locator('table').first().locator('tbody tr').first().innerText();
-		expect(first.startsWith('Lloyds pellet'), `first row after sorting by Fe is "${first.slice(0, 30)}"`);
+		expect(first.startsWith('Source B pellet'), `first row after sorting by Fe is "${first.slice(0, 30)}"`);
 	});
 
 	await check('number input refuses an entry above the maximum', async () => {
@@ -692,7 +712,7 @@ try {
 		await dialog.waitFor({ state: 'hidden' });
 	});
 
-	await check('a user sees the six client pages in the rail and no model view (SV-7.2, #325)', async () => {
+	await check('a user sees the client pages in the rail and no model view (SV-7.2, #325)', async () => {
 		auth.role = 'user';
 		try {
 			await page.setViewportSize({ width: 1366, height: 768 });
@@ -704,7 +724,9 @@ try {
 				'Furnace status',
 				'Shift reports',
 				'FurnaceMind',
-				'Scheduled tasks',
+				'Skills',
+				'Scheduled jobs',
+				'AI control',
 				'Blend & Fuel Optimiser',
 				'Models'
 			];
@@ -872,3 +894,91 @@ console.log(
 );
 console.log(`Screenshots and report: ${OUT}`);
 process.exit(failures.length ? 1 : 0);
+
+/** AI control page (16 Dec 2026): a month part used, the work behind it, two preferences and two ratings. */
+function aiControlFixture() {
+	const now = Date.now();
+	const at = (hoursAgo) => new Date(now - hoursAgo * HOUR_MS).toISOString();
+	const summary = {
+		configured: true,
+		mode: 'enforce',
+		account: 'plant',
+		month: at(0).slice(0, 7),
+		total: 10000,
+		used: 1588.42,
+		left: 8411.58,
+		pct_used: 15.88,
+		status: 'ok',
+		resets_at: new Date(now + 15 * 24 * HOUR_MS).toISOString(),
+		waiting: 0
+	};
+	const operations = [
+		{ id: 3, key: 'chat:c1:2', feature: 'chat', label: 'Question', status: 'complete', at: at(1), who: 'auditor',
+			calls: 3, searches: 1, credits: 1.18, level: 'Medium', title: 'Why did the fuel rate go up in shift B?',
+			href: '/furnacemind?c=c1' },
+		{ id: 2, key: 'fmrun:41', feature: 'fm.task', label: 'Scheduled job', status: 'complete', at: at(3),
+			who: 'auditor', calls: 5, searches: 0, credits: 1.84, level: 'Medium', title: 'Job: Shift handover note',
+			href: '/furnacemind/tasks?task=t1&run=41' },
+		{ id: 1, key: 'feedback:7:1', feature: 'feedback.review', label: 'Feedback check', status: 'complete',
+			at: at(5), who: 'auditor', calls: 1, searches: 0, credits: 0.02, level: 'Low',
+			title: 'Feedback check: Always give rates in kg/tHM', href: '/ai-control?tab=feedback' }
+	]; // prettier-ignore
+	const credits = {
+		summary,
+		by_feature: [
+			{ feature: 'chat', label: 'Questions', times: 1210, refused: 0, credits: 1307.4 },
+			{ feature: 'fm.task', label: 'Scheduled jobs', times: 144, refused: 0, credits: 264.96 },
+			{ feature: 'report.narrative', label: 'Shift report narratives', times: 45, refused: 0, credits: 15.9 },
+			{ feature: 'feedback.review', label: 'Feedback checks', times: 8, refused: 0, credits: 0.16 }
+		],
+		by_day: Array.from({ length: 14 }, (_, i) => ({
+			date: new Date(now - (13 - i) * 24 * HOUR_MS).toISOString().slice(0, 10),
+			credits: 80 + ((i * 37) % 60)
+		})),
+		by_person: [
+			{ person: 'auditor', times: 900, credits: 1100.2 },
+			{ person: 'operator', times: 507, credits: 488.22 }
+		],
+		rates: {
+			version: 1,
+			search_per_unit: 0.1,
+			levels: [
+				{ level: 'Low', label: 'Fast', per_1k_input: 0.01, per_1k_output: 0.06, minimum: 0.02, typical_question: 0.43 },
+				{ level: 'Medium', label: 'Medium', per_1k_input: 0.025, per_1k_output: 0.15, minimum: 0.02, typical_question: 1.08 },
+				{ level: 'High', label: 'High reasoning', per_1k_input: 0.1, per_1k_output: 0.6, minimum: 0.02, typical_question: 4.31 }
+			]
+		}, // prettier-ignore
+		entries: [
+			{ at: new Date(now - 15 * 24 * HOUR_MS).toISOString(), kind: 'grant', credits: 10000, actor: null,
+				note: 'Monthly credits' }
+		] // prettier-ignore
+	};
+	const pref = (id, scope, text, extra = {}) => ({
+		id, scope, owner: scope === 'plant' ? null : 'auditor', text, active: true, source: 'manual', source_note: '',
+		created_by: 'auditor', created_at: at(48), updated_by: 'auditor', updated_at: at(48), editable: true, ...extra
+	}); // prettier-ignore
+	const preferences = {
+		personal: [
+			pref(2, 'personal', 'Give fuel and coke rates in kg/tHM, rounded to one decimal.', {
+				source: 'feedback',
+				source_note: 'From your feedback on 15 Dec 2026, answer to “Show the fuel rate for shift B”'
+			}),
+			pref(3, 'personal', 'Keep answers short: three lines and a table where useful.', { active: false })
+		],
+		plant: [pref(1, 'plant', 'Write times in IST on the 24-hour clock.')],
+		max_personal: 20,
+		max_plant: 30,
+		text_chars: 300,
+		can_edit_plant: true
+	};
+	const feedback = [
+		{ conversation_id: 'c1', seq: 2, question: 'Show the fuel rate for shift B', rating: 'down',
+			comment: 'Always give rates in kg/tHM, rounded to one decimal.', author: 'auditor', updated_at: at(20),
+			href: '/furnacemind?c=c1',
+			review: { decision: 'preference', reason: 'A wish for every answer.', preference_id: 2,
+				preference_text: 'Give fuel and coke rates in kg/tHM, rounded to one decimal.', at: at(20), credits: 0.02 } },
+		{ conversation_id: 'c2', seq: 4, question: 'Thermal Watch', rating: 'up', comment: '', author: 'auditor',
+			updated_at: at(30), href: '/furnacemind?c=c2', review: null }
+	]; // prettier-ignore
+	return { summary, credits, operations: { operations, next_before: null }, preferences, feedback };
+}

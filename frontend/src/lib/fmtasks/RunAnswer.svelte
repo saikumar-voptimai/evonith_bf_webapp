@@ -3,7 +3,7 @@
 The answer of one run of a scheduled job: its status, the skills (with the versions run), model and tools, the steps
 (each skill, then the composed answer) with their state, the conversation the worker wrote (questions, answers, tool
 trace), and the charts and datasets it made below. A finished run links to the conversation in FurnaceMind, where its
-owner can ask a follow-up.
+owner can ask a follow-up and rates the run's answer (the job's next run reads the rating).
 -->
 <script lang="ts">
 	import ExternalLink from '@lucide/svelte/icons/external-link';
@@ -20,6 +20,7 @@ owner can ask a follow-up.
 		reasoningLabel,
 		type ArtifactRef
 	} from '#lib/furnacemind/furnacemind.ts';
+	import type { FeedbackState } from '#lib/furnacemind/chat.svelte.ts';
 	import MessageItem from '#lib/furnacemind/MessageItem.svelte';
 	import {
 		isActive,
@@ -41,9 +42,14 @@ owner can ask a follow-up.
 		/** Labels of the tools, by name. */
 		tools: readonly ToolOption[];
 		onretry: () => void;
+		/** Saving state of the ratings, by answer seq. */
+		feedback?: Record<number, FeedbackState>;
+		/** Rate the run's answer (the job's owner: `detail.can_continue`). */
+		onrate?: (seq: number, rating: 'up' | 'down', comment: string) => Promise<boolean>;
+		onundo?: (seq: number, preferenceId: number) => Promise<boolean>;
 	}
 
-	let { detail, loading, error, progress, tools, onretry }: Props = $props();
+	let { detail, loading, error, progress, tools, onretry, feedback = {}, onrate, onundo }: Props = $props();
 
 	const run = $derived(detail?.run ?? null);
 	const status = $derived(run ? runStatus(run) : null);
@@ -61,6 +67,10 @@ owner can ask a follow-up.
 	);
 	const model = $derived(detail?.reasoning_level ? reasoningLabel(detail.reasoning_level) : null);
 	const steps = $derived(run?.steps ?? []);
+	/** The answer its owner rates: the run's final answer, once the run has ended. */
+	const rated = $derived(
+		run && detail?.can_continue && onrate && !isActive(run) ? (run.answer_seq ?? null) : null
+	);
 
 	function pick(ref: ArtifactRef): void {
 		if (ref.part.type === 'plotly') picked = { ...picked, figure: ref.key };
@@ -136,10 +146,11 @@ owner can ask a follow-up.
 					<MessageItem
 						{message}
 						{shown}
-						feedback={undefined}
-						readonly
+						feedback={feedback[message.seq]}
+						readonly={message.seq !== rated}
 						onpick={pick}
-						onrate={async () => false}
+						onrate={onrate ?? (async () => false)}
+						{onundo}
 					/>
 				{/each}
 			</div>

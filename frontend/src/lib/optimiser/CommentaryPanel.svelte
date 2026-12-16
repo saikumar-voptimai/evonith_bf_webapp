@@ -1,11 +1,12 @@
 <!--
 @component
 Furnace commentary on the shown run (page 11's "Generate commentary"): the job `optimiser.commentary` writes it with
-the optimiser notes, the fact register and the run as context (one LLM retry); the panel shows the latest one, its
-model, time and what the context lacked.
+the optimiser notes, the fact register, the run and the preferences in force (the plant's and the requester's) as
+context (one LLM retry); the panel shows the latest one, its time, the credits it used and what the context lacked.
 -->
 <script lang="ts">
 	import MessageSquareText from '@lucide/svelte/icons/message-square-text';
+	import { creditsText } from '../aicontrol/aicontrol.ts';
 	import EmptyState from '../components/EmptyState.svelte';
 	import ErrorState from '../components/ErrorState.svelte';
 	import JobButton from '../components/JobButton.svelte';
@@ -96,7 +97,7 @@ model, time and what the context lacked.
 		<p class="muted">
 			{at ? `${istDateTime(at)} IST` : ''} · requested by {view.requested_by}{view.facts_version
 				? ` · fact register v${view.facts_version}`
-				: ''}
+				: ''}{typeof view.credits === 'number' ? ` · ${creditsText(view.credits)}` : ''}
 		</p>
 		{#if view.missing?.length}<p class="muted">Not in the context: {view.missing.join('; ')}.</p>{/if}
 	{/if}

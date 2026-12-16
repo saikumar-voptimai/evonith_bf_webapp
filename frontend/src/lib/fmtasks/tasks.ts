@@ -3,6 +3,7 @@
  * draft and what it saves (library skills in order, the instruction, tools, model, schedule), the warnings of a draft,
  * the run and step states as chips, the run list's labels and facts. The code says *task*, the page says *job*.
  */
+import { creditsText } from '../aicontrol/aicontrol.ts';
 import type { Schemas } from '../api/client.ts';
 import type { StatusKind } from '../components/status.ts';
 import { formatDuration, istDateTime } from '../time/format.ts';
@@ -311,6 +312,7 @@ export function stepFacts(step: RunStep): string[] {
 	if (step.figures) out.push(`${step.figures} chart${step.figures === 1 ? '' : 's'}`);
 	if (step.retries) out.push(`${step.retries} retr${step.retries === 1 ? 'y' : 'ies'}`);
 	if (step.fallback_used) out.push(`answered by ${reasoningLabel(step.fallback_used)}`);
+	if (typeof step.credits === 'number') out.push(creditsText(step.credits));
 	return out;
 }
 
@@ -347,6 +349,7 @@ export function runFacts(run: TaskRun): string[] {
 	if (run.datasets) out.push(`${run.datasets} dataset${run.datasets === 1 ? '' : 's'}`);
 	if (run.retries) out.push(`${run.retries} retr${run.retries === 1 ? 'y' : 'ies'}`);
 	if (run.fallback_used) out.push(`answered by ${reasoningLabel(run.fallback_used)}`);
+	if (typeof run.credits === 'number') out.push(creditsText(run.credits));
 	return out;
 }
 

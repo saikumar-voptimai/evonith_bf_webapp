@@ -1,11 +1,15 @@
 <!--
 @component
-Feedback on one answer (page 7's thumbs): Useful or Needs work, an optional comment, saved through the API with its
-audit row. A saved rating is shown with its time; changing it saves again.
+Feedback on one answer (user decision 16 Dec 2026): Useful saves at once; Needs work opens a short note, "What was
+wrong or missing?", saved with or without text. The rating goes into the conversation's next answers. A note is then
+checked by the AI: a general wish is saved as the author's preference (shown with Edit and Undo), anything else is used
+in this conversation only. A saved rating shows its time; changing it saves again.
 -->
 <script lang="ts">
 	import ThumbsDown from '@lucide/svelte/icons/thumbs-down';
 	import ThumbsUp from '@lucide/svelte/icons/thumbs-up';
+	import { resolve } from '$app/paths';
+	import { reviewNote } from '#lib/aicontrol/aicontrol.ts';
 	import Button from '#lib/components/Button.svelte';
 	import StatusChip from '#lib/components/StatusChip.svelte';
 	import { istDateTime } from '#lib/time/format.ts';
@@ -19,34 +23,35 @@ audit row. A saved rating is shown with its time; changing it saves again.
 		/** Only the owner rates; others see the saved rating. */
 		readonly?: boolean;
 		onsave: (rating: 'up' | 'down', comment: string) => Promise<boolean>;
+		/** Undo the preference the AI check saved from the note. */
+		onundo?: (preferenceId: number) => Promise<boolean>;
 	}
 
-	let { seq, saved, status, readonly = false, onsave }: Props = $props();
+	let { seq, saved, status, readonly = false, onsave, onundo }: Props = $props();
 
 	const uid = $props.id();
-	let rating = $state<'up' | 'down' | null>(null);
+	/** The note box is open (thumbs down chosen, or the saved note being changed). */
+	let noting = $state(false);
 	let comment = $state('');
-	let editing = $state(false);
 
-	// Follow the stored feedback until the user starts a change.
-	$effect(() => {
-		if (editing) return;
-		rating = saved?.rating ?? null;
-		comment = saved?.comment ?? '';
-	});
+	const note = $derived(reviewNote(saved));
+	const down = $derived(noting || saved?.rating === 'down');
+	const up = $derived(!noting && saved?.rating === 'up');
 
-	const dirty = $derived(
-		rating !== null && (rating !== saved?.rating || comment.trim() !== (saved?.comment ?? ''))
-	);
-
-	function choose(value: 'up' | 'down'): void {
-		rating = value;
-		editing = true;
+	async function rateUp(): Promise<void> {
+		if (status?.saving) return;
+		noting = false;
+		if (saved?.rating === 'up') return;
+		await onsave('up', '');
 	}
 
-	async function save(): Promise<void> {
-		if (!rating) return;
-		if (await onsave(rating, comment)) editing = false;
+	function rateDown(): void {
+		comment = saved?.rating === 'down' ? (saved.comment ?? '') : '';
+		noting = true;
+	}
+
+	async function saveNote(): Promise<void> {
+		if (await onsave('down', comment.trim())) noting = false;
 	}
 </script>
 
@@ -62,24 +67,30 @@ audit row. A saved rating is shown with its time; changing it saves again.
 		{/if}
 	{:else}
 		<div class="row">
-			<span class="k" id="{uid}-k">Was this useful?</span>
+			<span class="k">Was this useful?</span>
 			<button
 				type="button"
-				class={['thumb', rating === 'up' && 'on']}
-				aria-pressed={rating === 'up'}
-				onclick={() => choose('up')}
+				class={['thumb', up && 'on']}
+				aria-pressed={up}
+				disabled={status?.saving}
+				onclick={rateUp}
 			>
 				<ThumbsUp size={15} strokeWidth={2} aria-hidden="true" /> Useful
 			</button>
 			<button
 				type="button"
-				class={['thumb', rating === 'down' && 'on']}
-				aria-pressed={rating === 'down'}
-				onclick={() => choose('down')}
+				class={['thumb', down && 'on']}
+				aria-pressed={down}
+				aria-expanded={noting}
+				aria-controls="{uid}-note"
+				disabled={status?.saving}
+				onclick={rateDown}
 			>
 				<ThumbsDown size={15} strokeWidth={2} aria-hidden="true" /> Needs work
 			</button>
-			{#if saved && !dirty}
+			{#if status?.saving}
+				<span class="muted" role="status">Saving…</span>
+			{:else if saved && !noting}
 				<StatusChip
 					kind="ok"
 					label="Saved"
@@ -88,20 +99,64 @@ audit row. A saved rating is shown with its time; changing it saves again.
 				/>
 			{/if}
 		</div>
-		{#if rating !== null && (editing || dirty)}
-			<div class="comment">
-				<label for="{uid}-c" class="sr-only">Comment on answer {seq}</label>
+		{#if noting}
+			<form
+				class="note"
+				id="{uid}-note"
+				onsubmit={(e) => {
+					e.preventDefault();
+					void saveNote();
+				}}
+			>
+				<label for="{uid}-c" class="k">What was wrong or missing?</label>
 				<textarea
 					id="{uid}-c"
 					rows="2"
 					maxlength="2000"
-					placeholder={rating === 'down' ? 'What was wrong or missing?' : 'What was useful? (optional)'}
-					bind:value={comment}
-					oninput={() => (editing = true)}></textarea>
-				<Button size="sm" variant="primary" disabled={!dirty || status?.saving} onclick={save}>
-					{status?.saving ? 'Saving…' : 'Save feedback'}
-				</Button>
-			</div>
+					placeholder="Optional, e.g. “I asked for shift B only” or “Always give rates in kg/tHM”"
+					bind:value={comment}></textarea>
+				<div class="buttons">
+					<Button type="submit" size="sm" variant="primary" disabled={status?.saving}>Save</Button>
+					<Button size="sm" variant="ghost" onclick={() => (noting = false)}>Cancel</Button>
+				</div>
+			</form>
+		{:else if saved?.rating === 'down'}
+			{#if saved.comment}
+				<p class="muted">
+					“{saved.comment}”
+					<button type="button" class="link" onclick={rateDown}>Change the note</button>
+				</p>
+			{:else}
+				<p class="muted">
+					<button type="button" class="link" onclick={rateDown}>Add a note</button>: what was wrong or missing
+					helps the next answers.
+				</p>
+			{/if}
+			{#if note}
+				<div class="review" role="status">
+					{#if status?.undone && note.preference}
+						<StatusChip kind="info" label="Removed" size="sm" />
+						<span>Preference removed. The note is still used in this conversation.</span>
+					{:else}
+						<StatusChip kind={note.kind} label={note.label} size="sm" />
+						<span>
+							{note.text}
+							{#if note.preference}
+								<q>{note.preference.text}</q>
+								<a href={resolve('/ai-control?tab=preferences')}>Edit</a>
+								{#if onundo}
+									<button
+										type="button"
+										class="link"
+										disabled={status?.saving}
+										onclick={() => note.preference && void onundo(note.preference.id)}>Undo</button
+									>
+								{/if}
+							{/if}
+						</span>
+					{/if}
+				</div>
+			{/if}
 		{/if}
 		{#if status?.error}
 			<p class="error" role="alert">Feedback not saved: {status.error}</p>
@@ -115,7 +170,9 @@ audit row. A saved rating is shown with its time; changing it saves again.
 		gap: var(--vo-space-2);
 		font-size: var(--vo-fs-label);
 	}
-	.row {
+	.row,
+	.buttons,
+	.review {
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
@@ -123,6 +180,7 @@ audit row. A saved rating is shown with its time; changing it saves again.
 	}
 	.k,
 	.muted {
+		margin: 0;
 		color: var(--vo-text-muted);
 	}
 	.thumb {
@@ -139,22 +197,24 @@ audit row. A saved rating is shown with its time; changing it saves again.
 		font-weight: 550;
 		cursor: pointer;
 	}
-	.thumb:hover {
+	.thumb:hover:not(:disabled) {
 		background: var(--vo-surface-raised);
+	}
+	.thumb:disabled {
+		cursor: progress;
 	}
 	.thumb.on {
 		border-color: var(--vo-accent-strong);
 		background: var(--vo-accent);
 	}
-	.comment {
-		display: flex;
-		align-items: flex-end;
-		flex-wrap: wrap;
+	.note {
+		display: grid;
 		gap: var(--vo-space-2);
+		max-width: 40rem;
 	}
 	textarea {
-		flex: 1 1 16rem;
-		min-height: 40px;
+		width: 100%;
+		min-height: 52px;
 		padding: 6px 10px;
 		border: 1px solid var(--vo-border-input);
 		border-radius: var(--vo-radius-control);
@@ -166,7 +226,22 @@ audit row. A saved rating is shown with its time; changing it saves again.
 	textarea::placeholder {
 		color: var(--vo-text-placeholder);
 	}
+	.link {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--vo-accent-ink);
+		text-underline-offset: 0.18em;
+		font: inherit;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	.review q {
+		font-weight: 550;
+		color: var(--vo-text);
+	}
 	.error {
+		margin: 0;
 		color: var(--vo-critical);
 	}
 </style>

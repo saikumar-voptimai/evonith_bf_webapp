@@ -1,7 +1,7 @@
 <!--
 @component
 Page header on the canvas: section and page title, one line of context, and on the right the current shift, the
-server connection and the IST clock. Below 1024 px it carries the button that opens the navigation drawer.
+month's AI credits (`CreditsBadge`), the server connection and the IST clock. Below 1024 px it carries the button that opens the navigation drawer.
 -->
 <script lang="ts">
 	import Menu from '@lucide/svelte/icons/menu';
@@ -10,6 +10,7 @@ server connection and the IST clock. Below 1024 px it carries the button that op
 	import { istDateTime, istDayMonth } from '../../time/format.ts';
 	import { istClock } from '../../time/shift.ts';
 	import { STATUS_ICON } from '../status.ts';
+	import CreditsBadge from './CreditsBadge.svelte';
 	import ShiftBand from './ShiftBand.svelte';
 
 	interface Props {
@@ -61,6 +62,7 @@ server connection and the IST clock. Below 1024 px it carries the button that op
 	<div class="meta">
 		<div class="shift"><ShiftBand {now} /></div>
 		<div class="shift-compact"><ShiftBand {now} compact /></div>
+		<CreditsBadge />
 		<span class={['conn', conn.kind]} title={connTitle}>
 			<ConnIcon size={14} strokeWidth={2.25} />
 			<span>{conn.text}</span>
@@ -225,7 +227,7 @@ server connection and the IST clock. Below 1024 px it carries the button that op
 			display: none;
 		}
 	}
-	/* Phones: the shift, connection and clock take a second row under the title. */
+	/* Phones: the shift, credits, connection and clock take a second row under the title (a third when narrow). */
 	@media (max-width: 639px) {
 		.header {
 			flex-wrap: wrap;
@@ -234,14 +236,15 @@ server connection and the IST clock. Below 1024 px it carries the button that op
 		}
 		.meta {
 			flex: 1 0 100%;
+			flex-wrap: wrap;
 			justify-content: space-between;
-			gap: var(--vo-space-3);
+			gap: var(--vo-space-2) var(--vo-space-3);
 		}
 	}
 	/* Narrow phones: the hour segments show the shift's progress; the time left is dropped. */
 	@media (max-width: 479px) {
 		.meta {
-			gap: var(--vo-space-2);
+			column-gap: var(--vo-space-2);
 		}
 		.shift-compact :global(.left) {
 			display: none;
