@@ -44,7 +44,7 @@ class FakeProvider:
         self._last_chemistry_diagnostics: dict[str, Any] = {}
         self.settings = {"data_sources": {"chemistry_time_range_days": 30}}
 
-    def get_stock_snapshot(self) -> tuple[dict[str, float], list[str]]:
+    def read_stock_table(self) -> tuple[dict[str, float], list[str]]:
         type(self).calls["stock"] += 1
         if self.delay_s:
             time.sleep(self.delay_s)

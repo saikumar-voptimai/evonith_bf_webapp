@@ -760,6 +760,32 @@ describe('operator inputs', () => {
 		expect(fuel.rows!['nut_coke']).toEqual({ price_rs_per_mt: 26000 });
 	});
 
+	it('ore stock entered by hand: saved when given, removed when emptied, kept otherwise', () => {
+		const base = { id: 'ore_6', name: 'x', offered: true, price: 5000, min: 0, max: 10, stock: 1700 };
+		const entered = oreSection(doc, { ...base, stockEntry: 1700 });
+		expect(entered.rows!['ore_6']).toMatchObject({ stock_mt: 1700 });
+		const withEntry: OperatorInputsDocument = {
+			...doc,
+			ore_editor: {
+				...doc.ore_editor!,
+				rows: {
+					...doc.ore_editor!.rows,
+					ore_6: { price_rs_per_mt: 5000, stock_mt: 1700, stock_at: '2026-12-22T10:30:00+00:00' }
+				}
+			}
+		};
+		const priceOnly = oreSection(withEntry, { ...base, price: 5100 });
+		expect(priceOnly.rows!['ore_6']).toMatchObject({
+			price_rs_per_mt: 5100,
+			stock_mt: 1700,
+			stock_at: '2026-12-22T10:30:00+00:00'
+		});
+		const removed = oreSection(withEntry, { ...base, stockEntry: null });
+		expect(removed.rows!['ore_6']).not.toHaveProperty('stock_mt');
+		expect(removed.rows!['ore_6']).not.toHaveProperty('stock_at');
+		expect(rowProblems({ ...base, stock: -1 }, 'ore')).toContain('The stock cannot be negative.');
+	});
+
 	it('dust entries of the run form go into the request, in force otherwise', () => {
 		const form = defaultForm('step2');
 		expect(dustStreamsSet(form)).toEqual([]);
@@ -819,9 +845,10 @@ describe('operator inputs', () => {
 		const row = { id: 'a', name: 'a', offered: true, price: -1, min: 30, max: 20, stock: -5 };
 		expect(rowProblems(row, 'ore')).toEqual([
 			'The price cannot be negative.',
+			'The stock cannot be negative.',
 			'The lower bound is above the upper bound.'
 		]);
-		expect(rowProblems({ ...row, price: 1, min: 0, max: 120 }, 'ore')).toEqual([
+		expect(rowProblems({ ...row, price: 1, min: 0, max: 120, stock: 0 }, 'ore')).toEqual([
 			'The upper bound must be within 0–100 %.'
 		]);
 		expect(rowProblems(row, 'flux')).toContain('The stock cannot be negative.');

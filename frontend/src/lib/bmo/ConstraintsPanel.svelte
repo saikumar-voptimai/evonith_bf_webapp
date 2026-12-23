@@ -3,7 +3,8 @@
 The yard inputs of the Blend & Fuel Optimiser (SV-7.4, #327), in page 9's order and terms: the ores with their
 availability (a tick), share bounds, stock, price and chemistry; the flux inputs; the fuel rates and prices; and the
 live inputs with their as-of times. Supervisors edit the operator inputs (a new version; the next run reads it);
-administrators also replace an ore's composition. The production target and the slag and charging limits are set on
+administrators also replace an ore's composition and enter its stock by hand (used until the stock table has a newer
+reading). The production target and the slag and charging limits are set on
 the run form (user decision 12 Nov 2026: one place for each entry).
 -->
 <script lang="ts">
@@ -34,6 +35,7 @@ the run form (user decision 12 Nov 2026: one place for each entry).
 		fuelLine,
 		ORE_CHEM_FIELDS,
 		oreConstraintRows,
+		stockNote,
 		stockWord,
 		type FluxConstraintRow,
 		type OptimiserResult,
@@ -71,6 +73,7 @@ the run form (user decision 12 Nov 2026: one place for each entry).
 				min: r.min,
 				max: r.max,
 				stock: r.stock,
+				stockNote: stockNote(r.stockSource, r.stockAt),
 				chem: { ...r.chem }
 			}
 		};

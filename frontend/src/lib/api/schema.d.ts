@@ -1756,7 +1756,8 @@ export interface paths {
          * @description Apply the sections to the version in force and save the result as the next version, with its audit row
          *     (``operator_inputs.update``, the changed values in the details). The first save records the YAML file as version 1.
          *     A request that changes nothing writes no version (``changed`` false). 409 when ``base_version`` is not the current
-         *     version, 422 when a section has values the optimisers cannot use.
+         *     version, 422 when a section has values the optimisers cannot use, 403 when a role below administrator changes an
+         *     ore's composition or its entered stock (values sent back unchanged are allowed).
          */
         put: operations["operator_inputs_put_operator_inputs"];
         post?: never;
@@ -12583,6 +12584,16 @@ export interface components {
              */
             sio2_pct?: number | null;
             /**
+             * Stock At
+             * @description When the stock was entered (UTC, ISO 8601); set by the save when stock_mt changes
+             */
+            stock_at?: string | null;
+            /**
+             * Stock Mt
+             * @description Wet stock in the yard entered by an administrator (used until the stock table has a newer reading of the material), t
+             */
+            stock_mt?: number | null;
+            /**
              * Tio2 Pct
              * @description TiO₂ of the dry ore (administrators), %
              */
@@ -17000,7 +17011,7 @@ export interface components {
             table: string;
             /**
              * Total T
-             * @description Stock of the materials with an entry, t
+             * @description Stock of the materials with an entry (table or entered on the page), t
              */
             total_t: number;
             /**
@@ -17030,7 +17041,7 @@ export interface components {
             name: string;
             /**
              * Source
-             * @description offline_db: the latest entry; offline_db_null_as_zero / offline_db_missing_as_zero: no entry, counted as no stock; sinter_fallback: planning stock
+             * @description offline_db: the latest entry; offline_db_null_as_zero / offline_db_missing_as_zero: no entry, counted as no stock; sinter_fallback: planning stock; operator_entry: entered on the optimiser page by an administrator (newer than the table's entry)
              */
             source: string;
             /**

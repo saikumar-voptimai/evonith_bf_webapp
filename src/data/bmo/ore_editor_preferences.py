@@ -413,14 +413,14 @@ def apply_dust_preferences(
 
 def merge_ore_editor(payload: dict[str, Any], editor_df: pd.DataFrame) -> dict[str, Any]:
     """``payload`` with the ore editor's selection, prices and share bounds (the section is replaced); an
-    administrator's saved composition of a row is kept."""
+    administrator's saved composition of a row and a stock entered on the optimiser page are kept."""
 
     out = dict(payload)
     before = dict((dict(out.get("ore_editor") or {})).get("rows") or {})
     section = build_ore_editor_preferences(editor_df)
     for ore_id, row in section["ore_editor"]["rows"].items():
         old = dict(before.get(ore_id) or {})
-        kept = {k: old[k] for k in (*ORE_CHEMISTRY_COLUMNS, "chemistry_source") if k in old}
+        kept = {k: old[k] for k in (*ORE_CHEMISTRY_COLUMNS, "chemistry_source", "stock_mt", "stock_at") if k in old}
         if kept:
             row.update(kept)
     out.update(section)

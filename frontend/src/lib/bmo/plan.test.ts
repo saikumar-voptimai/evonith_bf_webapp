@@ -28,6 +28,8 @@ import {
 	runLabel,
 	savedLimits,
 	shownPlan,
+	stockNote,
+	stockWord,
 	whyLine,
 	type ImpliedProduction,
 	type OptimiserResult,
@@ -243,6 +245,18 @@ describe('the constraints rows', () => {
 		expect(sourceA.stock).toBe(0);
 		expect(rows.every((r) => r.fe === null || typeof r.fe === 'number')).toBe(true);
 		expect(oreConstraintRows(null, null)).toEqual([]);
+	});
+
+	it('names where a stock comes from, with the time of a hand entry or a table reading', () => {
+		expect(stockWord('operator_entry')).toBe('Entered by hand');
+		expect(stockWord('offline_db_missing_as_zero')).toBe('No entry');
+		expect(stockNote('operator_entry', '2026-12-22T10:30:00+00:00')).toBe(
+			'Entered by hand, 22 Dec 16:00 IST'
+		);
+		expect(stockNote('offline_db', '2026-12-13T03:00:00Z')).toBe('Stock table, 13 Dec 08:30 IST');
+		expect(stockNote('sinter_fallback', null)).toBe('Planning stock');
+		const rows = oreConstraintRows(inputs, result.yard);
+		expect(rows.every((r) => 'stockAt' in r)).toBe(true);
 	});
 
 	it('lists the fluxes of the saved rows and the shown run’s yard', () => {

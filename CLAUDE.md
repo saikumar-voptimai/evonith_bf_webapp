@@ -1292,7 +1292,17 @@ Branch `feature/262_svelte_twin`; plan in the epic #262 and its phase epics #263
   editing: every role ticks and sets price and bounds; **administrators also replace the composition**
   (`OreInputRow` chemistry fields, `services.operator_inputs.ORE_CHEMISTRY_FIELDS`; the route answers 403 to other
   roles; `data.burden_engine.inputs.yard_rows` lays it over the laboratory's values, `chem_source` "operator inputs";
-  page 9's editor shows it and `merge_ore_editor` keeps it). Runs go through `POST /api/optimiser/runs` (the Live Twin card's endpoint and store), result
+  page 9's editor shows it and `merge_ore_editor` keeps it). Administrators also **enter an ore's stock** (user
+  decisions 22 Dec 2026, the stock feed stopped on 13 Dec, and 23 Dec 2026, administrators only; no stock in
+  `setting_bmo.yml`): `OreInputRow.stock_mt` with `stock_at` stamped by `operator_inputs.write` (`stamp_stock`, only
+  when the stock changes); `data/bmo/operator_stock.lay_over` puts it over `offline_feed.raw_material_stock` in
+  `EvonithBmoContextProvider.get_stock_snapshot` (the table read alone is `read_stock_table`) and
+  `services.live_inputs.stock_read`, until the table has a newer reading of the material (source `operator_entry`,
+  *Entered by hand*; an emptied field removes the entry; supervisors see the stock read-only in the drawer). The role
+  rule is in `operator_inputs.write`, against the version in force: an actor other than an administrator that changes an
+  ore's composition or entered stock gets `AdminOnly` (API 403, nothing stored), while values sent back unchanged with
+  the whole ore section pass (`admin_only_changes`); tests `tests/test_operator_stock.py`,
+  `tests/test_api_operator_inputs.py`. Runs go through `POST /api/optimiser/runs` (the Live Twin card's endpoint and store), result
   `GET /api/optimiser/runs/{id}/result` (also the case in API names, the yard, page 11's lead line, plan limits, labels
   of binding limits), `GET /api/optimiser/reference` (plant slag bands of `utils/slag_bands.py`, BAND-01..03, the
   engine's facts, MOD / VAL, `assets/burden_engine/assumptions.md` shared with page 11); yard edits save operator-input

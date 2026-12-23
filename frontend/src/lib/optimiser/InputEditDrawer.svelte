@@ -1,14 +1,16 @@
 <!--
 @component
-Edits one row of the operator inputs (a ferrous material: offered, price, share bounds; a flux: price, stock, quantity
-bounds) or the fuel prices, and saves the whole section as a new version of the operator inputs
-(`PUT /api/operator-inputs`, supervisors, audited). The next optimiser run reads it.
+Edits one row of the operator inputs (a ferrous material: offered, price, share bounds, and for administrators the
+stock entered by hand and the composition; a flux: price, stock, quantity bounds) or the fuel prices, and saves the
+whole section as a new version of the operator inputs (`PUT /api/operator-inputs`, supervisors, audited). The next
+optimiser run reads it.
 -->
 <script lang="ts">
 	import Save from '@lucide/svelte/icons/save';
 	import Button from '../components/Button.svelte';
 	import Drawer from '../components/Drawer.svelte';
 	import NumberInput from '../components/NumberInput.svelte';
+	import { formatQuantity } from '../format/number.ts';
 	import { jobErrorText } from '../live/jobs.svelte.ts';
 	import { dustProblems, rowProblems, type DustRow, type InputEdit, type InputRow } from './optimiser.ts';
 
@@ -16,8 +18,8 @@ bounds) or the fuel prices, and saves the whole section as a new version of the 
 		open: boolean;
 		edit: InputEdit | null;
 		onsave: (edit: InputEdit, note: string | null) => Promise<void>;
-		/** Administrators also replace an ore's composition (user decision 12 Nov 2026: others edit the price, the
-		 * share bounds and the tick only). */
+		/** Administrators also replace an ore's composition and enter its stock (user decisions 12 Nov and 23 Dec 2026:
+		 * others edit the price, the share bounds and the tick only). */
 		admin?: boolean;
 		/** The ore composition fields, label and decimals, in the table's order. */
 		chemFields?: { key: string; label: string; digits: number }[];
@@ -27,6 +29,9 @@ bounds) or the fuel prices, and saves the whole section as a new version of the 
 	let chem = $state<Record<string, number | null>>({});
 	let chemValid = $state<Record<string, boolean>>({});
 
+	// The ore's stock as shown at opening: an unchanged field saves no entry (a price change does not freeze the
+	// stock table's reading); a changed one is the entry, an emptied one removes it.
+	let openedStock = $state<number | null>(null);
 	let row = $state<InputRow>({
 		id: '',
 		name: '',
@@ -87,6 +92,7 @@ bounds) or the fuel prices, and saves the whole section as a new version of the 
 			dustValid = Object.fromEntries(DUST_VALID_KEYS.map((k) => [k, true]));
 		} else {
 			row = { ...edit.row };
+			openedStock = edit.row.stock;
 			chem = Object.fromEntries(chemFields.map((f) => [f.key, edit.row.chem?.[f.key] ?? null]));
 			chemValid = Object.fromEntries(chemFields.map((f) => [f.key, true]));
 		}
@@ -106,11 +112,7 @@ bounds) or the fuel prices, and saves the whole section as a new version of the 
 			? cokeValid && nutValid && pciValid
 			: edit?.kind === 'dust'
 				? Object.values(dustValid).every(Boolean)
-				: priceValid &&
-					minValid &&
-					maxValid &&
-					(edit?.kind !== 'flux' || stockValid) &&
-					Object.values(chemValid).every(Boolean)
+				: priceValid && minValid && maxValid && stockValid && Object.values(chemValid).every(Boolean)
 	);
 	const blocked = $derived(problems.length > 0 || !fieldsValid);
 	const title = $derived(
@@ -128,14 +130,15 @@ bounds) or the fuel prices, and saves the whole section as a new version of the 
 		saving = true;
 		error = null;
 		try {
+			const stockEntry = edit.kind === 'ore' && admin && row.stock !== openedStock ? row.stock : undefined;
 			const next: InputEdit =
 				edit.kind === 'fuel'
 					? { kind: 'fuel', prices: { coke, nut_coke: nut, pci } }
 					: edit.kind === 'dust'
 						? { kind: 'dust', row: { ...dust } }
 						: edit.kind === 'ore' && admin && chemFields.length
-							? { kind: 'ore', row: { ...row, chem: { ...chem } } }
-							: { kind: edit.kind, row: { ...row } };
+							? { kind: 'ore', row: { ...row, stockEntry, chem: { ...chem } } }
+							: { kind: edit.kind, row: { ...row, stockEntry } };
 			await onsave(next, note.trim() || null);
 			open = false;
 		} catch (e) {
@@ -215,6 +218,24 @@ bounds) or the fuel prices, and saves the whole section as a new version of the 
 					digits={1}
 					bind:valid={maxValid}
 				/>
+				{#if admin}
+					<NumberInput
+						label="Stock in the yard, wet"
+						unit="t"
+						bind:value={row.stock}
+						min={0}
+						step={100}
+						digits={0}
+						hint={`${row.stockNote ? `${row.stockNote}. ` : ''}An entry is used until the stock table has a newer reading; empty it to use the table's stock.`}
+						bind:valid={stockValid}
+					/>
+				{:else}
+					<p class="hint">
+						Stock in the yard, wet: {formatQuantity(row.stock, 0, 't')}{row.stockNote
+							? ` (${row.stockNote})`
+							: ''}. Only an administrator enters the stock.
+					</p>
+				{/if}
 			{:else}
 				<NumberInput
 					label="Stock"

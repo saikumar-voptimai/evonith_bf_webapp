@@ -947,7 +947,31 @@ class EvonithBmoContextProvider:
 
     def get_stock_snapshot(self) -> tuple[dict[str, float], list[str]]:
         """
-        Build the latest stock snapshot for all configured BMO ores.
+        The stock of every configured BMO ore: the stock table's reading
+        (``read_stock_table``) with the stock an administrator entered on
+        the optimiser page laid over it where the entry is newer
+        (``data.bmo.operator_stock``).
+
+        Returns:
+             - return tuple[dict[str, float], list[str]] - Stock map and warnings.
+        """
+
+        from data.bmo import operator_stock
+
+        stock_map, warnings = self.read_stock_table()
+        try:
+            doc = getattr(self.get_operator_inputs(), "inputs", None) or {}
+        except Exception as exc:  # the table's stock stands; the run says why
+            warnings.append(f"The stock entered on the optimiser page was not read: {exc}")
+            return stock_map, warnings
+        stock_map, warnings, self._last_stock_diagnostics = operator_stock.lay_over(
+            stock_map, warnings, self._last_stock_diagnostics, doc
+        )
+        return stock_map, warnings
+
+    def read_stock_table(self) -> tuple[dict[str, float], list[str]]:
+        """
+        Build the latest stock snapshot for all configured BMO ores from the stock table.
 
         Live stock is preferred because LP and DE enforce stock as hard bounds.
         Missing ore stock means zero available stock. Sinter is the exception:

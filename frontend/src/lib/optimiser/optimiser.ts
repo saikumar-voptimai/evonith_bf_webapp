@@ -1472,6 +1472,11 @@ export interface InputRow {
 	min: number | null;
 	max: number | null;
 	stock: number | null;
+	/** An ore's stock to save as entered by hand (administrators): a number replaces the entry, null
+	 * removes it (the stock table's reading stands), absent leaves the saved entry as it is. */
+	stockEntry?: number | null;
+	/** Where the shown stock comes from, with its time (`Entered by hand, 22 Dec 16:00 IST`). */
+	stockNote?: string | null;
 	/** An ore's composition entered by an administrator (API names, `fe_t_pct` …); absent: the lab's stands. */
 	chem?: Record<string, number | null>;
 }
@@ -1537,13 +1542,19 @@ export function oreSection(
 ): NonNullable<OperatorInputsDocument['ore_editor']> {
 	const ore = doc.ore_editor ?? { selected_ore_ids: [], rows: {} };
 	const rows = { ...(ore.rows ?? {}) };
-	rows[edit.id] = {
+	const row = {
 		...(rows[edit.id] ?? {}),
 		price_rs_per_mt: edit.price,
 		min_share_pct: edit.min,
 		max_share_pct: edit.max,
 		...(edit.chem ?? {})
 	};
+	// The save stamps the time of a new or changed stock (`stock_at`); a removed entry leaves both out.
+	if (edit.stockEntry === null) {
+		delete row.stock_mt;
+		delete row.stock_at;
+	} else if (edit.stockEntry !== undefined) row.stock_mt = edit.stockEntry;
+	rows[edit.id] = row;
 	let selected = [...(ore.selected_ore_ids ?? [])];
 	if (selected.length === 0) selected = Object.keys(rows);
 	selected = edit.offered ? [...new Set([...selected, edit.id])] : selected.filter((id) => id !== edit.id);
@@ -1578,7 +1589,7 @@ export function fuelSection(
 export function rowProblems(row: InputRow, kind: 'ore' | 'flux'): string[] {
 	const out: string[] = [];
 	if (isNumber(row.price) && row.price < 0) out.push('The price cannot be negative.');
-	if (kind === 'flux' && isNumber(row.stock) && row.stock < 0) out.push('The stock cannot be negative.');
+	if (isNumber(row.stock) && row.stock < 0) out.push('The stock cannot be negative.');
 	for (const [name, v] of [
 		['lower', row.min],
 		['upper', row.max]

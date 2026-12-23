@@ -26,6 +26,7 @@ what the optimisers cannot use (``problems``) in the sections an API write sets.
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import threading
@@ -96,6 +97,14 @@ class OreInputRow(_Section):
     k2o_pct: float | None = Field(None, ge=0, le=100, description="K₂O of the dry ore (administrators), %")
     feo_pct: float | None = Field(None, ge=0, le=100, description="FeO of the dry ore (administrators), %")
     chemistry_source: str | None = Field(None, description="manual: the composition above was entered on a page")
+    stock_mt: float | None = Field(
+        None,
+        description="Wet stock in the yard entered by an administrator (used until the stock table has a newer "
+        "reading of the material), t",
+    )
+    stock_at: str | None = Field(
+        None, description="When the stock was entered (UTC, ISO 8601); set by the save when stock_mt changes"
+    )
 
 
 class OreEditorInputs(_Section):
@@ -271,15 +280,75 @@ def replace_sections(sections: Mapping[str, Any]) -> Callable[[dict[str, Any]], 
     return change
 
 
-def ore_chemistry_set(sections: Mapping[str, Any]) -> list[str]:
-    """The ore ids whose rows in ``sections`` (None values ignored) carry a composition value: only an administrator
-    may save those (the API refuses the request for other roles)."""
-    rows = ((sections.get("ore_editor") or {}).get("rows") or {}) if sections.get("ore_editor") else {}
-    return sorted(
-        str(ore_id)
-        for ore_id, row in dict(rows).items()
-        if isinstance(row, Mapping) and any(row.get(k) is not None for k in ORE_CHEMISTRY_FIELDS)
-    )
+class AdminOnly(PermissionError):
+    """A save that changes what only an administrator enters (user decisions 12 Nov and 23 Dec 2026): an ore's
+    composition (``compositions``: ore ids) or its stock entered by hand (``stocks``)."""
+
+    def __init__(self, compositions: list[str], stocks: list[str]) -> None:
+        self.compositions, self.stocks = compositions, stocks
+        what = [f"{label} ({', '.join(ids)})" for label, ids in
+                (("an ore's composition", compositions), ("an ore's stock", stocks)) if ids]  # fmt: skip
+        super().__init__(
+            "Only an administrator may change " + " or ".join(what) + "; other roles set the price, the share bounds "
+            "and the selection"
+        )
+
+
+def _ore_rows(doc: Any) -> dict[str, Mapping[str, Any]]:
+    ore = doc.get("ore_editor") if isinstance(doc, Mapping) else None
+    rows = ore.get("rows") if isinstance(ore, Mapping) else None
+    return {str(k): v for k, v in dict(rows or {}).items() if isinstance(v, Mapping)}
+
+
+def _same(a: Any, b: Any) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    try:
+        return abs(float(a) - float(b)) <= 1e-9
+    except (TypeError, ValueError):
+        return a == b
+
+
+def admin_only_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """The ore ids whose composition, and those whose entered stock (``stock_mt``), ``after`` changes from ``before``.
+    A value carried over unchanged is no change (a save of the whole ore section sends every row back); a row or a
+    value left out removes it, which is a change."""
+    old, new = _ore_rows(before), _ore_rows(after)
+    compositions: list[str] = []
+    stocks: list[str] = []
+    for ore_id in sorted(set(old) | set(new)):
+        was, now = old.get(ore_id, {}), new.get(ore_id, {})
+        if not all(_same(was.get(k), now.get(k)) for k in ORE_CHEMISTRY_FIELDS):
+            compositions.append(ore_id)
+        if not _same(was.get("stock_mt"), now.get("stock_mt")):
+            stocks.append(ore_id)
+    return compositions, stocks
+
+
+def stamp_stock(before: Mapping[str, Any], after: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+    """``after`` with ``stock_at`` set to ``now`` on every ore row whose entered stock is new or changed from
+    ``before``; a row without an entered stock carries no time, an unchanged one keeps its time."""
+    out = dict(after)
+    ore = out.get("ore_editor")
+    if not isinstance(ore, Mapping):
+        return out
+    old_rows = ((before.get("ore_editor") or {}).get("rows") or {}) if isinstance(before, Mapping) else {}
+    rows: dict[str, Any] = {}
+    for ore_id, row in dict(ore.get("rows") or {}).items():
+        if not isinstance(row, Mapping):
+            rows[ore_id] = row
+            continue
+        row = dict(row)
+        old = dict(old_rows.get(ore_id) or {})
+        if row.get("stock_mt") is None:
+            row.pop("stock_at", None)
+        elif old.get("stock_mt") is None or float(old["stock_mt"]) != float(row["stock_mt"]):
+            row["stock_at"] = now.astimezone(UTC).isoformat(timespec="seconds")
+        else:
+            row["stock_at"] = old.get("stock_at") or row.get("stock_at")
+        rows[ore_id] = row
+    out["ore_editor"] = {**ore, "rows": rows}
+    return out
 
 
 class InvalidInputs(ValueError):
@@ -317,7 +386,7 @@ def problems(doc: Mapping[str, Any]) -> list[str]:
                 out.append(f"{where}.{key}: {value:g} is negative")
 
     for ore_id, row in ((doc.get("ore_editor") or {}).get("rows") or {}).items():
-        non_negative(f"ore {ore_id}", row, "price_rs_per_mt")
+        non_negative(f"ore {ore_id}", row, "price_rs_per_mt", "stock_mt")
         bounds(f"ore {ore_id} share %", row.get("min_share_pct"), row.get("max_share_pct"), 100.0)
     for flux_id, row in ((doc.get("flux_editor") or {}).get("rows") or {}).items():
         non_negative(f"flux {flux_id}", row, "price_rs_per_mt", "stock_mt")
@@ -584,13 +653,20 @@ def write(
 ) -> Written:
     """Save ``change(current inputs)`` as the next version (validated; ``ValueError`` on a wrong type). The first save
     records the YAML as version 1. ``base_version``: the version the edit started from (``VersionConflict`` when
-    another is current). Without a configured store the YAML file is written instead. ``Unavailable`` when the store
-    cannot be written."""
+    another is current). ``AdminOnly`` (nothing stored) when an actor other than an administrator changes an ore's
+    composition or entered stock. Without a configured store the YAML file is written instead. ``Unavailable`` when
+    the store cannot be written."""
     path = yaml_file(yaml_path)
     twin = _store(store)
 
     def apply(doc: dict[str, Any]) -> dict[str, Any]:
-        return normalise(change(doc))
+        before = copy.deepcopy(doc)  # a change may edit the document in place
+        after = change(doc)
+        if actor.role != "admin":  # against the version in force, inside the save's transaction
+            compositions, stocks = admin_only_changes(before, after)
+            if compositions or stocks:
+                raise AdminOnly(compositions, stocks)
+        return normalise(stamp_stock(before, after, at or datetime.now(UTC)))
 
     if twin is None:
         doc = apply(read_yaml(path))

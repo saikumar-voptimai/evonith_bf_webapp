@@ -31,7 +31,7 @@ import hashlib
 import logging
 import threading
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -169,7 +169,7 @@ class StockRead:
 
 def _read_stock() -> StockRead:
     p = provider_factory()
-    stock_map, warnings = p.get_stock_snapshot()
+    stock_map, warnings = p.read_stock_table()  # the entered stock is laid over in ``stock_read``
     diagnostics = copy.deepcopy(dict(getattr(p, "_last_stock_diagnostics", None) or {}))
     return StockRead(
         stock_t={str(k): float(v) for k, v in dict(stock_map).items()},
@@ -239,9 +239,19 @@ _locks = {key: threading.Lock() for key in ("stock", "chemistry", "operator_inpu
 
 def stock_read() -> StockRead:
     """The stock snapshot, read once per ``stock.ttl_s`` for every reader of the process (concurrent misses wait for
-    the one read); the caller gets its own copy."""
+    the one read); the caller gets its own copy, with the stock entered on the optimiser page laid over the table's
+    where the entry is newer (``data.bmo.operator_stock``, the operator inputs in force)."""
     with _locks["stock"]:
-        return _stock_cached()
+        read = _stock_cached()
+    try:
+        doc = operator_inputs_read().record.inputs
+    except Exception as exc:  # the table's stock stands
+        log.warning("operator inputs not read for the entered stock: %s", exc)
+        return read
+    from data.bmo import operator_stock
+
+    stock_t, warnings, diagnostics = operator_stock.lay_over(read.stock_t, read.warnings, read.diagnostics, doc)
+    return replace(read, stock_t=stock_t, warnings=tuple(warnings), diagnostics=diagnostics)
 
 
 def chemistry_read(mode: str | None = None, window_days: int | None = None) -> ChemistryRead:
@@ -347,7 +357,8 @@ class StockMaterial(BaseModel):
         ...,
         description=(
             "offline_db: the latest entry; offline_db_null_as_zero / offline_db_missing_as_zero: no entry, counted as "
-            "no stock; sinter_fallback: planning stock"
+            "no stock; sinter_fallback: planning stock; operator_entry: entered on the optimiser page by an "
+            "administrator (newer than the table's entry)"
         ),
     )
     at: datetime | None = Field(None, description="Time of the stock entry (UTC); null without an entry")
@@ -356,7 +367,7 @@ class StockMaterial(BaseModel):
 class StockGroup(GroupView):
     table: str = Field(..., description="Neon table of the stock entries")
     materials: list[StockMaterial] = Field(default_factory=list, description="Every configured ferrous material")
-    total_t: float = Field(..., description="Stock of the materials with an entry, t")
+    total_t: float = Field(..., description="Stock of the materials with an entry (table or entered on the page), t")
 
 
 class RmMaterial(BaseModel):
@@ -554,7 +565,7 @@ def stock(now: datetime | None = None) -> StockGroup:
         warnings=list(read.warnings),
         table=table,
         materials=materials,
-        total_t=sum(m.stock_t for m in materials if m.source == "offline_db"),
+        total_t=sum(m.stock_t for m in materials if m.source in ("offline_db", "operator_entry")),
     )
 
 

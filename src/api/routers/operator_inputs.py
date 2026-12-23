@@ -131,7 +131,8 @@ def put_operator_inputs(
     """Apply the sections to the version in force and save the result as the next version, with its audit row
     (``operator_inputs.update``, the changed values in the details). The first save records the YAML file as version 1.
     A request that changes nothing writes no version (``changed`` false). 409 when ``base_version`` is not the current
-    version, 422 when a section has values the optimisers cannot use."""
+    version, 422 when a section has values the optimisers cannot use, 403 when a role below administrator changes an
+    ore's composition or its entered stock (values sent back unchanged are allowed)."""
     sections = {name: getattr(body.inputs, name) for name in body.inputs.model_fields_set}
     sections = {k: (v.model_dump(exclude_unset=True, exclude_none=True) if v is not None else None)
                 for k, v in sections.items()}  # fmt: skip
@@ -140,13 +141,6 @@ def put_operator_inputs(
     except svc.InvalidInputs as exc:
         raise ApiError(422, "The operator inputs cannot be used: " + "; ".join(exc.problems) + ".") from exc
     principal: Principal = request.state.principal
-    with_chemistry = svc.ore_chemistry_set(sections)
-    if with_chemistry and principal.role != "admin":  # user decision 12 Nov 2026
-        raise ApiError(
-            403,
-            "Only an administrator may replace an ore's composition (" + ", ".join(with_chemistry) + "); "
-            "other roles set the price, the share bounds and the selection.",
-        )
     actor = Actor(
         name=principal.username,
         role=principal.role,
@@ -165,6 +159,8 @@ def put_operator_inputs(
     except VersionConflict as exc:
         message = str(exc)
         raise ApiError(409, message[:1].upper() + message[1:] + ".") from exc
+    except svc.AdminOnly as exc:  # user decisions 12 Nov and 23 Dec 2026
+        raise ApiError(403, str(exc) + ".") from exc
     except svc.Unavailable as exc:
         raise ApiError(503, str(exc)) from exc
     return OperatorInputsSaved.model_validate({**_view(written.current), "changed": written.changed})

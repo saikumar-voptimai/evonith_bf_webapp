@@ -178,6 +178,31 @@ def test_an_ores_composition_is_an_administrators_entry(twin, client) -> None:
     assert (merged["price_rs_per_mt"], merged["fe_t_pct"], merged["chemistry_source"]) == (9000.0, 55.2, "manual")
 
 
+def test_an_ores_stock_is_an_administrators_entry(twin, client) -> None:
+    """User decision 23 Dec 2026: only an administrator enters an ore's stock; a later save by a supervisor sends it
+    back unchanged with the whole ore section, and that save goes through."""
+    section = ore_rows(8784.0)
+    section["rows"][SINTER]["stock_mt"] = 9000.0
+    edit = {"inputs": {"ore_editor": section}, "base_version": 0}
+    r = call(client, "PUT", "sup", json=edit)
+    assert r.status_code == 403 and "administrator" in r.json()["detail"]
+    assert "stock (sinter_sp_02)" in r.json()["detail"]
+    assert call(client, "GET", "op").json().get("version") is None  # the refused save stored no seed either
+    r = call(client, "PUT", "adm", json=edit)
+    assert r.status_code == 200, r.text
+    saved = r.json()
+    assert saved["inputs"]["ore_editor"]["rows"][SINTER]["stock_mt"] == 9000.0
+
+    later = json.loads(json.dumps(saved["inputs"]["ore_editor"]))
+    later["rows"][SINTER]["price_rs_per_mt"] = 9050.0
+    r = call(client, "PUT", "sup", json={"inputs": {"ore_editor": later}, "base_version": saved["version"]})
+    assert r.status_code == 200, r.text
+    row = r.json()["inputs"]["ore_editor"]["rows"][SINTER]
+    assert (row["price_rs_per_mt"], row["stock_mt"], row["stock_at"]) == (
+        9050.0, 9000.0, saved["inputs"]["ore_editor"]["rows"][SINTER]["stock_at"]
+    )  # fmt: skip
+
+
 def test_put_conflicts_invalid_values_and_section_removal(twin, client) -> None:
     hm = {"hot_metal_chemistry": {"carbon_pct": 4.7, "silicon_pct": 0.45}}
     assert call(client, "PUT", "sup", json={"inputs": hm, "base_version": 0}).json()["version"] == 2

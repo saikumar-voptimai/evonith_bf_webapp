@@ -281,6 +281,8 @@ export interface OreConstraintRow {
 	max: number | null;
 	stock: number | null;
 	stockSource: string | null;
+	/** Time of the stock (UTC, ISO): the table's reading or the hand entry; null without either. */
+	stockAt: string | null;
 	fe: number | null;
 	sio2: number | null;
 	al2o3: number | null;
@@ -320,6 +322,7 @@ export function oreConstraintRows(
 			max: r['max_share_pct'] ?? y?.max_share_pct ?? null,
 			stock: s?.stock_t ?? null,
 			stockSource: s?.source ?? null,
+			stockAt: s?.at ?? null,
 			fe: composition.fe_t_pct,
 			sio2: composition.sio2_pct,
 			al2o3: composition.al2o3_pct,
@@ -362,8 +365,18 @@ export function fluxConstraintRows(
 export function stockWord(source: string | null): string {
 	if (!source) return '—';
 	if (source === 'offline_db') return 'Latest entry';
+	if (source === 'operator_entry') return 'Entered by hand';
 	if (source === 'sinter_fallback') return 'Planning stock';
 	return 'No entry';
+}
+
+/** Where the stock of an ore comes from, with its time, for the edit drawer:
+ * `Entered by hand, 22 Dec 16:00 IST` or `Stock table, 13 Dec 08:30 IST`. */
+export function stockNote(source: string | null, at: string | null): string {
+	const when = at ? `, ${istDateTime(new Date(at))} IST` : '';
+	if (source === 'operator_entry') return `Entered by hand${when}`;
+	if (source === 'offline_db' || source === 'offline_db_null_as_zero') return `Stock table${when}`;
+	return stockWord(source);
 }
 
 /** The chemistry's source in words. */

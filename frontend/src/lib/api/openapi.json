@@ -20498,6 +20498,30 @@
             "description": "SiO\u2082 of the dry ore (administrators), %",
             "title": "Sio2 Pct"
           },
+          "stock_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the stock was entered (UTC, ISO 8601); set by the save when stock_mt changes",
+            "title": "Stock At"
+          },
+          "stock_mt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Wet stock in the yard entered by an administrator (used until the stock table has a newer reading of the material), t",
+            "title": "Stock Mt"
+          },
           "tio2_pct": {
             "anyOf": [
               {
@@ -28945,7 +28969,7 @@
             "type": "string"
           },
           "total_t": {
-            "description": "Stock of the materials with an entry, t",
+            "description": "Stock of the materials with an entry (table or entered on the page), t",
             "title": "Total T",
             "type": "number"
           },
@@ -29001,7 +29025,7 @@
             "type": "string"
           },
           "source": {
-            "description": "offline_db: the latest entry; offline_db_null_as_zero / offline_db_missing_as_zero: no entry, counted as no stock; sinter_fallback: planning stock",
+            "description": "offline_db: the latest entry; offline_db_null_as_zero / offline_db_missing_as_zero: no entry, counted as no stock; sinter_fallback: planning stock; operator_entry: entered on the optimiser page by an administrator (newer than the table's entry)",
             "title": "Source",
             "type": "string"
           },
@@ -40927,7 +40951,7 @@
         ]
       },
       "put": {
-        "description": "Apply the sections to the version in force and save the result as the next version, with its audit row\n(``operator_inputs.update``, the changed values in the details). The first save records the YAML file as version 1.\nA request that changes nothing writes no version (``changed`` false). 409 when ``base_version`` is not the current\nversion, 422 when a section has values the optimisers cannot use.",
+        "description": "Apply the sections to the version in force and save the result as the next version, with its audit row\n(``operator_inputs.update``, the changed values in the details). The first save records the YAML file as version 1.\nA request that changes nothing writes no version (``changed`` false). 409 when ``base_version`` is not the current\nversion, 422 when a section has values the optimisers cannot use, 403 when a role below administrator changes an\nore's composition or its entered stock (values sent back unchanged are allowed).",
         "operationId": "operator_inputs_put_operator_inputs",
         "requestBody": {
           "content": {
